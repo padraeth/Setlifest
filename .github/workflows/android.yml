@@ -1,0 +1,71 @@
+name: Build Android APK
+
+# Builds a debug APK of the client whenever the client changes, and keeps
+# it as a downloadable artifact.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "client/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up the Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build the web client
+        run: bun run build
+
+      - name: Add Capacitor to the client
+        run: |
+          cd client
+          bunx --yes @capacitor/cli@latest init "Setlifest" "cv.setlifest.app" --web-dir=dist
+          bunx --yes @capacitor/cli@latest add android
+
+      - name: Sync the built client into the Android project
+        run: |
+          cd client
+          bunx --yes @capacitor/cli@latest sync android
+
+      - name: Build the debug APK
+        run: |
+          cd client/android
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Upload the APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: setlifest-android-debug-apk
+          path: client/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
