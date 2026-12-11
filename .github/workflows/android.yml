@@ -52,9 +52,7 @@ jobs:
 
       - name: Add Capacitor to the client
         run: |
-          cd client
-          bunx --yes @capacitor/cli@latest init "Setlifest" "cv.setlifest.app" --web-dir=dist
-          bunx --yes @capacitor/cli@latest add android
+          if [ ! -d android ]; then bunx --yes @capacitor/cli@latest add android; fi
 
       - name: Sync the built client into the Android project
         run: |
