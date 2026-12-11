@@ -1,18 +1,16 @@
 name: Build Android APK
 
-# Builds a debug APK of the client whenever the client changes, and keeps
-# it as a downloadable artifact.
-
 on:
   push:
     branches: [main]
-    paths:
-      - "client/**"
-      - ".github/workflows/android.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
 
 jobs:
   build-apk:
@@ -29,13 +27,13 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: 24
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: 21
 
       - name: Set up the Android SDK
         run: |
@@ -47,27 +45,27 @@ jobs:
       - name: Install dependencies
         run: bun install
 
+      - name: Refresh data snapshots (dollar rate + economic calendar)
+        run: bun run fetch-data
+
       - name: Build the web client
         run: bun run build
 
-      - name: Add Capacitor to the client
-        run: |
-          if [ ! -d android ]; then bunx --yes @capacitor/cli@latest add android; fi
-
-      - name: Sync the built client into the Android project
-        run: |
-          cd client
-          bunx --yes @capacitor/cli@latest sync android
+      - name: Sync the web build into the Android project
+        run: bun x cap sync android
 
       - name: Build the debug APK
+        working-directory: android
         run: |
-          cd client/android
-          ./gradlew assembleDebug --stacktrace
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
-      - name: Upload the APK artifact
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk setlifest.apk
+
+      - name: Upload the APK
         uses: actions/upload-artifact@v4
         with:
-          name: setlifest-android-debug-apk
-          path: client/android/app/build/outputs/apk/debug/app-debug.apk
+          name: setlifest-apk
+          path: setlifest.apk
           if-no-files-found: error
-          retention-days: 30
