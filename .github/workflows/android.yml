@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-apk
@@ -69,3 +69,14 @@ jobs:
           name: setlifest-apk
           path: setlifest.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 setlifest.apk --clobber
+          else
+            gh release create v1.0.0 setlifest.apk --title "Setlifest v1.0.0" --notes "First public release of the Setlifest Android app."
+          fi
