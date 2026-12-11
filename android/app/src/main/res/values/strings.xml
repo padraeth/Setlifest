@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Setlifest</string>
+    <string name="title_activity_main">Setlifest</string>
+    <string name="package_name">cv.setlifest.app</string>
+    <string name="custom_url_scheme">cv.setlifest.app</string>
+</resources>
