@@ -11,9 +11,8 @@ jobs:
       - name: Extract ZIP into repo root
         run: |
           unzip -o setlifest-github.zip
-          shopt -s dotglob
-          mv setlifest/* .
-          rmdir setlifest
+          cp -a setlifest/. .
+          rm -rf setlifest
           rm -f setlifest-github.zip
       - name: Commit extracted files
         run: |
