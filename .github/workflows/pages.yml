@@ -1,0 +1,70 @@
+name: Deploy to GitHub Pages
+
+# Builds the static Setlifest client and deploys it to GitHub Pages
+# (custom domain: setlifest.cv — see the CNAME file).
+#
+# Runs on every push to main, by hand from the Actions tab, and on a
+# schedule: the scheduled runs refresh the shipped data snapshots
+# (TGJU dollar rate + Forex Factory economic calendar in
+# client/public/data/) so the static site's calendar stays current
+# even though the Forex Factory feed cannot be read directly from a
+# browser (it sends no CORS headers).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Every 4 hours (UTC).
+    - cron: "17 */4 * * *"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Refresh data snapshots (dollar rate + economic calendar)
+        run: bun run fetch-data
+
+      - name: Build the static client
+        run: bun run build
+
+      - name: SPA fallback for GitHub Pages
+        run: cp client/dist/index.html client/dist/404.html
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: client/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
