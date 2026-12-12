@@ -1,0 +1,90 @@
+# Builds the Android app (signed release APK) and publishes it as a GitHub Release.
+#
+# Every push to main builds the APK and stores it as a downloadable artifact.
+# A GitHub Release is published ONLY when this workflow is run manually
+# (Actions -> Build Android APK -> Run workflow). That way releases are always
+# deliberate, and the release title/tag below always match the shipped version.
+#
+# Signing uses a FIXED release key so every future version installs as an update
+# over the previous one. The keystore travels in the repo as keystore.b64 - it is
+# encrypted with its password, which lives only in GitHub Actions secrets
+# (KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD). If those secrets are missing
+# the build fails on purpose rather than silently producing an APK signed with
+# a throwaway key.
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --no-cache
+
+      - name: Build the web app
+        run: bun run build
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Decode the fixed release keystore
+        run: |
+          base64 -d keystore.b64 > "$RUNNER_TEMP/setlifest-release.p12"
+          echo "KEYSTORE_PATH=$RUNNER_TEMP/setlifest-release.p12" >> "$GITHUB_ENV"
+
+      - name: Sync the Android project with Capacitor
+        run: bunx cap sync android
+
+      - name: Build the signed release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          ./gradlew assembleRelease --no-daemon
+          ls -lh app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/app-release.apk ../setlifest.apk
+
+      - name: Upload the APK as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: setlifest-apk
+          path: setlifest.apk
+
+      - name: Publish release v1.1.4 with the APK attached
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1.4
+          name: Setlifest v1.1.4
+          body: |
+            Setlifest v1.1.4 - Android app.
+
+            Download setlifest.apk below and install it on your phone.
+            Signed with the fixed release key, so future versions install
+            as updates over this one. This release also syncs the app and
+            the website to the same version.
+          files: setlifest.apk
