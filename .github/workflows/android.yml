@@ -43,14 +43,16 @@ jobs:
       - name: Set up the Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Accept the Android SDK licenses
-        run: yes | sdkmanager --licenses || true
+      - name: Accept the Android SDK licenses and install the platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37.0" "platform-tools"
 
       - name: Install dependencies
         run: bun install
 
-      - name: Refresh data snapshots
-        run: bun run data
+      - name: Refresh data snapshots (dollar rate + economic calendar)
+        run: bun run fetch-data
 
       - name: Build the web client
         run: bun run build
@@ -67,7 +69,7 @@ jobs:
       - name: Name the APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk setlifest.apk
 
-      - name: Upload the APK as a workflow artifact
+      - name: Upload the APK
         uses: actions/upload-artifact@v4
         with:
           name: setlifest-apk
@@ -84,5 +86,5 @@ jobs:
           else
             gh release create v1.1.0 setlifest.apk \
               --title "Setlifest v1.1.0" \
-              --notes "Android build of Setlifest v1.1.0. Download setlifest.apk and open it to install (allow installs from your browser). Google sign-in from inside the app now returns to the app instead of getting stuck in the browser; if you already use the app, this installs over the previous version and keeps your data."
+              --notes "Setlifest Android app v1.1.0 — Google Drive connect inside the app, home-screen widgets (shortcut, trade, tasks, pomodoro/timer), faster and smoother, header safe-area fix, faster Persian AI chat."
           fi
