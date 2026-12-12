@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Setlifest — اتصال گوگل</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #06080d;
+        color: #fff;
+        font-family: system-ui, -apple-system, sans-serif;
+        text-align: center;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      .card {
+        max-width: 360px;
+        background: #0e1118;
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        border-radius: 28px;
+        padding: 32px 24px;
+      }
+      h1 { font-size: 20px; margin: 0 0 10px; }
+      p { font-size: 14px; line-height: 1.9; color: rgba(255,255,255,0.65); margin: 0 0 18px; }
+      a.btn {
+        display: inline-block;
+        background: #1d4ed8;
+        color: #fff;
+        font-weight: 800;
+        font-size: 15px;
+        text-decoration: none;
+        border-radius: 16px;
+        padding: 13px 26px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>در حال بازگشت به برنامه…</h1>
+      <p id="msg">اتصال گوگل انجام شد؛ همین حالا به برنامهٔ Setlifest برمی‌گردید.</p>
+      <a class="btn" id="open" href="#">باز کردن برنامه</a>
+    </div>
+    <script>
+      // Google sign-in return for the Android app. The app opens the
+      // sign-in page in the system browser (Google blocks sign-in
+      // inside app WebViews); Google redirects here with the access
+      // token in the URL fragment, and this page bounces straight
+      // into the app through its cv.setlifest.app:// deep link. The
+      // token never leaves the phone: it only travels from the
+      // browser into the app on the same device.
+      (function () {
+        var hash = window.location.hash || '';
+        var search = window.location.search || '';
+        var target =
+          'cv.setlifest.app://oauth2redirect' + search + hash;
+        var link = document.getElementById('open');
+        link.href = target;
+        if (hash.indexOf('access_token=') !== -1) {
+          window.location.replace(target);
+        } else {
+          document.getElementById('msg').textContent =
+            'اتصال گوگل کامل نشد. به برنامه برگردید و دوباره تلاش کنید.';
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -1,12 +1,14 @@
 // ویجت‌ها (Widgets): the home-screen widget modules for the app build
 // (Android packaging / GitHub).
 //
-// NOT MOUNTED IN THE UI (2026-12-11): the user asked for no widgets
-// section on Home and no entry in Settings — the modules and the app
-// logo stay in the project code only, and he will ask for them again
-// later. Nothing imports this file right now; re-mount WidgetsPage
-// (App.tsx navigateToSection already knows every section id) when he
-// does. What is seen here is what the widget will show.
+// INSTALLED AS REAL ANDROID WIDGETS (v1.1.0, 2026-12-12): the four
+// widgets below now exist as native home-screen widgets in
+// android/app/src/main/java/cv/setlifest/app/ (ShortcutWidget,
+// TradeWidget, TasksWidget, TimerWidget), fed by the snapshot the
+// web app pushes through SetlifestNativePlugin. This file stays the
+// in-app live preview / configuration page and is still NOT MOUNTED
+// IN THE UI (no widgets section on Home, no entry in Settings);
+// re-mount WidgetsPage if the user asks for in-app configuration.
 //
 //   1×1  shortcut — the app icon; the first tap asks which section it
 //        belongs to (e.g. ماشین حساب), then it carries that section's

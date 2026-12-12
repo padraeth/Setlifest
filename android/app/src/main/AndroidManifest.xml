@@ -22,7 +22,80 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Google sign-in return: the system browser finishes at
+                 setlifest.cv/oauth-callback.html, which bounces to
+                 cv.setlifest.app://oauth2redirect with the token. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cv.setlifest.app" />
+            </intent-filter>
+
         </activity>
+
+        <!-- Home-screen widgets (1x1 shortcut, 5x3 trade, 2x2 tasks,
+             4x2 pomodoro + timer). -->
+        <activity
+            android:name=".ShortcutConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_shortcut_name"
+            android:theme="@style/AppTheme.NoActionBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".ShortcutWidget"
+            android:exported="true"
+            android:label="@string/widget_shortcut_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_shortcut_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TradeWidget"
+            android:exported="true"
+            android:label="@string/widget_trade_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_trade_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TasksWidget"
+            android:exported="true"
+            android:label="@string/widget_tasks_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="cv.setlifest.app.WIDGET_TOGGLE_TASK" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_tasks_info" />
+        </receiver>
+
+        <receiver
+            android:name=".TimerWidget"
+            android:exported="true"
+            android:label="@string/widget_timer_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="cv.setlifest.app.WIDGET_TOGGLE_POMODORO" />
+                <action android:name="cv.setlifest.app.WIDGET_TOGGLE_TIMER" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_timer_info" />
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

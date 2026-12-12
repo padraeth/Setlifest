@@ -4,4 +4,12 @@
     <string name="title_activity_main">Setlifest</string>
     <string name="package_name">cv.setlifest.app</string>
     <string name="custom_url_scheme">cv.setlifest.app</string>
+    <string name="widget_shortcut_name">میانبر Setlifest</string>
+    <string name="widget_shortcut_desc">میانبر یک بخش از برنامه (۱×۱)</string>
+    <string name="widget_trade_name">ترید Setlifest</string>
+    <string name="widget_trade_desc">سشن‌های بازار و خبر مهم بعدی (۵×۳)</string>
+    <string name="widget_tasks_name">کارهای Setlifest</string>
+    <string name="widget_tasks_desc">کارهای روزانهٔ هفتهٔ انتخاب‌شده (۲×۲)</string>
+    <string name="widget_timer_name">زمان Setlifest</string>
+    <string name="widget_timer_desc">پومودورو و تایمر عادی (۴×۲)</string>
 </resources>

@@ -1111,7 +1111,7 @@ def standalone_package_json() -> bytes:
     )
     package = {
         "name": "setlifest",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "private": True,
         "description": "Setlifest — Personal Life OS (habits, goals, roadmap, trade journal, library, finance, Jalali calendar, timer, calculator, in-app AI).",
         "type": "module",
@@ -1263,7 +1263,6 @@ def collect_files() -> dict:
     files["vite.config.ts"] = VITE_CONFIG_TS.encode("utf-8")
     files["capacitor.config.ts"] = (ROOT / "capacitor.config.ts").read_bytes()
     files["CNAME"] = (ROOT / "CNAME").read_bytes()
-    files["README.md"] = README_MD.encode("utf-8")
     files[".gitignore"] = GITIGNORE.encode("utf-8")
     files[".env.example"] = ENV_EXAMPLE.encode("utf-8")
     files["scripts/make-github-zip.py"] = Path(__file__).read_bytes()
@@ -1275,7 +1274,6 @@ def collect_files() -> dict:
 
 
 REQUIRED = [
-    "README.md",
     ".gitignore",
     ".env.example",
     "package.json",
@@ -1287,6 +1285,23 @@ REQUIRED = [
     "client/public/manifest.webmanifest",
     "client/public/sw.js",
     "client/public/CNAME",
+    "client/public/oauth-callback.html",
+    "android/app/src/main/java/cv/setlifest/app/MainActivity.java",
+    "android/app/src/main/java/cv/setlifest/app/SetlifestNativePlugin.java",
+    "android/app/src/main/java/cv/setlifest/app/WidgetData.java",
+    "android/app/src/main/java/cv/setlifest/app/ShortcutWidget.java",
+    "android/app/src/main/java/cv/setlifest/app/ShortcutConfigActivity.java",
+    "android/app/src/main/java/cv/setlifest/app/TradeWidget.java",
+    "android/app/src/main/java/cv/setlifest/app/TasksWidget.java",
+    "android/app/src/main/java/cv/setlifest/app/TimerWidget.java",
+    "android/app/src/main/res/layout/widget_shortcut.xml",
+    "android/app/src/main/res/layout/widget_trade.xml",
+    "android/app/src/main/res/layout/widget_tasks.xml",
+    "android/app/src/main/res/layout/widget_timer.xml",
+    "android/app/src/main/res/xml/widget_shortcut_info.xml",
+    "android/app/src/main/res/xml/widget_trade_info.xml",
+    "android/app/src/main/res/xml/widget_tasks_info.xml",
+    "android/app/src/main/res/xml/widget_timer_info.xml",
     "client/public/icons/icon-192.png",
     "client/public/icons/icon-512.png",
     "client/public/icons/icon-maskable-512.png",

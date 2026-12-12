@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_trade_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="vertical"
+    android:padding="14dp">
+    <TextView
+        android:id="@+id/widget_trade_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="سشن‌های ترید"
+        android:textColor="#FFFFFF"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+    <TextView android:id="@+id/widget_trade_session_1" style="@style/WidgetLine" />
+    <TextView android:id="@+id/widget_trade_session_2" style="@style/WidgetLine" />
+    <TextView android:id="@+id/widget_trade_session_3" style="@style/WidgetLine" />
+    <TextView android:id="@+id/widget_trade_session_4" style="@style/WidgetLine" />
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="8dp"
+        android:background="#26324D" />
+    <TextView
+        android:id="@+id/widget_trade_news_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="خبر مهم بعدی"
+        android:textColor="#60A5FA"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+    <TextView android:id="@+id/widget_trade_news_1" style="@style/WidgetNewsLine" />
+    <TextView android:id="@+id/widget_trade_news_2" style="@style/WidgetNewsLine" />
+    <TextView android:id="@+id/widget_trade_news_3" style="@style/WidgetNewsLine" />
+</LinearLayout>

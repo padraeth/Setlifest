@@ -2347,16 +2347,45 @@ function loadSafeState() {
 function GlobalStyles() {
   return (
     <style>{`
-      @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap');
       * {
         font-family: 'Vazirmatn', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
         -webkit-tap-highlight-color: transparent;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+        scroll-behavior: smooth;
       }
       body {
         background-color: #06080D;
         color: #FFFFFF;
         margin: 0;
         padding: 0;
+        /* No rubber-band chaining into the browser / app shell, and
+           taps land instantly (no double-tap-zoom delay). */
+        overscroll-behavior-y: none;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+      button, a, input, select, textarea, [role='button'] {
+        touch-action: manipulation;
+      }
+      img {
+        -webkit-user-drag: none;
+        user-select: none;
+      }
+      /* Section entrance: one short GPU-only fade/rise on navigation,
+         so moving between sections feels instant and smooth. */
+      @keyframes setlifestViewIn {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .setlifest-view-in {
+        animation: setlifestViewIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+        will-change: opacity, transform;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .setlifest-view-in { animation: none !important; }
+        html { scroll-behavior: auto; }
       }
       ::-webkit-scrollbar {
         width: 5px;
@@ -2484,7 +2513,7 @@ function HubCard({ title, icon: IconComp, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className={`w-full rounded-[30px] p-7 sm:p-8 flex flex-col items-center text-center gap-4 transition-all duration-200 active:scale-[0.98] hover:border-[#3B82F6]/60 hover:bg-[#131824] group ${ui.card}`}
+      className={`w-full rounded-[30px] p-7 sm:p-8 flex flex-col items-center text-center gap-4 transition-transform duration-150 ease-out transform-gpu active:scale-[0.98] hover:border-[#3B82F6]/60 hover:bg-[#131824] group ${ui.card}`}
     >
       <div className="w-16 h-16 rounded-[20px] bg-[#1D4ED8] border border-[#3B82F6]/50 flex items-center justify-center shadow-lg shadow-[#1D4ED8]/30 group-hover:scale-105 transition-transform duration-200">
         <IconComp className="w-8 h-8 text-white" />
@@ -3002,6 +3031,33 @@ function loadGoogleIdentity() {
   return googleIdentityPromise;
 }
 
+// ---- Android app bridge (Capacitor) ----
+// Inside the Android app the native shell exposes a small plugin
+// (SetlifestNative: home-screen widgets, system-browser opening,
+// widget-tap sections). On the website it is absent and every native
+// path below quietly does nothing.
+function nativePlugin() {
+  try {
+    const cap = window.Capacitor;
+    if (cap && cap.isNativePlatform && cap.isNativePlatform()) {
+      return (cap.Plugins && cap.Plugins.SetlifestNative) || null;
+    }
+  } catch {
+    /* not the Android app */
+  }
+  return null;
+}
+
+// Google sign-in inside the Android app: Google blocks sign-in inside
+// app WebViews, so the app opens the sign-in page in the system
+// browser; Google redirects to this page on the app's own domain
+// (registered as an authorised redirect URI on the same OAuth
+// client), which bounces back into the app through its deep link
+// with the access token. The website keeps using Google Identity
+// Services as before.
+const GOOGLE_NATIVE_REDIRECT = 'https://setlifest.cv/oauth-callback.html';
+const GOOGLE_OAUTH_STATE_KEY = 'setlifest_google_oauth_state_v1';
+
 // ---- Complete backup payload (Google Drive + backup file share it) ----
 // Every setlifest_* localStorage entry rides along except the main
 // state (carried as `data`), the Google account list / client id
@@ -3500,13 +3556,27 @@ function aiAttachmentText(att) {
   return `[Attached ${att.kind === 'image' ? 'photo' : 'file'}: ${att.name}]`;
 }
 
-async function callAiApi(cfg, systemPrompt, history, userText, isEn, attachments = []) {
+// One AI call. With onChunk the reply streams in token by token
+// (Gemini streamGenerateContent, OpenAI/Anthropic SSE) so the first
+// words appear almost immediately instead of after the whole answer;
+// onChunk receives the raw text accumulated so far. Without onChunk
+// it is a plain request/response (connection test).
+async function callAiApi(
+  cfg,
+  systemPrompt,
+  history,
+  userText,
+  isEn,
+  attachments = [],
+  onChunk = null
+) {
   const tt = (fa, en) => (isEn ? en : fa);
   const base = (cfg.baseUrl || '').trim().replace(/\/+$/, '');
   const model = (cfg.model || '').trim();
   const apiKey = (cfg.apiKey || '').trim();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 60000);
+  const timer = setTimeout(() => controller.abort(), 90000);
+  const streaming = typeof onChunk === 'function';
   let url;
   let headers = { 'Content-Type': 'application/json' };
   let body;
@@ -3541,11 +3611,17 @@ async function callAiApi(cfg, systemPrompt, history, userText, isEn, attachments
       }
     }
     merged.push({ role: 'user', content: attachments.length ? userBlocks : userText });
-    body = { model, max_tokens: 2048, system: systemPrompt, messages: merged };
+    body = {
+      model,
+      max_tokens: 1536,
+      system: systemPrompt,
+      messages: merged,
+      ...(streaming ? { stream: true } : {})
+    };
   } else if (cfg.protocol === 'gemini') {
-    url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      model
-    )}:generateContent`;
+    url =
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}` +
+      (streaming ? ':streamGenerateContent?alt=sse' : ':generateContent');
     headers = { ...headers, 'x-goog-api-key': apiKey };
     const userParts = [{ text: userText }];
     for (const att of attachments) {
@@ -3566,7 +3642,14 @@ async function callAiApi(cfg, systemPrompt, history, userText, isEn, attachments
         })),
         { role: 'user', parts: userParts }
       ],
-      generationConfig: { temperature: 0.4 }
+      generationConfig: {
+        temperature: 0.4,
+        maxOutputTokens: 1536,
+        // No long "thinking" pause before the first word: this chat
+        // answers and applies app changes, it does not need deep
+        // reasoning, and the wait was the main slowness.
+        thinkingConfig: { thinkingBudget: 0 }
+      }
     };
   } else {
     url = /\/chat\/completions$/.test(base) ? base : `${base}/chat/completions`;
@@ -3587,6 +3670,8 @@ async function callAiApi(cfg, systemPrompt, history, userText, isEn, attachments
     body = {
       model,
       temperature: 0.4,
+      max_tokens: 1536,
+      ...(streaming ? { stream: true } : {}),
       messages: [
         { role: 'system', content: systemPrompt },
         ...history,
@@ -3594,73 +3679,187 @@ async function callAiApi(cfg, systemPrompt, history, userText, isEn, attachments
       ]
     };
   }
-  let res;
-  try {
-    res = await fetch(url, {
+
+  const doFetch = (payload) =>
+    fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify(body),
+      body: JSON.stringify(payload),
       signal: controller.signal
     });
+
+  const deltaText = (json) => {
+    if (cfg.protocol === 'anthropic') {
+      return json?.type === 'content_block_delta' &&
+        typeof json?.delta?.text === 'string'
+        ? json.delta.text
+        : '';
+    }
+    if (cfg.protocol === 'gemini') {
+      return (json?.candidates?.[0]?.content?.parts || [])
+        .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+        .join('');
+    }
+    const delta = json?.choices?.[0]?.delta?.content;
+    return typeof delta === 'string'
+      ? delta
+      : Array.isArray(delta)
+      ? delta.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('')
+      : '';
+  };
+
+  try {
+    let res = await doFetch(body);
+    // A model that rejects thinkingConfig gets one retry without it.
+    if (
+      !res.ok &&
+      cfg.protocol === 'gemini' &&
+      body.generationConfig?.thinkingConfig
+    ) {
+      const retryBody = {
+        ...body,
+        generationConfig: { ...body.generationConfig }
+      };
+      delete retryBody.generationConfig.thinkingConfig;
+      res = await doFetch(retryBody);
+    }
+    if (!res.ok) {
+      const raw = await res.text().catch(() => '');
+      let json = null;
+      try {
+        json = JSON.parse(raw);
+      } catch {
+        /* non-JSON response */
+      }
+      const detail = json?.error?.message || json?.message || raw.slice(0, 200) || '';
+      throw new Error(
+        tt(
+          `خطای API (${res.status})${detail ? `: ${detail}` : ''}`,
+          `API error (${res.status})${detail ? `: ${detail}` : ''}`
+        )
+      );
+    }
+    if (streaming && res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let text = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let newline = buffer.indexOf('\n');
+        while (newline !== -1) {
+          const line = buffer.slice(0, newline).trim();
+          buffer = buffer.slice(newline + 1);
+          newline = buffer.indexOf('\n');
+          if (!line.startsWith('data:')) continue;
+          const payload = line.slice(5).trim();
+          if (!payload || payload === '[DONE]') continue;
+          try {
+            const delta = deltaText(JSON.parse(payload));
+            if (delta) {
+              text += delta;
+              onChunk(text);
+            }
+          } catch {
+            /* partial JSON line: the next chunk completes it */
+          }
+        }
+      }
+      if (!text.trim()) {
+        throw new Error(
+          tt('هوش مصنوعی پاسخ خالی برگرداند.', 'The AI returned an empty response.')
+        );
+      }
+      return text;
+    }
+    const raw = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      /* non-JSON response */
+    }
+    let text = '';
+    if (cfg.protocol === 'anthropic') {
+      text = (json?.content || [])
+        .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+        .map((part) => part.text)
+        .join('\n');
+    } else if (cfg.protocol === 'gemini') {
+      text = (json?.candidates?.[0]?.content?.parts || [])
+        .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+        .join('');
+    } else {
+      const content = json?.choices?.[0]?.message?.content;
+      text =
+        typeof content === 'string'
+          ? content
+          : Array.isArray(content)
+          ? content
+              .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+              .join('')
+          : '';
+    }
+    if (!text.trim()) {
+      throw new Error(
+        tt('هوش مصنوعی پاسخ خالی برگرداند.', 'The AI returned an empty response.')
+      );
+    }
+    return text;
   } catch (err) {
     if (err && err.name === 'AbortError') {
       throw new Error(
         tt('پاسخ هوش مصنوعی بیش از حد طول کشید.', 'The AI took too long to respond.')
       );
     }
-    throw new Error(
-      tt(
-        'اتصال به API برقرار نشد. اینترنت، آدرس API و دسترسی مرورگر (CORS) سرویس را بررسی کنید.',
-        'Could not reach the API. Check your connection, the API URL, and the service browser (CORS) access.'
-      )
-    );
+    if (err instanceof TypeError) {
+      throw new Error(
+        tt(
+          'اتصال به API برقرار نشد. اینترنت، آدرس API و دسترسی مرورگر (CORS) سرویس را بررسی کنید.',
+          'Could not reach the API. Check your connection, the API URL, and the service browser (CORS) access.'
+        )
+      );
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
-  const raw = await res.text();
-  let json = null;
-  try {
-    json = JSON.parse(raw);
-  } catch {
-    /* non-JSON response */
+}
+
+// The streamed raw answer is the {"reply": ..., "operations": [...]}
+// envelope; pull the reply text out as it arrives so the user reads
+// the answer while it is still being written.
+function extractPartialAiReply(raw) {
+  const text = String(raw || '');
+  const keyAt = text.indexOf('"reply"');
+  if (keyAt === -1) return '';
+  const colonAt = text.indexOf(':', keyAt + 7);
+  if (colonAt === -1) return '';
+  const quoteAt = text.indexOf('"', colonAt + 1);
+  if (quoteAt === -1) return '';
+  let out = '';
+  for (let i = quoteAt + 1; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') break;
+    if (ch === '\\' && i + 1 < text.length) {
+      const next = text[i + 1];
+      if (next === 'n') { out += '\n'; i++; }
+      else if (next === 't') { out += '\t'; i++; }
+      else if (next === 'r') { i++; }
+      else if (next === 'u' && i + 5 < text.length + 1) {
+        const hex = text.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 5;
+        } else break;
+      } else { out += next; i++; }
+      continue;
+    }
+    out += ch;
   }
-  if (!res.ok) {
-    const detail =
-      json?.error?.message || json?.message || raw.slice(0, 200) || '';
-    throw new Error(
-      tt(
-        `خطای API (${res.status})${detail ? `: ${detail}` : ''}`,
-        `API error (${res.status})${detail ? `: ${detail}` : ''}`
-      )
-    );
-  }
-  let text = '';
-  if (cfg.protocol === 'anthropic') {
-    text = (json?.content || [])
-      .filter((p) => p && p.type === 'text' && typeof p.text === 'string')
-      .map((p) => p.text)
-      .join('\n');
-  } else if (cfg.protocol === 'gemini') {
-    text = (json?.candidates?.[0]?.content?.parts || [])
-      .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-      .join('');
-  } else {
-    const content = json?.choices?.[0]?.message?.content;
-    text =
-      typeof content === 'string'
-        ? content
-        : Array.isArray(content)
-        ? content
-            .map((p) => (typeof p?.text === 'string' ? p.text : ''))
-            .join('')
-        : '';
-  }
-  if (!text.trim()) {
-    throw new Error(
-      tt('هوش مصنوعی پاسخ خالی برگرداند.', 'The AI returned an empty response.')
-    );
-  }
-  return text;
+  return out;
 }
 
 // The model is asked to answer with {"reply": "...", "operations": [...]}.
@@ -4292,6 +4491,7 @@ function SetlifestCore() {
   const [aiInput, setAiInput] = useState('');
   const [aiAttachments, setAiAttachments] = useState([]); // photos/files waiting to send
   const [aiSending, setAiSending] = useState(false);
+  const [aiStreamText, setAiStreamText] = useState('');
   const [aiError, setAiError] = useState('');
   const [aiUndo, setAiUndo] = useState(null); // { snapshot } before last AI changes
   // The AI chat is a floating button + bottom sheet, opened from anywhere;
@@ -4314,12 +4514,17 @@ function SetlifestCore() {
   // persist to their own keys, possibly a render behind localStorage).
   const timerStateRef = useRef(timerState);
   timerStateRef.current = timerState;
+  const timerNowRef = useRef(timerNow);
+  timerNowRef.current = timerNow;
   const aiConfigRef = useRef(aiConfig);
   aiConfigRef.current = aiConfig;
   const aiMessagesRef = useRef(aiMessages);
   aiMessagesRef.current = aiMessages;
   const googleSessionRef = useRef(googleSession);
   googleSessionRef.current = googleSession;
+  const googleAuthReturnRef = useRef(null);
+  const navigateToSectionRef = useRef(null);
+  const widgetPendingRef = useRef(null);
   const aiChatEndRef = useRef(null);
   const [periodAdderOpen, setPeriodAdderOpen] = useState(false);
   const [newPeriodLabel, setNewPeriodLabel] = useState('');
@@ -4957,7 +5162,12 @@ function SetlifestCore() {
     if (!timerState.running && !timerState.pomoRunning) return;
     const iv = setInterval(() => {
       const now = Date.now();
-      setTimerNow(now);
+      // The whole app re-renders on timerNow, so only publish a new
+      // value when the displayed second actually changes (the end
+      // checks below still run every 250ms).
+      if (Math.floor(now / 1000) !== Math.floor(timerNowRef.current / 1000)) {
+        setTimerNow(now);
+      }
 
       if (timerState.running && timerState.endAt && now >= timerState.endAt) {
         const firedKey = `normal:${timerState.endAt}`;
@@ -5038,7 +5248,7 @@ function SetlifestCore() {
       return;
     const iv = setInterval(() => {
       const now = Date.now();
-      setTimerNow(now);
+      if (timerState.mode === 'alarm') setTimerNow(now);
       if (wakeRinging) return;
       const d = new Date(now);
       const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(
@@ -9082,6 +9292,99 @@ function SetlifestCore() {
 
   // Opens Google's own sign-in; on success the account joins the list and
   // this session can save/restore the app data in that account's Drive.
+  // Shared finish for both sign-in paths (website popup / Android
+  // system browser): fetch the profile, keep the session, list the
+  // account and start the automatic complete backup.
+  const finishGoogleConnect = async (accessToken, expiresInSec) => {
+    const profileRes = await fetch(
+      'https://openidconnect.googleapis.com/v1/userinfo',
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    if (!profileRes.ok) throw new Error('profile-failed');
+    const profile = await profileRes.json();
+    if (!profile?.email) throw new Error('profile-failed');
+    const session = {
+      accessToken,
+      email: profile.email,
+      expiresAt: Date.now() + Math.max(60, expiresInSec || 3600) * 1000
+    };
+    setGoogleSession(session);
+    try {
+      sessionStorage.setItem(GOOGLE_SESSION_KEY, JSON.stringify(session));
+    } catch {
+      /* ignore */
+    }
+    const existing = loadGoogleAccounts();
+    const others = existing.filter((a) => a.email !== profile.email);
+    const previous = existing.find((a) => a.email === profile.email);
+    persistGoogleAccounts([
+      {
+        ...(previous || {}),
+        email: profile.email,
+        name: profile.name || previous?.name || '',
+        picture: profile.picture || previous?.picture || '',
+        connectedAt: previous?.connectedAt || new Date().toISOString(),
+        lastSavedAt: previous?.lastSavedAt || '',
+        lastRestoredAt: previous?.lastRestoredAt || ''
+      },
+      ...others
+    ]);
+    googleSessionRef.current = session;
+    setGoogleError('');
+    setGoogleMsg(
+      t(
+        `حساب ${profile.email} وصل شد. بکاپ کامل (اطلاعات، عکس‌ها و ویس‌ها) به‌صورت خودکار در گوگل درایو همین حساب ذخیره می‌شود.`,
+        `${profile.email} is connected. A complete backup (data, photos and voice notes) is saved automatically to this account's Google Drive.`
+      )
+    );
+    // Start the automatic complete backup right away (it never
+    // overwrites a newer Drive backup silently — see the check).
+    checkGoogleAutoSync().catch(() => {});
+  };
+
+  // The Android app returns from the system-browser sign-in through
+  // the cv.setlifest.app://oauth2redirect deep link, token in the
+  // fragment (see client/public/oauth-callback.html).
+  const handleGoogleAuthReturn = async (url) => {
+    try {
+      const hash = String(url || '').split('#')[1] || '';
+      const params = new URLSearchParams(hash);
+      const accessToken = params.get('access_token');
+      if (!accessToken) throw new Error('no-token');
+      let expectedState = '';
+      try {
+        expectedState =
+          sessionStorage.getItem(GOOGLE_OAUTH_STATE_KEY) || '';
+        sessionStorage.removeItem(GOOGLE_OAUTH_STATE_KEY);
+      } catch {
+        /* ignore */
+      }
+      if (expectedState && params.get('state') !== expectedState) {
+        throw new Error('state-mismatch');
+      }
+      setGoogleBusy('connect');
+      await finishGoogleConnect(
+        accessToken,
+        Number(params.get('expires_in')) || 3600
+      );
+    } catch {
+      setGoogleError(
+        t(
+          'اتصال به گوگل کامل نشد. دوباره روی «وصل کردن حساب گوگل» بزنید و ورود را در مرورگر کامل کنید.',
+          'Google sign-in did not finish. Tap Connect again and complete the sign-in in the browser.'
+        )
+      );
+    } finally {
+      setGoogleBusy('');
+    }
+  };
+  googleAuthReturnRef.current = handleGoogleAuthReturn;
+
+  // Opens Google's own sign-in; on success the account joins the list and
+  // this session can save/restore the app data in that account's Drive.
+  // Website: Google Identity Services popup. Android app: the system
+  // browser (Google refuses sign-in inside app WebViews), returning
+  // through the app deep link.
   const handleConnectGoogleAccount = async (hintEmail = '') => {
     const clientId = (loadGoogleClientId() || googleClientId).trim();
     if (!validGoogleClientId(clientId)) {
@@ -9102,9 +9405,47 @@ function SetlifestCore() {
       }
       setGoogleClientId(clientId);
     }
-    setGoogleBusy('connect');
     setGoogleError('');
     setGoogleMsg('');
+    const native = nativePlugin();
+    if (native) {
+      const state = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      try {
+        sessionStorage.setItem(GOOGLE_OAUTH_STATE_KEY, state);
+      } catch {
+        /* ignore */
+      }
+      const authUrl =
+        'https://accounts.google.com/o/oauth2/v2/auth' +
+        `?client_id=${encodeURIComponent(clientId)}` +
+        `&redirect_uri=${encodeURIComponent(GOOGLE_NATIVE_REDIRECT)}` +
+        '&response_type=token' +
+        `&scope=${encodeURIComponent(GOOGLE_SCOPES)}` +
+        '&include_granted_scopes=true' +
+        `&prompt=${hintEmail ? 'select_account' : 'consent'}` +
+        (hintEmail
+          ? `&login_hint=${encodeURIComponent(hintEmail)}`
+          : '') +
+        `&state=${encodeURIComponent(state)}`;
+      try {
+        await native.openExternal({ url: authUrl });
+        setGoogleMsg(
+          t(
+            'پنجرهٔ ورود گوگل در مرورگر باز شد؛ حساب را انتخاب کنید و دسترسی را بدهید تا خودکار به برنامه برگردید.',
+            'The Google sign-in opened in your browser; pick the account and allow access to return to the app automatically.'
+          )
+        );
+      } catch {
+        setGoogleError(
+          t(
+            'مرورگر برای ورود گوگل باز نشد. دوباره تلاش کنید.',
+            'The browser could not open for Google sign-in. Try again.'
+          )
+        );
+      }
+      return;
+    }
+    setGoogleBusy('connect');
     try {
       const google = await loadGoogleIdentity();
       const tokenResponse = await new Promise((resolve, reject) => {
@@ -9121,54 +9462,10 @@ function SetlifestCore() {
         });
         client.requestAccessToken({ prompt: hintEmail ? '' : 'consent' });
       });
-      const profileRes = await fetch(
-        'https://openidconnect.googleapis.com/v1/userinfo',
-        {
-          headers: {
-            Authorization: `Bearer ${tokenResponse.access_token}`
-          }
-        }
+      await finishGoogleConnect(
+        tokenResponse.access_token,
+        tokenResponse.expires_in
       );
-      if (!profileRes.ok) throw new Error('profile-failed');
-      const profile = await profileRes.json();
-      if (!profile?.email) throw new Error('profile-failed');
-      const session = {
-        accessToken: tokenResponse.access_token,
-        email: profile.email,
-        expiresAt:
-          Date.now() + Math.max(60, tokenResponse.expires_in || 3600) * 1000
-      };
-      setGoogleSession(session);
-      try {
-        sessionStorage.setItem(GOOGLE_SESSION_KEY, JSON.stringify(session));
-      } catch {
-        /* ignore */
-      }
-      const existing = loadGoogleAccounts();
-      const others = existing.filter((a) => a.email !== profile.email);
-      const previous = existing.find((a) => a.email === profile.email);
-      persistGoogleAccounts([
-        {
-          ...(previous || {}),
-          email: profile.email,
-          name: profile.name || previous?.name || '',
-          picture: profile.picture || previous?.picture || '',
-          connectedAt: previous?.connectedAt || new Date().toISOString(),
-          lastSavedAt: previous?.lastSavedAt || '',
-          lastRestoredAt: previous?.lastRestoredAt || ''
-        },
-        ...others
-      ]);
-      googleSessionRef.current = session;
-      setGoogleMsg(
-        t(
-          `حساب ${profile.email} وصل شد. بکاپ کامل (اطلاعات، عکس‌ها و ویس‌ها) به‌صورت خودکار در گوگل درایو همین حساب ذخیره می‌شود.`,
-          `${profile.email} is connected. A complete backup (data, photos and voice notes) is saved automatically to this account's Google Drive.`
-        )
-      );
-      // Start the automatic complete backup right away (it never
-      // overwrites a newer Drive backup silently — see the check).
-      checkGoogleAutoSync().catch(() => {});
     } catch (err) {
       setGoogleError(
         t(
@@ -9603,6 +9900,236 @@ function SetlifestCore() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [googleSession?.email]);
 
+  // Android app: Google sign-in returns and widget taps arrive from
+  // the native shell. A cold start keeps them in native prefs, so
+  // they are also picked up once on mount.
+  useEffect(() => {
+    const native = nativePlugin();
+    if (!native) return undefined;
+    let removed = false;
+    const handles = [];
+    const onGoogleReturn = (url) => {
+      if (url) googleAuthReturnRef.current?.(url);
+    };
+    native
+      .addListener?.('googleAuthReturn', (event) => onGoogleReturn(event?.url))
+      .then((handle) => {
+        if (removed) handle?.remove?.();
+        else handles.push(handle);
+      })
+      .catch(() => {});
+    native
+      .getGoogleAuthReturn?.()
+      .then((result) => onGoogleReturn(result?.url))
+      .catch(() => {});
+    return () => {
+      removed = true;
+      handles.forEach((handle) => handle?.remove?.());
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ---- Home-screen widgets (Android app) ----
+  // Push a small snapshot (selected week's daily tasks, pomodoro +
+  // normal timer, next important news) to the native shell whenever
+  // it changes; the widgets render from it while the app is closed.
+  useEffect(() => {
+    const native = nativePlugin();
+    if (!native) return undefined;
+    const timer = window.setTimeout(() => {
+      try {
+        const hasWeek = taskWeekMonth !== null && taskWeekNum !== null;
+        const scope = hasWeek
+          ? `t:w${taskWeekMonth}-${taskWeekNum}:`
+          : 't:d:';
+        const todayId = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][
+          new Date().getDay()
+        ];
+        const orderedDays = [
+          ...WEEKDAYS_SAT.filter((d) => d.id === todayId),
+          ...WEEKDAYS_SAT.filter((d) => d.id !== todayId)
+        ];
+        const items = [];
+        for (const day of orderedDays) {
+          const boxes = (data.goals || []).filter(
+            (g) =>
+              g.timeframe === 'taskblock' && g.category === scope + day.id
+          );
+          for (const box of boxes) {
+            if (box.blockType === 'divider') continue;
+            if (box.blockType === 'toggle') {
+              if (box.title) {
+                items.push({
+                  goalId: box.id,
+                  subId: '',
+                  title: box.title,
+                  done: Boolean(box.done)
+                });
+              }
+            } else {
+              for (const sub of box.subItems || []) {
+                if (sub.blockType === 'divider' || !sub.title) continue;
+                items.push({
+                  goalId: box.id,
+                  subId: sub.id,
+                  title: sub.title,
+                  done: Boolean(sub.done)
+                });
+              }
+            }
+          }
+        }
+        let news = [];
+        try {
+          const cache = JSON.parse(
+            localStorage.getItem('setlifest_forex_calendar_v1') || 'null'
+          );
+          const now = Date.now();
+          news = (cache?.events || [])
+            .filter(
+              (e) =>
+                e &&
+                (e.impact === 'High' || e.impact === 'Medium') &&
+                e.at &&
+                new Date(e.at).getTime() > now
+            )
+            .sort((a, b) => new Date(a.at) - new Date(b.at))
+            .slice(0, 3)
+            .map((e) => ({
+              title: e.title,
+              currency: e.currency,
+              impact: e.impact,
+              at: new Date(e.at).getTime()
+            }));
+        } catch {
+          news = [];
+        }
+        const phaseLabel =
+          timerState.pomoPhase === 'break'
+            ? t('استراحت کوتاه', 'Short break')
+            : timerState.pomoPhase === 'longBreak'
+            ? t('استراحت بلند', 'Long break')
+            : t('تمرکز', 'Focus');
+        const snapshot = {
+          isEn,
+          updatedAt: Date.now(),
+          tasks: {
+            weekLabel: hasWeek
+              ? `${isEn ? MONTH_NAMES[taskWeekMonth].en : MONTH_NAMES[taskWeekMonth].fa} · ${
+                  isEn ? WEEK_NAMES[taskWeekNum].en : WEEK_NAMES[taskWeekNum].fa
+                }`
+              : t('کارهای روزانه', 'Daily Tasks'),
+            done: items.filter((i) => i.done).length,
+            total: items.length,
+            items: items.slice(0, 30)
+          },
+          timer: {
+            pomo: {
+              phaseLabel,
+              round: timerState.pomoRound,
+              rounds: timerState.pomoSettings?.rounds || 4,
+              running: Boolean(timerState.pomoRunning),
+              endAt: timerState.pomoEndAt || 0,
+              remainingSec: Math.round(pomoRemainingSec),
+              durationSec: timerState.pomoDurationSec
+            },
+            normal: {
+              running: Boolean(timerState.running),
+              endAt: timerState.endAt || 0,
+              remainingSec: Math.round(timerRemainingSec),
+              durationSec: timerState.durationSec
+            }
+          },
+          news
+        };
+        native
+          .setWidgetData?.({ data: JSON.stringify(snapshot) })
+          .catch(() => {});
+      } catch {
+        /* widgets keep their last snapshot */
+      }
+    }, 500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, timerState, taskWeekMonth, taskWeekNum, isEn]);
+
+  // Widget taps queued while the app was closed (tick a task,
+  // play/pause a timer) plus the section a widget asked to open.
+  const applyWidgetPendingActions = async () => {
+    const native = nativePlugin();
+    if (!native) return;
+    try {
+      const result = await native.getPendingActions?.();
+      const actions = JSON.parse(result?.actions || '[]');
+      if (Array.isArray(actions) && actions.length > 0) {
+        await native.clearPendingActions?.().catch(() => {});
+        for (const action of actions) {
+          if (action?.type === 'toggleTask' && action.goalId) {
+            setData((prev) => ({
+              ...prev,
+              goals: (prev.goals || []).map((g) => {
+                if (g.id !== action.goalId) return g;
+                if (action.subId) {
+                  return {
+                    ...g,
+                    subItems: (g.subItems || []).map((sub) =>
+                      sub.id === action.subId
+                        ? { ...sub, done: !sub.done }
+                        : sub
+                    )
+                  };
+                }
+                return { ...g, done: !g.done };
+              })
+            }));
+          } else if (action?.type === 'togglePomodoro') {
+            handleStartPausePomodoro();
+          } else if (action?.type === 'toggleTimer') {
+            handleStartPauseCountdown();
+          }
+        }
+      }
+    } catch {
+      /* next open retries */
+    }
+  };
+  widgetPendingRef.current = applyWidgetPendingActions;
+
+  useEffect(() => {
+    const native = nativePlugin();
+    if (!native) return undefined;
+    let removed = false;
+    const handles = [];
+    const openSection = (section) => {
+      if (section) navigateToSectionRef.current?.(section);
+      widgetPendingRef.current?.();
+    };
+    native
+      .addListener?.('openSection', (event) => openSection(event?.section))
+      .then((handle) => {
+        if (removed) handle?.remove?.();
+        else handles.push(handle);
+      })
+      .catch(() => {});
+    native
+      .getLaunchSection?.()
+      .then((result) => openSection(result?.section))
+      .catch(() => {});
+    widgetPendingRef.current?.();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        widgetPendingRef.current?.();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      removed = true;
+      handles.forEach((handle) => handle?.remove?.());
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Full snapshot for the model (full access, 2026-12-11): every
   // section and every data set — habits (with recent logs), goals,
   // tasks, calendar notes, library, dollar finance + categories,
@@ -9627,7 +10154,7 @@ function SetlifestCore() {
       const recentLogs = {};
       Object.keys(logs)
         .sort()
-        .slice(-90)
+        .slice(-31)
         .forEach((day) => {
           recentLogs[day] = logs[day];
         });
@@ -9693,7 +10220,7 @@ function SetlifestCore() {
         d.roadmap,
         isEn
       ).map(({ logo, ...rest }) => ({ ...rest, hasLogo: Boolean(logo) })),
-      tradeJournal: normalizeTradeJournal(d.tradeJournal).map(
+      tradeJournal: normalizeTradeJournal(d.tradeJournal).slice(-150).map(
         ({ image, voice, ...rest }) => ({
           ...rest,
           hasImage: Boolean(image),
@@ -9747,17 +10274,30 @@ function SetlifestCore() {
       }
     };
     const text = JSON.stringify(snapshot);
-    return text.length > 120000 ? `${text.slice(0, 120000)}…(truncated)` : text;
+    return text.length > 60000 ? `${text.slice(0, 60000)}…(truncated)` : text;
   };
 
-  const buildAiSystemPrompt = (cfg, context) => {
-    const langName = isEn ? 'English' : 'Persian (فارسی)';
+  const buildAiSystemPrompt = (cfg, context, userText = '') => {
+    // The reply language follows the user's own message: Persian in,
+    // Persian out — even when the app interface is in English (and
+    // the reverse). Only an ambiguous message (numbers, a symbol)
+    // falls back to the app language.
+    const userWritesPersian = /[\u0600-\u06FF]/.test(userText);
+    const userWritesLatin = /[A-Za-z]{2,}/.test(userText);
+    const replyPersian = userWritesPersian
+      ? true
+      : userWritesLatin
+      ? false
+      : !isEn;
+    const langName = replyPersian ? 'Persian (فارسی)' : 'English';
     const lines = [
       `You are the AI assistant inside the user's personal app "Setlifest". You have FULL ACCESS to every section and all of the site's data: habits (good/bad, with logs), goals and tasks (general/monthly/weekly/daily blocks), a Jalali calendar with day notes, زمان (normal timer, pomodoro, wake-up alarms), a calculator, a node-based roadmap workspace (boxes with milestone/task/habit/resource nodes), a ترید (trade) section (ژورنال journal with accounts/setups/checklists/symbols/withdrawals/challenge settings, زمان market-session times, خبر Forex Factory news), and a library (courses with chapters/parts, books, movies, series, shopping, best moments, challenges, trips, and finance: دلاری dollar income/expense with categories, پس‌انداز savings in تومان, هدف مالی financial goals). The user can also send you photos and files in this chat; read them and act on them (e.g. record the trade/expense/task shown in a photo) when asked.`,
       context
         ? `The user opened you from the "${context.en}" section of the app (${context.fa}), but you are NOT limited to it: whatever change the user asks for, in any section of the app, apply it there in the same reply. The opened section is only a hint when the request names no section (opened from the calendar, "add a meeting tomorrow" means a calendar note; opened from finance, a money amount means a dollar income/expense row; opened from trips, it means a trip bullet).${context.detail ? ` ${context.detail}` : ''}`
         : `You are not limited to any section: whatever change the user asks for, in any section of the app, apply it there in the same reply.`,
-      `Always reply in ${langName}, briefly and helpfully.`,
+      replyPersian
+        ? 'زبان پاسخ: حتماً و فقط به فارسی جواب بده (متن «reply» کاملاً فارسی باشد)، کوتاه و مفید. Even if the app interface is in English, the user wrote in Persian, so your reply must be in Persian.'
+        : `Always reply in ${langName} — the language of the user's latest message — briefly and helpfully.`,
       `Answer with ONLY a JSON object, no markdown fences: {"reply": "your message to the user", "operations": [ ... ]}.`,
       `When the user asks you to change something anywhere in the app, put the changes in "operations" and confirm them in "reply". When no change is asked, "operations" must be []. Never invent ids: use ids from the app data below for updates/deletes. You may combine operations from several sections in one reply.`,
       `Supported operations (use exactly these shapes):`,
@@ -11642,21 +12182,32 @@ function SetlifestCore() {
     };
     const history = aiMessages
       .filter((m) => m.role === 'user' || m.role === 'assistant')
-      .slice(-12)
-      .map((m) => ({ role: m.role, content: m.content }));
+      .slice(-8)
+      .map((m) => ({
+        role: m.role,
+        content: String(m.content || '').slice(0, 2000)
+      }));
     setAiMessages((prev) => [...prev, userMsg].slice(-80));
     setAiInput('');
     setAiAttachments([]);
     setAiError('');
     setAiSending(true);
+    setAiStreamText('');
     try {
+      let lastStreamPaint = 0;
       const rawReply = await callAiApi(
         cfg,
-        buildAiSystemPrompt(cfg, aiContext),
+        buildAiSystemPrompt(cfg, aiContext, text),
         history,
         text,
         isEn,
-        attachments
+        attachments,
+        (rawSoFar) => {
+          const now = Date.now();
+          if (now - lastStreamPaint < 60) return;
+          lastStreamPaint = now;
+          setAiStreamText(extractPartialAiReply(rawSoFar));
+        }
       );
       const { reply, operations } = parseAiEnvelope(rawReply);
       let applied = [];
@@ -11721,6 +12272,7 @@ function SetlifestCore() {
       );
     } finally {
       setAiSending(false);
+      setAiStreamText('');
     }
   };
 
@@ -26279,6 +26831,10 @@ function SetlifestCore() {
           </span>
         </div>
       </button>
+      <p className="text-center text-[11px] font-bold text-white/35 pt-1">
+        Setlifest · {t('نسخه', 'Version')}{' '}
+        <span dir="ltr">1.1.0</span>
+      </p>
     </div>
   );
 
@@ -27354,14 +27910,29 @@ function SetlifestCore() {
                   </div>
                 )
               )}
-              {aiSending && (
+              {aiSending && aiStreamText && (
+                <div className="flex justify-start">
+                  <div
+                    className={`max-w-[88%] rounded-[22px] rounded-es-md px-4 py-3 text-white/90 ${ui.card}`}
+                  >
+                    <p
+                      dir="auto"
+                      className="text-sm leading-relaxed whitespace-pre-wrap break-words text-start"
+                    >
+                      {aiStreamText}
+                      <span className="animate-pulse text-[#60A5FA]"> ▍</span>
+                    </p>
+                  </div>
+                </div>
+              )}
+              {aiSending && !aiStreamText && (
                 <div className="flex justify-start">
                   <div
                     className={`rounded-[22px] rounded-es-md px-4 py-3 flex items-center gap-2 ${ui.card}`}
                   >
                     <Bot className="w-4 h-4 text-[#60A5FA] animate-pulse" />
                     <span className="text-xs font-bold text-white/60 animate-pulse">
-                      {t('در حال فکر کردن...', 'Thinking...')}
+                      {t('در حال نوشتن...', 'Writing...')}
                     </span>
                   </div>
                 </div>
@@ -27646,6 +28217,8 @@ function SetlifestCore() {
     window.scrollTo({ top: 0 });
   };
 
+  navigateToSectionRef.current = navigateToSection;
+
   // ---------------- MAIN APP SHELL ----------------
   return (
     <div
@@ -27654,8 +28227,17 @@ function SetlifestCore() {
     >
       <GlobalStyles />
 
-      <main className="max-w-lg mx-auto px-4 pt-5">
+      <main
+        className="max-w-lg mx-auto px-4"
+        style={{
+          paddingTop: 'calc(1.25rem + env(safe-area-inset-top))'
+        }}
+      >
         {renderTopHeader()}
+        <div
+          key={`${activeTab}|${homeSubView || ''}|${homeGroup}|${librarySection || ''}|${planSubView}|${settingsView || ''}`}
+          className="setlifest-view-in"
+        >
 
         {activeTab === 'home' && homeSubView === null && (
           <div className="space-y-4">
@@ -27888,6 +28470,7 @@ function SetlifestCore() {
         {activeTab === 'plan' && renderPlanTab()}
         {activeTab === 'library' && renderLibraryTab()}
         {activeTab === 'settings' && renderSettingsTab()}
+        </div>
       </main>
 
       {/* Habit Add/Edit Modal */}
@@ -28286,7 +28869,10 @@ function SetlifestCore() {
       {renderAiChat()}
 
       {/* FLOATING MATTE BOTTOM NAVIGATION (Library, Home, Goals & Tasks) */}
-      <nav className="fixed bottom-4 inset-x-0 z-30 px-4">
+      <nav
+        className="fixed inset-x-0 z-30 px-4"
+        style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
+      >
         <div
           dir="ltr"
           className={`max-w-[300px] mx-auto rounded-[30px] p-2.5 grid grid-cols-3 gap-1.5 ${ui.cardStrong}`}
