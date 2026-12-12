@@ -1,0 +1,95 @@
+name: Build Android APK
+
+# Builds the Setlifest Android app with Capacitor. Every run uploads
+# the installable APK as a workflow artifact (Actions tab -> this run
+# -> Artifacts -> setlifest-apk); a manual run (workflow_dispatch)
+# also publishes it to the GitHub Release for the current version
+# (v1.1.2), like the other projects — bump the tag here and
+# versionName/versionCode in android/app/build.gradle together for
+# each release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Set up Node.js (Capacitor CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK packages
+        # The runner image ships the Android command-line tools and puts
+        # sdkmanager on PATH; just add the platform/build-tools the
+        # committed android/ project targets (compileSdk 36).
+        # (android-actions/setup-android broke when GitHub moved the
+        # cmdline-tools install path, so call sdkmanager directly.)
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" || true
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Refresh data snapshots (dollar rate + economic calendar)
+        run: bun run fetch-data
+
+      - name: Build the static client
+        run: bun run build
+
+      - name: Sync Capacitor Android project
+        run: bunx cap sync android
+
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug
+
+      - name: Stage APK with a stable name
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk setlifest.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: setlifest-apk
+          path: setlifest.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (manual runs only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.1.2 >/dev/null 2>&1; then
+            gh release upload v1.1.2 setlifest.apk --clobber
+            gh release edit v1.1.2 \
+              --title "Setlifest v1.1.2" \
+              --notes "Setlifest Android app v1.1.2 — much faster reload/startup (self-hosted Vazirmatn font instead of Google Fonts, heavy sections load on first open, instant cached shell on slow connections) and the 1x1 shortcut widget now shows the chosen section's own bold blue icon (calculator, calendar, …) instead of the app logo."
+          else
+            gh release create v1.1.2 setlifest.apk \
+              --title "Setlifest v1.1.2" \
+              --notes "Setlifest Android app v1.1.2 — much faster reload/startup (self-hosted Vazirmatn font instead of Google Fonts, heavy sections load on first open, instant cached shell on slow connections) and the 1x1 shortcut widget now shows the chosen section's own bold blue icon (calculator, calendar, …) instead of the app logo."
+          fi
