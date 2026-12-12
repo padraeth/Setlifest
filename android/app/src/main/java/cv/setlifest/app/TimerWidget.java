@@ -38,6 +38,10 @@ public class TimerWidget extends AppWidgetProvider {
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
+        if (WidgetData.isRefreshBroadcast(intent)) {
+            WidgetData.refreshAll(context);
+            return;
+        }
         String action = intent.getAction();
         boolean pomo = ACTION_TOGGLE_POMO.equals(action);
         boolean timer = ACTION_TOGGLE_TIMER.equals(action);

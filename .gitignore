@@ -33,7 +33,9 @@ android/app/src/main/assets/capacitor.plugins.json
 android/capacitor-cordova-android-plugins/
 *.keystore
 *.jks
+*.p12
 keystore.properties
+github-secrets-to-add.txt
 
 # OS / editor
 .DS_Store

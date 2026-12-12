@@ -78,6 +78,18 @@ public final class WidgetData {
         prefs(context).edit().remove(KEY_PENDING).apply();
     }
 
+    /**
+     * True for the broadcasts that mean "the APK or the device just
+     * changed under the launcher": the stored RemoteViews may point
+     * at stale resource ids, so every widget must push fresh views.
+     */
+    static boolean isRefreshBroadcast(Intent intent) {
+        if (intent == null) return false;
+        String action = intent.getAction();
+        return Intent.ACTION_MY_PACKAGE_REPLACED.equals(action) ||
+            Intent.ACTION_BOOT_COMPLETED.equals(action);
+    }
+
     /** Ask every placed Setlifest widget to redraw. */
     static void refreshAll(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);

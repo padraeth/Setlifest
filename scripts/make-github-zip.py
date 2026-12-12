@@ -690,7 +690,9 @@ android/app/src/main/assets/capacitor.plugins.json
 android/capacitor-cordova-android-plugins/
 *.keystore
 *.jks
+*.p12
 keystore.properties
+github-secrets-to-add.txt
 
 # OS / editor
 .DS_Store
@@ -1111,7 +1113,7 @@ def standalone_package_json() -> bytes:
     )
     package = {
         "name": "setlifest",
-        "version": "1.1.2",
+        "version": "1.1.3",
         "private": True,
         "description": "Setlifest — Personal Life OS (habits, goals, roadmap, trade journal, library, finance, Jalali calendar, timer, calculator, in-app AI).",
         "type": "module",
@@ -1242,6 +1244,7 @@ def collect_files() -> dict:
     )
     android_skip_names = {
         "local.properties",
+        "github-secrets-to-add.txt",
         "capacitor.config.json",
         "capacitor.plugins.json",
     }
@@ -1347,6 +1350,9 @@ FORBIDDEN_PARTS = [
     "local.properties",
     "assets/public/",
     ".keystore",
+    ".jks",
+    ".p12",
+    "github-secrets-to-add",
 ]
 
 

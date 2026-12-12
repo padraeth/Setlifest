@@ -8,13 +8,18 @@
     android:orientation="vertical"
     android:padding="8dp">
     <!-- The chosen section's own icon (bold blue), set per widget in
-         ShortcutWidget.updateOne; the calculator shortcut shows the
-         calculator icon, the calendar one the calendar icon, etc. -->
+         ShortcutWidget.updateOne as a rendered Bitmap; the calculator
+         shortcut shows the calculator icon, the calendar one the
+         calendar, etc. The layout itself must NOT reference the
+         vector drawables: launchers inflate this layout in their own
+         process, and a vector android:src there makes inflation fail
+         on many phones ("Can't load widget"). The launcher icon is
+         only the placeholder until the provider pushes the bitmap. -->
     <ImageView
         android:id="@+id/widget_shortcut_icon"
         android:layout_width="56dp"
         android:layout_height="56dp"
-        android:src="@drawable/widget_section_home"
+        android:src="@mipmap/ic_launcher"
         android:contentDescription="@string/app_name" />
     <TextView
         android:id="@+id/widget_shortcut_label"

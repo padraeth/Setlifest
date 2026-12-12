@@ -3,7 +3,13 @@ package cv.setlifest.app;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.widget.RemoteViews;
+
+import androidx.core.content.ContextCompat;
 
 /**
  * 1×1 shortcut widget: the chosen section's own icon (bold blue,
@@ -33,6 +39,20 @@ public class ShortcutWidget extends AppWidgetProvider {
     }
 
     @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        // After an app update (or a reboot) the launcher still holds
+        // RemoteViews built against the previous APK, whose resource
+        // ids may no longer match — that is what leaves "Can't load
+        // widget" on the home screen. Push fresh views for every
+        // placed widget so they heal themselves without being
+        // removed and re-added.
+        if (WidgetData.isRefreshBroadcast(intent)) {
+            WidgetData.refreshAll(context);
+        }
+    }
+
+    @Override
     public void onDeleted(Context context, int[] widgetIds) {
         android.content.SharedPreferences.Editor editor =
             WidgetData.prefs(context).edit();
@@ -55,16 +75,49 @@ public class ShortcutWidget extends AppWidgetProvider {
             context.getPackageName(),
             R.layout.widget_shortcut
         );
-        views.setImageViewResource(
-            R.id.widget_shortcut_icon,
-            iconForSection(section)
-        );
+        // Render the section's vector icon to a Bitmap here, in our
+        // own process, and hand the launcher a bitmap. Passing the
+        // vector resource itself (setImageViewResource / android:src)
+        // makes RemoteViews inflation fail in many launchers, which
+        // is exactly the "Can't load widget" placeholder.
+        Bitmap icon = renderIcon(context, iconForSection(section));
+        if (icon != null) {
+            views.setImageViewBitmap(R.id.widget_shortcut_icon, icon);
+        } else {
+            views.setImageViewResource(
+                R.id.widget_shortcut_icon,
+                R.mipmap.ic_launcher
+            );
+        }
         views.setTextViewText(R.id.widget_shortcut_label, label);
         views.setOnClickPendingIntent(
             R.id.widget_shortcut_root,
             WidgetData.openSectionIntent(context, section, 1000 + widgetId)
         );
         manager.updateAppWidget(widgetId, views);
+    }
+
+    /** Draw a vector drawable into a bitmap for RemoteViews. */
+    private static Bitmap renderIcon(Context context, int drawableRes) {
+        try {
+            Drawable drawable = ContextCompat.getDrawable(
+                context,
+                drawableRes
+            );
+            if (drawable == null) return null;
+            int size = 192;
+            Bitmap bitmap = Bitmap.createBitmap(
+                size,
+                size,
+                Bitmap.Config.ARGB_8888
+            );
+            Canvas canvas = new Canvas(bitmap);
+            drawable.setBounds(0, 0, size, size);
+            drawable.draw(canvas);
+            return bitmap;
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     /** Bold blue section icon (res/drawable/widget_section_*.xml). */

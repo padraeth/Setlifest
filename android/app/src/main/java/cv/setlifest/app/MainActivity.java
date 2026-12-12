@@ -21,6 +21,11 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SetlifestNativePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
+        // Push fresh RemoteViews to every placed widget: after an app
+        // update the launcher may still hold views built against the
+        // old APK ("Can't load widget"); opening the app once heals
+        // them in place.
+        WidgetData.refreshAll(this);
         applySystemBarInsets();
         handleIntent(getIntent());
     }

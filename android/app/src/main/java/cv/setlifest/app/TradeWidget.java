@@ -3,6 +3,7 @@ package cv.setlifest.app;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Color;
 import android.widget.RemoteViews;
 
@@ -65,6 +66,14 @@ public class TradeWidget extends AppWidgetProvider {
     private static final ZoneId TEHRAN = ZoneId.of("Asia/Tehran");
     private static final DateTimeFormatter HH_MM =
         DateTimeFormatter.ofPattern("HH:mm");
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        if (WidgetData.isRefreshBroadcast(intent)) {
+            WidgetData.refreshAll(context);
+        }
+    }
 
     @Override
     public void onUpdate(

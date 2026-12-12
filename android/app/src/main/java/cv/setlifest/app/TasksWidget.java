@@ -66,6 +66,10 @@ public class TasksWidget extends AppWidgetProvider {
     @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
+        if (WidgetData.isRefreshBroadcast(intent)) {
+            WidgetData.refreshAll(context);
+            return;
+        }
         if (!ACTION_TOGGLE.equals(intent.getAction())) return;
         String goalId = intent.getStringExtra("goalId");
         String subId = intent.getStringExtra("subId");
