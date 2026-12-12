@@ -1111,7 +1111,7 @@ def standalone_package_json() -> bytes:
     )
     package = {
         "name": "setlifest",
-        "version": "1.1.0",
+        "version": "1.1.1",
         "private": True,
         "description": "Setlifest — Personal Life OS (habits, goals, roadmap, trade journal, library, finance, Jalali calendar, timer, calculator, in-app AI).",
         "type": "module",

@@ -3040,7 +3040,38 @@ function nativePlugin() {
   try {
     const cap = window.Capacitor;
     if (cap && cap.isNativePlatform && cap.isNativePlatform()) {
-      return (cap.Plugins && cap.Plugins.SetlifestNative) || null;
+      const raw = (cap.Plugins && cap.Plugins.SetlifestNative) || null;
+      if (!raw) return null;
+      // The plugin is reached through window.Capacitor.Plugins
+      // directly, not through @capacitor/core's registerPlugin, so
+      // nothing normalises its return values: the native bridge's
+      // addListener hands back the listener handle synchronously
+      // (only registerPlugin wraps it in a Promise), while the
+      // @PluginMethod calls return Promises. Taking .then() off the
+      // raw addListener result therefore crashed the app on open
+      // ("p.call(...).then is not a function", v1.1.0). Every method
+      // is wrapped here so callers always get a real Promise — a
+      // synchronous handle/result resolves as-is, a missing method
+      // resolves to undefined, and a synchronous throw becomes a
+      // rejection the callers' .catch() already handles.
+      const call =
+        (name) =>
+        (...args) => {
+          try {
+            return Promise.resolve(raw[name]?.(...args));
+          } catch (error) {
+            return Promise.reject(error);
+          }
+        };
+      return {
+        addListener: call('addListener'),
+        getGoogleAuthReturn: call('getGoogleAuthReturn'),
+        getLaunchSection: call('getLaunchSection'),
+        getPendingActions: call('getPendingActions'),
+        clearPendingActions: call('clearPendingActions'),
+        setWidgetData: call('setWidgetData'),
+        openExternal: call('openExternal')
+      };
     }
   } catch {
     /* not the Android app */
@@ -26833,7 +26864,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.1.0</span>
+        <span dir="ltr">1.1.1</span>
       </p>
     </div>
   );
