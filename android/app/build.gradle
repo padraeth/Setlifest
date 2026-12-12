@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "cv.setlifest.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 5
-        versionName "1.1.3"
+        versionCode 6
+        versionName "1.1.4"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -24,10 +24,10 @@ android {
     }
     // Fixed release signing: every published APK is signed with the
     // SAME keystore, so a new version installs over the previous one
-    // as an update (data and widgets stay). The keystore itself and
-    // its passwords never live in the repo — CI decodes them from
-    // GitHub Actions secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD,
-    // KEY_ALIAS, KEY_PASSWORD) and passes them through the
+    // as an update (data and widgets stay). The keystore is committed
+    // password-encrypted as keystore.b64 in the repo root; CI decodes
+    // it and passes its path plus the passwords (GitHub Actions
+    // secrets KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) through the
     // environment. Without those variables a local release build is
     // simply unsigned, exactly like a plain Capacitor template.
     signingConfigs {

@@ -1113,7 +1113,7 @@ def standalone_package_json() -> bytes:
     )
     package = {
         "name": "setlifest",
-        "version": "1.1.3",
+        "version": "1.1.4",
         "private": True,
         "description": "Setlifest — Personal Life OS (habits, goals, roadmap, trade journal, library, finance, Jalali calendar, timer, calculator, in-app AI).",
         "type": "module",
@@ -1352,6 +1352,7 @@ FORBIDDEN_PARTS = [
     ".keystore",
     ".jks",
     ".p12",
+    "keystore.b64",
     "github-secrets-to-add",
 ]
 

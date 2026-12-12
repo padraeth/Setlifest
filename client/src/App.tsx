@@ -2992,12 +2992,22 @@ function HabitFormModal({
 // setlifest_* localStorage entry (timer/pomodoro/alarm settings,
 // journal accounts/setups/checklists, calculator, trade-time and news
 // settings, AI registration and chat, …) and the alarm sound files
-// kept in IndexedDB. Once connected it backs up automatically after
-// changes; restoring brings all of it back. The sign-in runs through
-// Google Identity Services; all of its configuration lives here in
-// code, so the user only ever taps the one «وصل کردن حساب گوگل»
-// button. Only the login password and the Google access token itself
-// are never put in the backup.
+// kept in IndexedDB. The website and the Android app are one and the
+// same through this copy: each surface needs its own one-time Google
+// sign-in with the same account (an OAuth token cannot move between
+// them), and after that they stay unified by two-way automatic sync —
+// on open / connect / return to the foreground, a newer Drive backup
+// is pulled in automatically; after any change, the complete backup
+// is pushed automatically (debounced). If both sides changed since
+// the last sync, the later change wins (last-write-wins by time), so
+// a newer local change is never overwritten by an older backup, and
+// a fresh install connecting for the first time restores the existing
+// backup instead of overwriting it with empty data. The sign-in runs
+// through Google Identity Services on the website and the system
+// browser in the app; all of its configuration lives here in code, so
+// the user only ever taps the one «وصل کردن حساب گوگل» button. Only
+// the login password and the Google access token itself are never
+// put in the backup.
 // ============================================================================
 // The app's own Google sign-in registration, configured here — never asked
 // from the user. This is the public OAuth client ID from the user's own
@@ -3010,6 +3020,10 @@ const GOOGLE_CLIENT_ID =
 const GOOGLE_ACCOUNTS_KEY = 'setlifest_google_accounts_v1';
 const GOOGLE_CLIENT_ID_KEY = 'setlifest_google_client_id_v1';
 const GOOGLE_SESSION_KEY = 'setlifest_google_session_v1';
+// When this device's data last changed (ms epoch). Device-local sync
+// bookkeeping for last-write-wins; excluded from the backup like the
+// account list and the token.
+const GOOGLE_LOCAL_CHANGED_KEY = 'setlifest_google_local_changed_v1';
 const GOOGLE_DRIVE_FILE_NAME = 'setlifest-data.json';
 const GOOGLE_SCOPES =
   'openid email profile https://www.googleapis.com/auth/drive.appdata';
@@ -3039,26 +3053,60 @@ function loadGoogleClientId() {
   }
 }
 
-// The access token is kept for this browser session only; once it expires
-// the account stays listed and one tap reconnects it.
+// The access token is kept on this device (localStorage, excluded
+// from every backup) so closing and reopening the app or website
+// keeps the account connected and syncing until the token itself
+// expires (~1 hour, Google's limit for this sign-in type). Once it
+// expires the account stays listed as connected and one tap (or, on
+// the website, a silent refresh) reconnects it.
 function loadGoogleSession() {
-  try {
-    const parsed = JSON.parse(
-      sessionStorage.getItem(GOOGLE_SESSION_KEY) || 'null'
-    );
-    if (
-      parsed &&
-      typeof parsed.accessToken === 'string' &&
-      typeof parsed.email === 'string' &&
-      typeof parsed.expiresAt === 'number' &&
-      parsed.expiresAt > Date.now()
-    ) {
-      return parsed;
+  for (const store of [localStorage, sessionStorage]) {
+    try {
+      const parsed = JSON.parse(store.getItem(GOOGLE_SESSION_KEY) || 'null');
+      if (
+        parsed &&
+        typeof parsed.accessToken === 'string' &&
+        typeof parsed.email === 'string' &&
+        typeof parsed.expiresAt === 'number' &&
+        parsed.expiresAt > Date.now()
+      ) {
+        return parsed;
+      }
+    } catch {
+      /* try the next store */
     }
+  }
+  return null;
+}
+
+function saveGoogleSession(session) {
+  try {
+    localStorage.setItem(GOOGLE_SESSION_KEY, JSON.stringify(session));
+  } catch {
+    /* storage unavailable: this visit still syncs */
+  }
+  try {
+    sessionStorage.removeItem(GOOGLE_SESSION_KEY);
   } catch {
     /* ignore */
   }
-  return null;
+}
+
+function loadLocalChangedAt() {
+  try {
+    const value = Number(localStorage.getItem(GOOGLE_LOCAL_CHANGED_KEY));
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function stampLocalChanged(at = Date.now()) {
+  try {
+    localStorage.setItem(GOOGLE_LOCAL_CHANGED_KEY, String(at));
+  } catch {
+    /* ignore */
+  }
 }
 
 let googleIdentityPromise = null;
@@ -3152,7 +3200,8 @@ const BACKUP_EXCLUDED_STORAGE_KEYS = [
   SESSION_KEY,
   GOOGLE_ACCOUNTS_KEY,
   GOOGLE_CLIENT_ID_KEY,
-  GOOGLE_SESSION_KEY
+  GOOGLE_SESSION_KEY,
+  GOOGLE_LOCAL_CHANGED_KEY
 ];
 // Refetchable caches: included in the payload, but a refresh of one
 // must not by itself trigger an automatic upload.
@@ -4537,7 +4586,7 @@ function SetlifestCore() {
   const [backupStatusMsg, setBackupStatusMsg] = useState('');
   const [settingsView, setSettingsView] = useState(null); // null | 'language' | 'ai' | 'google' | 'credentials' | 'backup' | 'time'
   // Google accounts (connected accounts persist in their own localStorage
-  // key; the access token lives in sessionStorage only)
+  // key; the access token persists on this device only, never in backups)
   const [googleAccounts, setGoogleAccounts] = useState(() =>
     loadGoogleAccounts()
   );
@@ -4552,9 +4601,9 @@ function SetlifestCore() {
   const [googleError, setGoogleError] = useState('');
   const [googleConfirmRestore, setGoogleConfirmRestore] = useState(false);
   const [googleConfirmRemove, setGoogleConfirmRemove] = useState(null); // email
-  // Automatic complete backup once connected: '' | 'checking' |
-  // 'saving' | 'saved' | 'newer' (Drive holds a newer backup that
-  // must not be overwritten silently) | 'error'
+  // Automatic two-way sync once connected: '' | 'checking' |
+  // 'pulling' (a newer Drive backup is being applied) | 'saving' |
+  // 'saved' (app and website are in sync) | 'error'
   const [googleAutoStatus, setGoogleAutoStatus] = useState('');
   const googleSyncRef = useRef({
     inFlight: false,
@@ -4565,7 +4614,9 @@ function SetlifestCore() {
     checkedFor: '',
     fingerprint: '',
     extraFingerprint: '',
-    timer: null
+    timer: null,
+    lastCheckAt: 0,
+    silentRefreshTriedFor: ''
   });
   // AI assistant states (config + chat persist in their own localStorage keys)
   const [aiConfig, setAiConfig] = useState(() => loadAiConfig());
@@ -9365,6 +9416,14 @@ function SetlifestCore() {
       googleSyncRef.current.timer = null;
     }
     setGoogleAutoStatus('');
+    // The account itself stays listed as connected; only the expired
+    // token goes, so one tap (or a silent website refresh) resumes
+    // syncing with the same account.
+    try {
+      localStorage.removeItem(GOOGLE_SESSION_KEY);
+    } catch {
+      /* ignore */
+    }
     try {
       sessionStorage.removeItem(GOOGLE_SESSION_KEY);
     } catch {
@@ -9376,8 +9435,14 @@ function SetlifestCore() {
   // this session can save/restore the app data in that account's Drive.
   // Shared finish for both sign-in paths (website popup / Android
   // system browser): fetch the profile, keep the session, list the
-  // account and start the automatic complete backup.
-  const finishGoogleConnect = async (accessToken, expiresInSec) => {
+  // account and start the automatic two-way sync (a first connect on
+  // this surface pulls the existing Drive backup in, so the app and
+  // the website immediately show the same data).
+  const finishGoogleConnect = async (
+    accessToken,
+    expiresInSec,
+    { silent = false } = {}
+  ) => {
     const profileRes = await fetch(
       'https://openidconnect.googleapis.com/v1/userinfo',
       { headers: { Authorization: `Bearer ${accessToken}` } }
@@ -9391,11 +9456,7 @@ function SetlifestCore() {
       expiresAt: Date.now() + Math.max(60, expiresInSec || 3600) * 1000
     };
     setGoogleSession(session);
-    try {
-      sessionStorage.setItem(GOOGLE_SESSION_KEY, JSON.stringify(session));
-    } catch {
-      /* ignore */
-    }
+    saveGoogleSession(session);
     const existing = loadGoogleAccounts();
     const others = existing.filter((a) => a.email !== profile.email);
     const previous = existing.find((a) => a.email === profile.email);
@@ -9407,20 +9468,23 @@ function SetlifestCore() {
         picture: profile.picture || previous?.picture || '',
         connectedAt: previous?.connectedAt || new Date().toISOString(),
         lastSavedAt: previous?.lastSavedAt || '',
-        lastRestoredAt: previous?.lastRestoredAt || ''
+        lastRestoredAt: previous?.lastRestoredAt || '',
+        lastSyncAt: previous?.lastSyncAt || ''
       },
       ...others
     ]);
     googleSessionRef.current = session;
-    setGoogleError('');
-    setGoogleMsg(
-      t(
-        `حساب ${profile.email} وصل شد. بکاپ کامل (اطلاعات، عکس‌ها و ویس‌ها) به‌صورت خودکار در گوگل درایو همین حساب ذخیره می‌شود.`,
-        `${profile.email} is connected. A complete backup (data, photos and voice notes) is saved automatically to this account's Google Drive.`
-      )
-    );
-    // Start the automatic complete backup right away (it never
-    // overwrites a newer Drive backup silently — see the check).
+    if (!silent) {
+      setGoogleError('');
+      setGoogleMsg(
+        t(
+          `حساب ${profile.email} وصل شد. در حال همگام‌سازی با گوگل درایو همین حساب؛ برنامه و سایت از این به بعد یکی هستند و تغییرات خودکار بین آن‌ها منتقل می‌شود.`,
+          `${profile.email} is connected. Syncing with this account's Google Drive; the app and the website are now one, and changes move between them automatically.`
+        )
+      );
+    }
+    // Sync right away: pull a newer Drive backup in, or push this
+    // device's newer changes up (see the check for the rules).
     checkGoogleAutoSync().catch(() => {});
   };
 
@@ -9557,6 +9621,53 @@ function SetlifestCore() {
       );
     } finally {
       setGoogleBusy('');
+    }
+  };
+
+  // Website only: when the token has expired but the account is
+  // known, try to renew it without any tap (Google Identity Services
+  // with no prompt — it succeeds while the browser is still signed
+  // in to that Google account and consent stands). The Android app
+  // cannot do this silently (sign-in must go through the system
+  // browser), so there the account stays listed as connected and one
+  // tap on «وصل کردن دوباره» resumes syncing. A failed silent try
+  // changes nothing and is not retried until the next open.
+  const trySilentGoogleRefresh = async (email) => {
+    const sync = googleSyncRef.current;
+    if (!email || nativePlugin()) return false;
+    if (sync.silentRefreshTriedFor === email) return false;
+    sync.silentRefreshTriedFor = email;
+    const clientId = (loadGoogleClientId() || googleClientId).trim();
+    if (!validGoogleClientId(clientId)) return false;
+    try {
+      const google = await loadGoogleIdentity();
+      const tokenResponse = await Promise.race([
+        new Promise((resolve, reject) => {
+          const client = google.accounts.oauth2.initTokenClient({
+            client_id: clientId,
+            scope: GOOGLE_SCOPES,
+            hint: email,
+            callback: (resp) =>
+              resp?.access_token
+                ? resolve(resp)
+                : reject(new Error(resp?.error || 'no-token')),
+            error_callback: (err) =>
+              reject(new Error(err?.type || 'sign-in-closed'))
+          });
+          client.requestAccessToken({ prompt: '' });
+        }),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error('silent-timeout')), 10000)
+        )
+      ]);
+      await finishGoogleConnect(
+        tokenResponse.access_token,
+        tokenResponse.expires_in,
+        { silent: true }
+      );
+      return true;
+    } catch {
+      return false;
     }
   };
 
@@ -9709,7 +9820,10 @@ function SetlifestCore() {
   };
 
   // One complete backup upload. Automatic runs skip when nothing
-  // changed since the last successful backup; manual runs always go.
+  // changed since the last successful sync, and never overwrite a
+  // Drive backup that changed since then (the other surface saved
+  // meanwhile) — that case hands over to the sync check, which
+  // pulls or pushes by last-write-wins. Manual runs always go.
   const uploadGoogleBackup = async ({ manual = false, force = false } = {}) => {
     const sync = googleSyncRef.current;
     const session = loadGoogleSession() || googleSessionRef.current;
@@ -9721,6 +9835,7 @@ function SetlifestCore() {
     }
     sync.inFlight = true;
     setGoogleAutoStatus('saving');
+    let diverged = false;
     try {
       const built = await buildFullBackupPayload();
       if (!manual && !force && built.fingerprint === sync.fingerprint) {
@@ -9729,6 +9844,20 @@ function SetlifestCore() {
         return { skipped: true, counts: built.counts };
       }
       const existing = await findGoogleDriveFile();
+      if (!manual && !force && existing?.modifiedTime) {
+        const account = loadGoogleAccounts().find(
+          (a) => a.email === session.email
+        );
+        const knownTime = account?.lastSavedAt
+          ? new Date(account.lastSavedAt).getTime()
+          : 0;
+        const driveTime = new Date(existing.modifiedTime).getTime();
+        if (knownTime > 0 && driveTime > knownTime + 2000) {
+          diverged = true;
+          sync.dirty = false;
+          return { diverged: true, counts: built.counts };
+        }
+      }
       const result = await uploadGoogleBackupContent(
         existing,
         JSON.stringify(built.payload)
@@ -9736,6 +9865,7 @@ function SetlifestCore() {
       const email = session.email;
       patchGoogleAccount(email, {
         lastSavedAt: result?.modifiedTime || new Date().toISOString(),
+        lastSyncAt: new Date().toISOString(),
         lastBackupFingerprint: built.fingerprint,
         lastBackupPhotos: built.counts.photos,
         lastBackupVoices: built.counts.voices
@@ -9753,7 +9883,9 @@ function SetlifestCore() {
       throw err;
     } finally {
       sync.inFlight = false;
-      if (sync.queued) {
+      if (diverged) {
+        setTimeout(() => checkGoogleAutoSync().catch(() => {}), 300);
+      } else if (sync.queued) {
         sync.queued = false;
         scheduleGoogleAutoSync(800);
       }
@@ -9773,62 +9905,141 @@ function SetlifestCore() {
     }, delay);
   };
 
-  // On connect (and on load with a live session): back everything up
-  // automatically — unless Drive already holds a newer backup than
-  // this device last made (e.g. saved from another phone), which is
-  // never overwritten silently; the user restores it or saves by hand.
+  // Applies the Drive backup to this device (automatic pull or the
+  // manual restore button — same path). Afterwards this device is
+  // exactly in sync with that Drive file: the fingerprint of the
+  // restored state is recorded as the synced fingerprint, so the
+  // restore itself never triggers a re-upload (no ping-pong between
+  // the app and the website), and the local-change stamp is set to
+  // the backup's own time for last-write-wins.
+  const pullGoogleBackup = async (file) => {
+    const sync = googleSyncRef.current;
+    const session = loadGoogleSession() || googleSessionRef.current;
+    if (!session?.accessToken) throw new Error('not-connected');
+    const wasBlocked = sync.blocked;
+    sync.blocked = true;
+    setGoogleAutoStatus('pulling');
+    try {
+      const res = await googleDriveRequest(
+        `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`
+      );
+      const parsed = await res.json();
+      const ok = await applyFullBackup(parsed, { preserveAuth: true });
+      if (!ok) throw new Error('invalid-data');
+      // Let the restored state render into the live refs, then
+      // fingerprint exactly what this device now holds.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const built = await buildFullBackupPayload();
+      const driveTime = file.modifiedTime
+        ? new Date(file.modifiedTime).getTime()
+        : 0;
+      patchGoogleAccount(session.email, {
+        lastRestoredAt: new Date().toISOString(),
+        lastSyncAt: new Date().toISOString(),
+        // The Drive backup's own time is the last-backup time.
+        ...(file.modifiedTime ? { lastSavedAt: file.modifiedTime } : {}),
+        lastBackupFingerprint: built.fingerprint,
+        lastBackupPhotos: built.counts.photos,
+        lastBackupVoices: built.counts.voices
+      });
+      sync.fingerprint = built.fingerprint;
+      sync.extraFingerprint = built.extraFingerprint;
+      sync.checkedFor = session.email;
+      sync.blocked = false;
+      sync.dirty = false;
+      if (driveTime > 0) stampLocalChanged(driveTime);
+      setGoogleAutoStatus('saved');
+      return { counts: built.counts };
+    } catch (err) {
+      sync.blocked = wasBlocked;
+      setGoogleAutoStatus('error');
+      throw err;
+    }
+  };
+
+  // Two-way automatic sync, run on connect, on open with a live
+  // session, and when the app/website returns to the foreground:
+  //   * no Drive backup yet        -> push this device's data up;
+  //   * first sync on this surface -> pull the existing backup in,
+  //     so a fresh app install immediately matches the website
+  //     (and the other way round) instead of overwriting it;
+  //   * Drive unchanged since sync -> push local changes, if any;
+  //   * Drive changed, local same  -> pull the newer backup in;
+  //   * both changed               -> last-write-wins by time, so
+  //     a newer local change is never overwritten by an older
+  //     backup and vice versa.
   const checkGoogleAutoSync = async () => {
     const sync = googleSyncRef.current;
     const session = loadGoogleSession() || googleSessionRef.current;
     if (!session?.accessToken || sync.checking || sync.inFlight) return;
     sync.checking = true;
+    sync.lastCheckAt = Date.now();
     setGoogleAutoStatus('checking');
     try {
       const existing = await findGoogleDriveFile();
       const account = loadGoogleAccounts().find(
         (a) => a.email === session.email
       );
+      sync.checkedFor = session.email;
       if (!existing) {
-        sync.checkedFor = session.email;
         sync.blocked = false;
         await uploadGoogleBackup({ force: true });
         return;
       }
-      const built = await buildFullBackupPayload();
       const driveTime = existing.modifiedTime
         ? new Date(existing.modifiedTime).getTime()
         : 0;
       const knownTime = account?.lastSavedAt
         ? new Date(account.lastSavedAt).getTime()
         : 0;
-      const thisDeviceWasLast =
-        knownTime > 0 && driveTime <= knownTime + 2000;
-      const contentMatchesBackup =
-        account?.lastBackupFingerprint &&
-        built.fingerprint === account.lastBackupFingerprint;
-      sync.checkedFor = session.email;
-      if (thisDeviceWasLast || contentMatchesBackup) {
+      const syncedFingerprint = account?.lastBackupFingerprint || '';
+      const firstSyncOnThisSurface = !knownTime && !syncedFingerprint;
+      if (firstSyncOnThisSurface) {
+        await pullGoogleBackup(existing);
+        setGoogleMsg(
+          t(
+            'اطلاعات حساب گوگل شما دریافت شد؛ برنامه و سایت حالا یکی هستند و تغییرات از این به بعد خودکار بین آن‌ها منتقل می‌شود.',
+            "Your Google account's data was pulled in; the app and the website are now one, and changes move between them automatically from here on."
+          )
+        );
+        return;
+      }
+      const built = await buildFullBackupPayload();
+      const localUnchanged =
+        Boolean(syncedFingerprint) &&
+        built.fingerprint === syncedFingerprint;
+      const driveUnchanged = knownTime > 0 && driveTime <= knownTime + 2000;
+      if (driveUnchanged) {
         sync.blocked = false;
-        sync.fingerprint = account?.lastBackupFingerprint || '';
         sync.extraFingerprint = built.extraFingerprint;
-        if (contentMatchesBackup) {
+        if (localUnchanged) {
           sync.fingerprint = built.fingerprint;
           sync.dirty = false;
           setGoogleAutoStatus('saved');
+          patchGoogleAccount(session.email, {
+            lastSyncAt: new Date().toISOString()
+          });
         } else {
           await uploadGoogleBackup({ force: true });
         }
         return;
       }
-      sync.blocked = true;
-      sync.dirty = false;
-      setGoogleAutoStatus('newer');
-      setGoogleMsg(
-        t(
-          'یک بکاپ جدیدتر در گوگل درایو این حساب هست و خودکار روی آن نوشته نمی‌شود. برای برگرداندنش «بازیابی کامل از گوگل» را بزنید، یا با «بکاپ کامل در گوگل» اطلاعات همین دستگاه را جایگزین کنید.',
-          'A newer backup exists in this account\'s Google Drive and will not be overwritten automatically. Restore it, or save this device\'s data over it manually.'
-        )
-      );
+      // The Drive backup changed since this device last synced
+      // (the other surface saved meanwhile).
+      if (localUnchanged || loadLocalChangedAt() <= driveTime) {
+        await pullGoogleBackup(existing);
+        setGoogleMsg(
+          t(
+            'آخرین تغییرات از گوگل دریافت شد؛ برنامه و سایت همگام هستند.',
+            'The latest changes were pulled in from Google; the app and the website are in sync.'
+          )
+        );
+      } else {
+        // This device changed after the Drive backup was written:
+        // the newer local change wins and goes up.
+        sync.blocked = false;
+        await uploadGoogleBackup({ force: true });
+      }
     } catch (err) {
       setGoogleAutoStatus('error');
       throw err;
@@ -9852,8 +10063,8 @@ function SetlifestCore() {
       const counts = result?.counts || { photos: 0, voices: 0 };
       setGoogleMsg(
         t(
-          `بکاپ کامل در گوگل درایو ذخیره شد (همه اطلاعات، ${counts.photos.toLocaleString('fa-IR')} عکس و ${counts.voices.toLocaleString('fa-IR')} ویس/فایل صوتی). از این به بعد تغییرات خودکار ذخیره می‌شوند.`,
-          `Complete backup saved to Google Drive (all data, ${counts.photos} photos, ${counts.voices} voice/audio files). Changes now save automatically.`
+          `بکاپ کامل در گوگل درایو ذخیره شد (همه اطلاعات، ${counts.photos.toLocaleString('fa-IR')} عکس و ${counts.voices.toLocaleString('fa-IR')} ویس/فایل صوتی). از این به بعد تغییرات خودکار بین برنامه و سایت منتقل می‌شوند.`,
+          `Complete backup saved to Google Drive (all data, ${counts.photos} photos, ${counts.voices} voice/audio files). Changes now move between the app and the website automatically.`
         )
       );
     } catch (err) {
@@ -9874,9 +10085,6 @@ function SetlifestCore() {
     setGoogleBusy('restore');
     setGoogleError('');
     setGoogleMsg('');
-    const sync = googleSyncRef.current;
-    const wasBlocked = sync.blocked;
-    sync.blocked = true;
     try {
       const file = await findGoogleDriveFile();
       if (!file) {
@@ -9886,37 +10094,16 @@ function SetlifestCore() {
             'No backup is saved in this account\'s Google Drive yet; tap "Complete backup to Google" first.'
           )
         );
-        sync.blocked = wasBlocked;
         return;
       }
-      const res = await googleDriveRequest(
-        `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`
-      );
-      const parsed = await res.json();
-      const ok = await applyFullBackup(parsed, { preserveAuth: true });
-      if (!ok) {
-        throw new Error('invalid-data');
-      }
-      const email = (loadGoogleSession() || googleSessionRef.current)?.email;
-      if (email) {
-        patchGoogleAccount(email, {
-          lastRestoredAt: new Date().toISOString(),
-          // The Drive backup's own time is the last-backup time.
-          ...(file.modifiedTime ? { lastSavedAt: file.modifiedTime } : {})
-        });
-        sync.checkedFor = email;
-      }
-      sync.blocked = false;
-      sync.dirty = false;
-      setGoogleAutoStatus('saved');
+      await pullGoogleBackup(file);
       setGoogleMsg(
         t(
-          'بکاپ کامل از گوگل درایو بازیابی شد (همه اطلاعات، عکس‌ها و ویس‌ها برگشتند). تغییرات بعدی خودکار در گوگل ذخیره می‌شوند.',
-          'Complete backup restored from Google Drive (all data, photos and voice notes are back). Further changes save to Google automatically.'
+          'بکاپ کامل از گوگل درایو بازیابی شد (همه اطلاعات، عکس‌ها و ویس‌ها برگشتند). تغییرات بعدی خودکار بین برنامه و سایت منتقل می‌شوند.',
+          'Complete backup restored from Google Drive (all data, photos and voice notes are back). Further changes move between the app and the website automatically.'
         )
       );
     } catch (err) {
-      sync.blocked = wasBlocked;
       setGoogleError(
         err?.message === 'invalid-data'
           ? t(
@@ -9930,17 +10117,104 @@ function SetlifestCore() {
     }
   };
 
-  // Automatic complete backup: check once when a live session appears
-  // (connect or reload), then save a few seconds after any change to
-  // the main data / timer / AI state, and poll the side storage
-  // (journal settings, calculator, trade-time/news settings, alarm
-  // files) that this component does not hold in state.
+  // Two-way automatic sync: check when a live session appears
+  // (connect or open), push a few seconds after any change to the
+  // main data / timer / AI state, poll the side storage (journal
+  // settings, calculator, trade-time/news settings, alarm files)
+  // that this component does not hold in state, and re-check when
+  // returning to the foreground so changes made on the other
+  // surface (app <-> website) arrive by themselves.
   useEffect(() => {
-    if (googleSession?.email) {
+    if (
+      isUnlocked &&
+      googleSession?.email &&
+      googleSyncRef.current.checkedFor !== googleSession.email
+    ) {
       checkGoogleAutoSync().catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [googleSession?.email]);
+  }, [googleSession?.email, isUnlocked]);
+
+  // On open with a known account but an expired token, the website
+  // renews the connection silently; in the app the account stays
+  // listed as connected and one tap reconnects it.
+  useEffect(() => {
+    if (!isUnlocked || googleSession?.email) return;
+    const account = loadGoogleAccounts()[0];
+    if (account?.email) {
+      trySilentGoogleRefresh(account.email).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isUnlocked, googleSession?.email]);
+
+  // Before the token expires while the app/website stays open: the
+  // website renews it silently so sync never pauses; the app marks
+  // the session expired so Settings honestly shows the one-tap
+  // reconnect instead of pretending to sync.
+  useEffect(() => {
+    if (!googleSession?.email || !googleSession?.expiresAt) {
+      return undefined;
+    }
+    const delay = Math.max(
+      1000,
+      googleSession.expiresAt -
+        Date.now() -
+        (nativePlugin() ? 0 : 60000)
+    );
+    const timerId = window.setTimeout(() => {
+      if (nativePlugin()) {
+        clearGoogleSession();
+      } else {
+        googleSyncRef.current.silentRefreshTriedFor = '';
+        trySilentGoogleRefresh(googleSession.email).catch(() => {});
+      }
+    }, delay);
+    return () => window.clearTimeout(timerId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [googleSession?.email, googleSession?.expiresAt]);
+
+  // Returning to the foreground (or back online) re-checks Drive,
+  // at most once a minute, so the other surface's changes pull in.
+  useEffect(() => {
+    const recheck = () => {
+      const sync = googleSyncRef.current;
+      if (
+        !loadGoogleSession()?.accessToken ||
+        sync.checking ||
+        sync.inFlight ||
+        sync.blocked ||
+        Date.now() - sync.lastCheckAt < 60000
+      ) {
+        return;
+      }
+      checkGoogleAutoSync().catch(() => {});
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recheck();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', recheck);
+    window.addEventListener('online', recheck);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', recheck);
+      window.removeEventListener('online', recheck);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Stamp when this device's data last changed (for
+  // last-write-wins). The first run is the initial load, not a
+  // change; a restore also stamps, but the pull then resets the
+  // stamp to the backup's own time.
+  const localChangeStampReadyRef = useRef(false);
+  useEffect(() => {
+    if (!localChangeStampReadyRef.current) {
+      localChangeStampReadyRef.current = true;
+      return;
+    }
+    stampLocalChanged();
+  }, [data, timerState, aiConfig, aiMessages]);
 
   useEffect(() => {
     if (googleSession?.email) scheduleGoogleAutoSync(4000);
@@ -9970,6 +10244,7 @@ function SetlifestCore() {
           alarmSoundMeta(records)
         );
         if (sync.extraFingerprint && extra !== sync.extraFingerprint) {
+          stampLocalChanged();
           scheduleGoogleAutoSync(1500);
         } else if (!sync.extraFingerprint) {
           sync.extraFingerprint = extra;
@@ -9981,6 +10256,36 @@ function SetlifestCore() {
     return () => window.clearInterval(intervalId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [googleSession?.email]);
+
+  // While the token is expired (account known, sync paused), still
+  // watch the side storage so an edit there (journal settings,
+  // calculator, …) gets a local-change stamp; without it,
+  // last-write-wins on reconnect could pull over that edit.
+  useEffect(() => {
+    if (googleSession?.email || loadGoogleAccounts().length === 0) {
+      return undefined;
+    }
+    let baseline = '';
+    const intervalId = window.setInterval(async () => {
+      try {
+        const records = await loadAlarmSoundRecords();
+        const extra = backupExtraFingerprint(
+          collectBackupStorage(),
+          alarmSoundMeta(records)
+        );
+        if (!baseline) {
+          baseline = extra;
+        } else if (extra !== baseline) {
+          baseline = extra;
+          stampLocalChanged();
+        }
+      } catch {
+        /* next poll retries */
+      }
+    }, 25000);
+    return () => window.clearInterval(intervalId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [googleSession?.email, googleAccounts.length]);
 
   // Android app: Google sign-in returns and widget taps arrive from
   // the native shell. A cold start keeps them in native prefs, so
@@ -26917,7 +27222,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.1.3</span>
+        <span dir="ltr">1.1.4</span>
       </p>
     </div>
   );
@@ -27080,7 +27385,7 @@ function SetlifestCore() {
         <div>
           <p className="text-xs text-white/50 mt-1 leading-relaxed">
             {t(
-              'بکاپ کامل است: همه اطلاعات برنامه (عادت‌ها، هدف‌ها، کارها، کتابخانه، مالی، ژورنال ترید و معاملات، تایمر و تنظیمات همه بخش‌ها) به‌همراه همه عکس‌ها (کاور کتاب، عکس معامله، پروفایل و لوگوها) و همه ویس‌ها و فایل‌های صوتی ذخیره می‌شود و با بازیابی، همه برمی‌گردند. وقتی حساب گوگل وصل باشد، همین بکاپ کامل به‌صورت خودکار در گوگل درایو شما ذخیره می‌شود.',
+              'بکاپ کامل است: همه اطلاعات برنامه (عادت‌ها، هدف‌ها، کارها، کتابخانه، مالی، ژورنال ترید و معاملات، تایمر و تنظیمات همه بخش‌ها) به‌همراه همه عکس‌ها (کاور کتاب، عکس معامله، پروفایل و لوگوها) و همه ویس‌ها و فایل‌های صوتی ذخیره می‌شود و با بازیابی، همه برمی‌گردند. وقتی حساب گوگل وصل باشد، همین بکاپ کامل به‌صورت خودکار در گوگل درایو شما ذخیره می‌شود و برنامه و سایت با آن همگام می‌مانند.',
               'This is a complete backup: all app data (habits, goals, tasks, library, finance, trade journal and trades, timer and every section\'s settings) together with every photo (book covers, trade photos, profile, logos) and every voice note and audio file — and restore brings all of it back. With a Google account connected, this same complete backup saves automatically to your Google Drive.'
             )}
           </p>
@@ -27563,14 +27868,20 @@ function SetlifestCore() {
           </div>
           <p className="text-xs text-white/55 leading-relaxed">
             {t(
-              'یعنی بکاپ کامل همه‌چیز در گوگل درایو حساب خودتان نگه داشته می‌شود: همه اطلاعات (عادت‌ها، هدف‌ها، کارها، تقویم، کتابخانه، مالی، ژورنال ترید و معاملات، تایمر و تنظیمات همه بخش‌ها)، همه عکس‌ها (کاور کتاب، عکس معامله، پروفایل و لوگوها) و همه ویس‌ها و فایل‌های صوتی. وقتی حساب وصل باشد، تغییرات به‌صورت خودکار در گوگل ذخیره می‌شوند؛ اگر گوشی یا مرورگرتان عوض شد، با وصل کردن همان حساب و بازیابی، همه‌چیز برمی‌گردد. فقط رمز ورود برنامه در گوگل ذخیره نمی‌شود.',
-              'A complete backup of everything is kept in your own Google Drive: all data (habits, goals, tasks, calendar, library, finance, trade journal and trades, timer and every section’s settings), every photo (book covers, trade photos, profile, logos) and every voice note and audio file. While connected, changes save to Google automatically; on a new phone or browser, connect the same account and restore to bring everything back. Only your app login password is never stored in Google.'
+              'برنامه و سایت یکی هستند: با وصل کردن یک حساب گوگل در هر دو، همه اطلاعات (عادت‌ها، هدف‌ها، کارها، تقویم، کتابخانه، مالی، ژورنال ترید و معاملات، تایمر و تنظیمات همه بخش‌ها)، همه عکس‌ها و همه ویس‌ها و فایل‌های صوتی در گوگل درایو همان حساب نگه داشته می‌شود و تغییرات خودکار بین برنامه و سایت منتقل می‌شود؛ هر تغییری در یکی بدهید، در دیگری هم می‌آید. اتصال گوگل در برنامه و سایت جداگانه انجام می‌شود (هر کدام یک بار)، ولی بعد از آن هر دو همیشه همگام‌اند. فقط رمز ورود برنامه در گوگل ذخیره نمی‌شود.',
+              'The app and the website are one: connect the same Google account in both, and everything — all data (habits, goals, tasks, calendar, library, finance, trade journal and trades, timer and every section’s settings), every photo and every voice note and audio file — is kept in that account’s Google Drive and moves between the app and the website automatically; a change in one appears in the other. Google is connected once in the app and once on the website, and after that both stay in sync. Only your app login password is never stored in Google.'
             )}
           </p>
 
           <button
             type="button"
-            onClick={() => handleConnectGoogleAccount()}
+            onClick={() =>
+              handleConnectGoogleAccount(
+                !googleSession && googleAccounts[0]?.email
+                  ? googleAccounts[0].email
+                  : ''
+              )
+            }
             disabled={googleBusy === 'connect'}
             className={`w-full py-3.5 px-3 rounded-2xl text-sm font-black flex items-center justify-center gap-2.5 disabled:opacity-50 ${ui.primaryBtn}`}
           >
@@ -27580,6 +27891,8 @@ function SetlifestCore() {
             <span>
               {googleBusy === 'connect'
                 ? t('در حال اتصال به گوگل...', 'Connecting to Google...')
+                : !googleSession && googleAccounts.length > 0
+                ? t('وصل کردن دوباره حساب', 'Reconnect account')
                 : t('وصل کردن حساب گوگل', 'Connect Google account')}
             </span>
           </button>
@@ -27637,57 +27950,65 @@ function SetlifestCore() {
                       <p className="text-[11px] font-bold mt-0.5">
                         {isLive ? (
                           <span className="text-emerald-400">
-                            {t('● متصل', '● Connected')}
+                            {t(
+                              '● متصل — همگام‌سازی خودکار روشن است',
+                              '● Connected — automatic sync is on'
+                            )}
                           </span>
                         ) : (
-                          <span className="text-white/40">
+                          <span className="text-amber-400">
                             {t(
-                              'برای ذخیره یا بازیابی، دوباره وصل شوید',
-                              'Reconnect to save or restore'
+                              '● حساب وصل است — برای ادامهٔ همگام‌سازی یک ضربه دوباره وصل شوید',
+                              '● Account connected — tap once to reconnect and resume syncing'
                             )}
                           </span>
                         )}
                       </p>
                       <p className="text-[11px] text-white/40 mt-0.5 leading-relaxed">
-                        {account.lastSavedAt
-                          ? `${t('آخرین بکاپ گوگل: ', 'Last Google backup: ')}${formatGoogleDate(account.lastSavedAt)}`
+                        {account.lastSyncAt || account.lastSavedAt
+                          ? `${t('آخرین همگام‌سازی: ', 'Last sync: ')}${formatGoogleDate(account.lastSyncAt || account.lastSavedAt)}`
                           : t(
-                              'آخرین بکاپ گوگل: هنوز بکاپی گرفته نشده است.',
-                              'Last Google backup: none yet.'
+                              'آخرین همگام‌سازی: هنوز انجام نشده است.',
+                              'Last sync: none yet.'
                             )}
-                        {account.lastSavedAt &&
-                        (account.lastBackupPhotos || account.lastBackupVoices)
-                          ? t(
-                              ` (شامل ${(account.lastBackupPhotos || 0).toLocaleString('fa-IR')} عکس و ${(account.lastBackupVoices || 0).toLocaleString('fa-IR')} ویس/فایل صوتی)`,
-                              ` (${account.lastBackupPhotos || 0} photos, ${account.lastBackupVoices || 0} voice/audio files)`
-                            )
-                          : ''}
                       </p>
+                      {account.lastSavedAt && (
+                        <p className="text-[11px] text-white/40 mt-0.5 leading-relaxed">
+                          {`${t('آخرین بکاپ گوگل: ', 'Last Google backup: ')}${formatGoogleDate(account.lastSavedAt)}`}
+                          {account.lastBackupPhotos ||
+                          account.lastBackupVoices
+                            ? t(
+                                ` (شامل ${(account.lastBackupPhotos || 0).toLocaleString('fa-IR')} عکس و ${(account.lastBackupVoices || 0).toLocaleString('fa-IR')} ویس/فایل صوتی)`,
+                                ` (${account.lastBackupPhotos || 0} photos, ${account.lastBackupVoices || 0} voice/audio files)`
+                              )
+                            : ''}
+                        </p>
+                      )}
                       {isLive && googleAutoStatus && (
                         <p className="text-[11px] font-bold text-[#60A5FA] mt-0.5 leading-relaxed">
                           {googleAutoStatus === 'checking'
                             ? t(
-                                'در حال بررسی بکاپ گوگل...',
-                                'Checking the Google backup...'
+                                'در حال بررسی همگام‌سازی با گوگل...',
+                                'Checking sync with Google...'
                               )
-                            : googleAutoStatus === 'saving'
+                            : googleAutoStatus === 'pulling'
                               ? t(
-                                  'در حال ذخیره خودکار بکاپ کامل در گوگل...',
-                                  'Automatically saving the complete backup to Google...'
+                                  'در حال دریافت آخرین تغییرات از گوگل...',
+                                  'Pulling the latest changes from Google...'
                                 )
-                              : googleAutoStatus === 'saved'
+                              : googleAutoStatus === 'saving'
                                 ? t(
-                                    'بکاپ کامل در گوگل به‌روز است و تغییرات خودکار ذخیره می‌شوند.',
-                                    'The complete Google backup is up to date; changes save automatically.'
+                                    'در حال ذخیره خودکار تغییرات در گوگل...',
+                                    'Automatically saving changes to Google...'
                                   )
-                                : googleAutoStatus === 'newer'
+                                : googleAutoStatus === 'saved'
                                   ? t(
-                                      'بکاپ جدیدتری در گوگل هست؛ خودکار روی آن نوشته نمی‌شود.',
-                                      'A newer backup exists in Google; it will not be overwritten automatically.'
+                                      'برنامه و سایت همگام هستند؛ تغییرات خودکار بین آن‌ها منتقل می‌شود.',
+                                      'The app and the website are in sync; changes move between them automatically.'
                                     )
                                   : t(
-                                      'ذخیره خودکار در گوگل ناموفق بود؛ دوباره تلاش می‌شود.',
-                                      'Automatic saving to Google failed; it will retry.'
+                                      'همگام‌سازی با گوگل ناموفق بود؛ دوباره تلاش می‌شود.',
+                                      'Syncing with Google failed; it will retry.'
                                     )}
                         </p>
                       )}
