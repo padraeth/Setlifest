@@ -1,9 +1,9 @@
 name: Build Android APK
 
-# Builds the Setlifest Android app with Capacitor and publishes a debug APK.
-# Trigger manually (Actions → Build Android APK → Run workflow) or on push.
-# The debug keystore is committed on purpose (android/debug.keystore) so
-# every build is signed with the same key and installs over the previous one.
+# Builds the Setlifest Android app (Capacitor wrapper around the web client)
+# and publishes the debug APK to the v1.1.0 GitHub Release when run manually.
+# The APK is debug-signed, so it installs directly on a phone without Play.
+# A debug signature lets every new build install over the previous one.
 
 on:
   push:
@@ -32,54 +32,57 @@ jobs:
       - name: Set up Node.js (Capacitor CLI needs it)
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: 21
 
-      - name: Set up Android SDK
+      - name: Set up the Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Accept the Android SDK licenses
+        run: yes | sdkmanager --licenses || true
+
       - name: Install dependencies
-        run: bun install --frozen-lockfile
+        run: bun install
 
-      - name: Build web app and sync Capacitor
+      - name: Refresh data snapshots
+        run: bun run data
+
+      - name: Build the web client
+        run: bun run build
+
+      - name: Sync the web build into the Android project
+        run: bun x cap sync android
+
+      - name: Build the debug APK
+        working-directory: android
         run: |
-          bun run build
-          bunx cap sync android
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
-      - name: Build debug APK
-        working-directory: android
-        run: ./gradlew assembleDebug
-
-      - name: Stop Gradle daemon
-        if: always()
-        working-directory: android
-        run: ./gradlew --stop || true
-
-      - name: Name APK
+      - name: Name the APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk setlifest.apk
 
-      - name: Upload APK artifact
+      - name: Upload the APK as a workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: setlifest-apk
           path: setlifest.apk
+          if-no-files-found: error
 
-      # Only publish a release when the workflow is run manually, so that
-      # ordinary pushes do not keep replacing the v1.1.0 release.
-      - name: Publish GitHub Release
+      - name: Publish the APK to the v1.1.0 release
         if: github.event_name == 'workflow_dispatch'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk setlifest.apk
           if gh release view v1.1.0 >/dev/null 2>&1; then
             gh release upload v1.1.0 setlifest.apk --clobber
           else
-            gh release create v1.1.0 setlifest.apk --title "Setlifest v1.1.0" \
-              --notes "Setlifest Android app v1.1.0. Download setlifest.apk, allow installing from your browser, and open it to install. It installs over v1.0.0 without uninstalling, keeping your data. Google sign-in from inside the app now works (the OAuth callback returns to the app)."
+            gh release create v1.1.0 setlifest.apk \
+              --title "Setlifest v1.1.0" \
+              --notes "Android build of Setlifest v1.1.0. Download setlifest.apk and open it to install (allow installs from your browser). Google sign-in from inside the app now returns to the app instead of getting stuck in the browser; if you already use the app, this installs over the previous version and keeps your data."
           fi
