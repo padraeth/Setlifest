@@ -1,0 +1,67 @@
+name: Deploy to GitHub Pages
+
+# Builds the static client with Bun and publishes it to GitHub Pages.
+# The data snapshots (dollar rate + economic calendar) are refreshed at
+# build time, and the schedule below re-runs that twice a day so the
+# deployed data stays current even without a push.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # 05:10 and 17:10 UTC — after the BCV usually publishes (~21:00 UTC
+    # previous evening) and a midday refresh.
+    - cron: '10 5,17 * * *'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Refresh data snapshots (dollar rate + economic calendar)
+        run: bun run fetch-data
+
+      - name: Build the static client
+        run: bun run build
+
+      - name: Preserve custom domain (CNAME)
+        run: cp CNAME dist/CNAME 2>/dev/null || echo "setlifest.cv" > dist/CNAME
+
+      - name: Set up GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the built site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
