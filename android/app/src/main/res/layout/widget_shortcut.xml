@@ -7,10 +7,14 @@
     android:gravity="center"
     android:orientation="vertical"
     android:padding="8dp">
+    <!-- The chosen section's own icon (bold blue), set per widget in
+         ShortcutWidget.updateOne; the calculator shortcut shows the
+         calculator icon, the calendar one the calendar icon, etc. -->
     <ImageView
-        android:layout_width="44dp"
-        android:layout_height="44dp"
-        android:src="@mipmap/ic_launcher"
+        android:id="@+id/widget_shortcut_icon"
+        android:layout_width="56dp"
+        android:layout_height="56dp"
+        android:src="@drawable/widget_section_home"
         android:contentDescription="@string/app_name" />
     <TextView
         android:id="@+id/widget_shortcut_label"

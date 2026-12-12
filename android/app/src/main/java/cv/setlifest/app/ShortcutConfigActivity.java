@@ -92,6 +92,17 @@ public class ShortcutConfigActivity extends Activity {
             button.setTextColor(Color.WHITE);
             button.setTextSize(15);
             button.setAllCaps(false);
+            // The section's own bold blue icon beside its name, the
+            // same one the placed widget will show.
+            android.graphics.drawable.Drawable icon = getDrawable(
+                ShortcutWidget.iconForSection(section[0])
+            );
+            if (icon != null) {
+                int size = dp(26);
+                icon.setBounds(0, 0, size, size);
+                button.setCompoundDrawables(icon, null, null, null);
+                button.setCompoundDrawablePadding(dp(10));
+            }
             button.setBackgroundColor(Color.parseColor("#11151F"));
             LinearLayout.LayoutParams params =
                 new LinearLayout.LayoutParams(

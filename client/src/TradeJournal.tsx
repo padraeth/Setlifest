@@ -33,7 +33,7 @@ TradeChecklistGroup,
 TradeDirection,
 TradeJournalEntry,
 TradeStatus
-} from './TradeSection';
+} from './TradeData';
 import { CurrencyFlag } from './TradeSection';
 
 // ژورنال ترید: a full statistics dashboard over the user's own journal

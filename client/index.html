@@ -14,12 +14,16 @@
     <meta name="apple-mobile-web-app-title" content="Setlifest" />
     <meta name="description" content="Setlifest — Personal Life OS" />
     <title>Setlifest</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Vazirmatn is self-hosted (@font-face in theme.css): the old
+         Google Fonts stylesheet blocked first paint on a network
+         round-trip every reload, which is very slow on some
+         connections. The dark background below also avoids a white
+         flash before the bundle runs. -->
+    <style>
+      html {
+        background: #06080d;
+      }
+    </style>
     <script src="/src/main.tsx" type="module"></script>
   </head>
   <body>

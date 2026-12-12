@@ -1111,7 +1111,7 @@ def standalone_package_json() -> bytes:
     )
     package = {
         "name": "setlifest",
-        "version": "1.1.1",
+        "version": "1.1.2",
         "private": True,
         "description": "Setlifest — Personal Life OS (habits, goals, roadmap, trade journal, library, finance, Jalali calendar, timer, calculator, in-app AI).",
         "type": "module",
@@ -1320,6 +1320,10 @@ REQUIRED = [
     "client/src/assets/setlifest-logo.png",
     "client/src/assets/setlifest-logo.jpg",
     "client/src/assets/setlifest-icon.png",
+    "client/src/assets/Vazirmatn-var.woff2",
+    "client/src/RoadmapData.ts",
+    "client/src/TradeData.ts",
+    "android/app/src/main/res/drawable/widget_section_calculator.xml",
     "server/src/core.ts",
     "server/src/standalone.ts",
     "server/src/actions.ts",

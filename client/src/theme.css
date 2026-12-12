@@ -7,6 +7,17 @@
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
 
+/* Vazirmatn, self-hosted (variable font, all weights in one file;
+   OFL licence beside it in assets/). Loading it from Google Fonts
+   blocked first paint on a network request at every reload. */
+@font-face {
+  font-family: "Vazirmatn";
+  src: url("./assets/Vazirmatn-var.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 @theme {
   --text-xs: 12px;
   --text-xs--line-height: 16px;

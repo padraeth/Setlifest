@@ -3,7 +3,15 @@
 // Only mechanical adaptations: extracted the JSX from the HTML file's babel script,
 // turned the React/LucideReact global destructures into imports, dropped the
 // ReactDOM.createRoot render call, and made `App` a named export for main.tsx.
-import { useState, useEffect, useMemo, useRef, Component } from 'react';
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useRef,
+  Component,
+  lazy,
+  Suspense
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
 Home,
@@ -148,16 +156,25 @@ LogOut
 } from 'lucide-react';
 import { api } from './api';
 import {
-RoadmapWorkspace,
 emptyRoadmapWorkspace,
 makeRoadmapNode,
 normalizeRoadmapWorkspace,
 roadmapLegacyFromWorkspace,
 roadmapWorkspaceProgress,
 seededRoadmapWorkspace
-} from './RoadmapWorkspace';
-import PersianCalendar from './PersianCalendar';
-import CalculatorBox from './CalculatorBox';
+} from './RoadmapData';
+// Heavy sections load on first open instead of at startup, so reload /
+// cold start only parse the shell + home (the trade journal, roadmap
+// canvas, calendar and calculator together were most of the bundle).
+// They are prefetched while the app is idle (see App below), so
+// opening one still feels instant.
+const RoadmapWorkspace = lazy(() =>
+  import('./RoadmapWorkspace').then((m) => ({
+    default: m.RoadmapWorkspace
+  }))
+);
+const PersianCalendar = lazy(() => import('./PersianCalendar'));
+const CalculatorBox = lazy(() => import('./CalculatorBox'));
 // NOTE (2026-12-11): the home-screen widget modules (1×1, 5×3, 2×2,
 // pomodoro/timer) stay in the project code only (client/src/Widgets.tsx)
 // at the user's request — no widgets box on Home and no entry in
@@ -168,9 +185,8 @@ import CalculatorBox from './CalculatorBox';
 // beside it in client/src/assets for the Android/GitHub packaging.
 import setlifestLogo from './assets/setlifest-logo.png';
 import { installStorageMirror, restoreStorageMirror } from './storageMirror';
-import TradeSection, {
-normalizeTradeJournal
-} from './TradeSection';
+import { normalizeTradeJournal } from './TradeData';
+const TradeSection = lazy(() => import('./TradeSection'));
 // Input limits for the server calls (mirrors server/src/core.ts).
 const FIELDS = {
   verifyPermanentPassword: { password: { maxLength: 200 } }
@@ -179,6 +195,41 @@ const FIELDS = {
 // IndexedDB (see storageMirror.ts) so nothing the user writes or
 // places is lost when localStorage fills up or is evicted.
 installStorageMirror();
+
+// Shown for the brief moment a lazy section chunk loads (first open
+// only; the idle prefetch below usually has it ready before the tap).
+function SectionLoading() {
+  return (
+    <div className="flex items-center justify-center py-16">
+      <img
+        src={setlifestLogo}
+        alt=""
+        className="w-16 h-auto animate-pulse"
+      />
+    </div>
+  );
+}
+
+// Warm the lazy section chunks while the app sits idle after opening,
+// so the first tap into trade / roadmap / calendar / calculator does
+// not wait on a load. Runs once, well after first paint.
+let sectionsPrefetched = false;
+function prefetchSections() {
+  if (sectionsPrefetched) return;
+  sectionsPrefetched = true;
+  const load = () => {
+    import('./TradeSection').catch(() => undefined);
+    import('./RoadmapWorkspace').catch(() => undefined);
+    import('./PersianCalendar').catch(() => undefined);
+    import('./CalculatorBox').catch(() => undefined);
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(load, { timeout: 4000 });
+  } else {
+    window.setTimeout(load, 2500);
+  }
+}
+
 // ============================================================================
 // ERROR BOUNDARY (PREVENTS WHITE SCREEN ON RUNTIME ERRORS)
 // ============================================================================
@@ -18125,6 +18176,7 @@ function SetlifestCore() {
     // Tapping a box goes into that roadmap's node canvas.
     if (selected) {
       return (
+        <Suspense fallback={<SectionLoading />}>
         <RoadmapWorkspace
           key={selected.id}
           value={selected.workspace}
@@ -18147,6 +18199,7 @@ function SetlifestCore() {
             handleRoadmapWorkspaceChange(selected.id, workspace)
           }
         />
+        </Suspense>
       );
     }
     return (
@@ -26864,7 +26917,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.1.1</span>
+        <span dir="ltr">1.1.2</span>
       </p>
     </div>
   );
@@ -28457,12 +28510,14 @@ function SetlifestCore() {
               <BackIcon />
               <span>{t('تقویم', 'Calendar')}</span>
             </button>
-            <PersianCalendar
-              isEn={isEn}
-              notes={normalizeCalendarNotes(data.calendarNotes)}
-              onSelectedChange={setCalendarSelectedKey}
-              onDeleteNote={handleDeleteCalendarNote}
-            />
+            <Suspense fallback={<SectionLoading />}>
+              <PersianCalendar
+                isEn={isEn}
+                notes={normalizeCalendarNotes(data.calendarNotes)}
+                onSelectedChange={setCalendarSelectedKey}
+                onDeleteNote={handleDeleteCalendarNote}
+              />
+            </Suspense>
           </div>
         )}
 
@@ -28476,11 +28531,14 @@ function SetlifestCore() {
               <BackIcon />
               <span>{t('ماشین حساب', 'Calculator')}</span>
             </button>
-            <CalculatorBox isEn={isEn} />
+            <Suspense fallback={<SectionLoading />}>
+              <CalculatorBox isEn={isEn} />
+            </Suspense>
           </div>
         )}
 
         {activeTab === 'home' && homeSubView === 'trade' && (
+          <Suspense fallback={<SectionLoading />}>
           <TradeSection
             isEn={isEn}
             entries={normalizeTradeJournal(data.tradeJournal)}
@@ -28491,6 +28549,7 @@ function SetlifestCore() {
             onSectionChange={setTradeSection}
             initialSection={tradeInitialSection}
           />
+          </Suspense>
         )}
         {activeTab === 'home' && homeSubView === 'good' && renderGoodHabits()}
         {activeTab === 'home' && homeSubView === 'bad' && renderBadHabits()}
@@ -28996,6 +29055,9 @@ export function App() {
       window.clearTimeout(timeout);
     };
   }, []);
+  useEffect(() => {
+    if (storageReady) prefetchSections();
+  }, [storageReady]);
   if (!storageReady) {
     return (
       <div className="min-h-screen bg-[#06080D] flex items-center justify-center">
