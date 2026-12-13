@@ -1,0 +1,107 @@
+# Build the Setlifest Android APK and publish it as a GitHub Release.
+#
+# How a release works:
+#   1. Bump the version in package.json and android/app/build.gradle
+#      (versionCode + versionName), and update TAG below.
+#   2. Push to main (or run this workflow manually from the Actions tab).
+#   3. The workflow builds a signed release APK, creates the GitHub
+#      Release for TAG, and attaches setlifest.apk. The in-app update
+#      check reads the latest release from the GitHub API, so publishing
+#      the release is what makes the update appear in the app.
+#
+# Signing: the keystore is stored base64-encoded in keystore.b64 in the
+# repo root; the passwords/alias come from repository secrets
+# (KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). Never commit the raw
+# .jks file or the passwords.
+
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  TAG: v1.1.5
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --no-cache
+
+      - name: Refresh data snapshots (dollar rate + economic calendar)
+        run: bun run fetch-data
+
+      - name: Build the static client
+        run: bun run build
+
+      - name: Publish site to gh-pages
+        run: |
+          cp client/dist/index.html client/dist/404.html
+          # The custom domain must travel with the published site.
+          cp CNAME client/dist/CNAME
+          cd client/dist
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b gh-pages
+          git add -A
+          git commit -q -m "Deploy site (${GITHUB_SHA::7})"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync Capacitor Android project
+        run: bunx cap sync android
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Install Android SDK packages
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Decode signing keystore
+        run: base64 -d keystore.b64 > android/keystore.jks
+
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare APK for release
+        run: cp android/app/build/outputs/apk/release/app-release.apk setlifest.apk
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" setlifest.apk --clobber
+          else
+            gh release create "$TAG" setlifest.apk \
+              --title "Setlifest $TAG" \
+              --notes "Setlifest $TAG — Android release. Download setlifest.apk below and install it (allow installs from your browser/files app if Android asks)."
+          fi
