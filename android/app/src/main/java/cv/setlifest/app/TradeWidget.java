@@ -64,7 +64,7 @@ public class TradeWidget extends AppWidgetProvider {
             "sessions"
         );
         boolean news = "news".equals(type);
-        int[] size = WidgetData.widgetSize(manager, widgetId, 320, 180);
+        int[] size = WidgetData.widgetSize(manager, widgetId, 360, 300);
 
         RemoteViews views = new RemoteViews(
             context.getPackageName(),

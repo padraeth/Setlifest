@@ -129,6 +129,17 @@ final class WidgetArt {
         );
     }
 
+    /** A session colour lifted toward white so it reads vividly on
+     *  the dark widget (the stored colours are deliberately muted). */
+    private static int brighten(int color) {
+        float mix = 0.24f;
+        return Color.rgb(
+            Math.round(Color.red(color) + (255 - Color.red(color)) * mix),
+            Math.round(Color.green(color) + (255 - Color.green(color)) * mix),
+            Math.round(Color.blue(color) + (255 - Color.blue(color)) * mix)
+        );
+    }
+
     /** Dark blue card background with a faint aurora glow, clipped. */
     private static void background(Board board, boolean aurora) {
         float w = board.w;
@@ -151,7 +162,7 @@ final class WidgetArt {
                 0,
                 0,
                 h,
-                Color.parseColor(aurora ? "#0A1220" : "#0D1526"),
+                Color.parseColor(aurora ? "#0A1220" : "#0B1322"),
                 Color.parseColor("#070B14"),
                 Shader.TileMode.CLAMP
             )
@@ -169,12 +180,12 @@ final class WidgetArt {
         glow(board, w * 0.97f, h * 0.92f, w * 0.55f, "#3B82F6",
             aurora ? 72 : 36);
 
-        if (aurora) {
-            // Two soft aurora ribbons across the top.
-            ribbon(board, h * 0.30f, "#2DD4BF", 34);
-            ribbon(board, h * 0.44f, "#4ADE80", 22);
-            ribbon(board, h * 0.20f, "#60A5FA", 26);
-        }
+        // Soft aurora ribbons across the top — strong on the tasks
+        // widget, a faint wash on the trade/timer widgets so they
+        // read like the in-app زمان box.
+        ribbon(board, h * 0.30f, "#2DD4BF", aurora ? 34 : 15);
+        ribbon(board, h * 0.44f, "#4ADE80", aurora ? 22 : 9);
+        ribbon(board, h * 0.20f, "#60A5FA", aurora ? 26 : 12);
 
         // Hairline border.
         p.reset();
@@ -519,115 +530,265 @@ final class WidgetArt {
             }
         }
 
-        // Header: chip + «سشن‌های من» on the right, Tehran clock left
-        // (the edit button sits in the top-left corner, so the clock
-        // is drawn just right of it).
+        // Header: chip + «سشن‌های من» on the right, a Tehran clock
+        // pill on the left (clear of the ✎ edit button in the corner).
+        // On a short widget (an already-placed 5×3) the header and
+        // the market-closed banner compress so the session rows keep
+        // a readable height instead of colliding.
+        boolean compact = h < 240;
+        boolean showBanner = reopen != null && !compact;
         chip(board, w - 16, 13, true);
-        Paint title = board.text(18, Color.WHITE, true);
+        Paint title = board.text(19, Color.WHITE, true);
         board.right(
             isEn ? "My Sessions" : "سشن‌های من",
-            w - 16 - 42,
-            13 + 24,
+            w - 16 - 44,
+            13 + 25,
             title
         );
-        Paint clockPaint = board.text(11.5f, alpha(Color.WHITE, 140), true);
-        board.left(
-            WidgetData.digits(
-                now.atZone(TEHRAN).format(HH_MM),
-                isEn
-            ),
-            52,
-            13 + 22,
-            clockPaint
-        );
+        String tehranClock = reopen != null && compact
+            ? (isEn ? "Market closed" : "بازار بسته است")
+            : WidgetData.digits(now.atZone(TEHRAN).format(HH_MM), isEn);
+        Paint clockPaint = board.text(12.5f, alpha(Color.WHITE, 215), true);
+        float clockW = board.measure(tehranClock, clockPaint) + 22;
+        Paint pillBg = board.paint;
+        pillBg.reset();
+        pillBg.setAntiAlias(true);
+        pillBg.setColor(alpha(Color.WHITE, 20));
+        board.roundRect(52, 15, 52 + clockW, 15 + 28, 14, pillBg);
+        pillBg.setStyle(Paint.Style.STROKE);
+        pillBg.setStrokeWidth(1f);
+        pillBg.setColor(alpha(Color.WHITE, 40));
+        board.roundRect(52, 15, 52 + clockW, 15 + 28, 14, pillBg);
+        pillBg.setStyle(Paint.Style.FILL);
+        board.centre(tehranClock, 52 + clockW / 2, 15 + 19, clockPaint);
 
-        float contentTop = 56;
-        if (reopen != null) {
-            Paint closed = board.text(13.5f, Color.WHITE, true);
-            board.centre(
-                isEn ? "Market is closed" : "بازار بسته است",
-                w / 2,
-                contentTop + 12,
-                closed
-            );
-            Paint sub = board.text(10.5f, alpha(Color.WHITE, 150), true);
+        float contentTop = compact ? 52 : 56;
+        if (showBanner) {
+            // One slim closed banner; the dial and the session rows
+            // below keep their full spacing either way.
+            Paint bannerBg = board.paint;
+            bannerBg.reset();
+            bannerBg.setAntiAlias(true);
+            bannerBg.setColor(alpha(Color.WHITE, 18));
+            board.roundRect(16, contentTop, w - 16, contentTop + 34, 17, bannerBg);
+            bannerBg.setStyle(Paint.Style.STROKE);
+            bannerBg.setStrokeWidth(1f);
+            bannerBg.setColor(alpha(Color.parseColor("#7DD3FC"), 70));
+            board.roundRect(16, contentTop, w - 16, contentTop + 34, 17, bannerBg);
+            bannerBg.setStyle(Paint.Style.FILL);
+            Paint closed = board.text(13, Color.WHITE, true);
             String reopenClock = WidgetData.digits(
                 reopen.atZone(TEHRAN).format(HH_MM),
                 isEn
             );
             board.centre(
-                isEn
-                    ? "Opens Monday · " + reopenClock + " Tehran"
-                    : "بازار روز دوشنبه باز می‌شود · " + reopenClock +
-                        " به وقت تهران",
+                board.fit(
+                    isEn
+                        ? "Market closed · opens Monday " + reopenClock +
+                            " Tehran"
+                        : "بازار بسته است · دوشنبه " + reopenClock +
+                            " به وقت تهران باز می‌شود",
+                    w - 56,
+                    closed
+                ),
                 w / 2,
-                contentTop + 29,
-                sub
+                contentTop + 22,
+                closed
             );
-            contentTop += 38;
+            contentTop += 44;
         }
 
-        // Session clock dial on the left.
-        float dialR = Math.min(84, Math.max(44, (h - contentTop - 14) / 2));
-        float dialCx = 16 + dialR + 6;
-        float dialCy = contentTop + (h - contentTop) / 2;
+        float bodyTop = contentTop;
+        float bodyBottom = h - 14;
+        float bodyH = Math.max(60, bodyBottom - bodyTop);
+
+        // Session clock dial on the left, as large as the body allows.
+        float dialR = Math.min(w * 0.225f, bodyH / 2 - 2);
+        dialR = Math.max(42, dialR);
+        float dialCx = 16 + dialR;
+        float dialCy = bodyTop + bodyH / 2;
         drawSessionDial(board, sessions, now, reopen, primary, isEn,
             dialCx, dialCy, dialR);
 
-        // Session list on the right.
-        float listRight = w - 18;
-        float listLeft = dialCx + dialR + 18;
+        // Session rows on the right, each in its own card: name and
+        // dot on the first line, the Tehran time range and the live
+        // countdown on the second. Row height is derived from the
+        // real body height and the second line is dropped when the
+        // widget is short, so rows can never overlap.
+        float listRight = w - 16;
+        float listLeft = dialCx + dialR + 14;
         int count = Math.max(1, sessions.size());
-        float rowH = Math.min(46, (h - contentTop - 8) / count);
-        float y = contentTop + ((h - contentTop) - rowH * count) / 2;
+        float gap = 8;
+        float rowH = Math.min(66, (bodyH - gap * (count - 1)) / count);
+        float totalH = rowH * count + gap * (count - 1);
+        float y = bodyTop + (bodyH - totalH) / 2;
+        boolean twoLine = rowH >= 50;
         for (Session s : sessions) {
             boolean dim = reopen != null || s.finished;
-            int nameColor = alpha(Color.WHITE, dim ? 110 : 255);
+            int vivid = brighten(s.color);
+
+            Paint card = board.paint;
+            card.reset();
+            card.setAntiAlias(true);
+            card.setColor(alpha(Color.WHITE, dim ? 10 : 17));
+            board.roundRect(listLeft, y, listRight, y + rowH, 16, card);
+            card.setStyle(Paint.Style.STROKE);
+            card.setStrokeWidth(1f);
+            card.setColor(alpha(vivid, s.open && reopen == null ? 110 : 34));
+            board.roundRect(listLeft, y, listRight, y + rowH, 16, card);
+            card.setStyle(Paint.Style.FILL);
+
+            float nameBaseline = twoLine ? y + 25 : y + rowH / 2 + 6;
             Paint dot = board.paint;
             dot.reset();
             dot.setAntiAlias(true);
-            dot.setColor(alpha(s.color, dim ? 110 : 255));
-            board.canvas.drawCircle(listRight - 5, y + 13, 5, dot);
+            dot.setColor(alpha(vivid, dim ? 120 : 255));
+            board.canvas.drawCircle(
+                listRight - 17, nameBaseline - 5.5f, 5.5f, dot
+            );
 
-            Paint name = board.text(16.5f, nameColor, true);
+            Paint name = board.text(
+                rowH < 32 ? 14.5f : 16.5f,
+                alpha(Color.WHITE, dim ? 140 : 255),
+                true
+            );
             String label = isEn ? s.en : s.fa;
-            board.right(label, listRight - 18, y + 19, name);
+            board.right(label, listRight - 30, nameBaseline, name);
 
             if (s.open && reopen == null) {
                 float nameW = board.measure(label, name);
-                float badgeRight = listRight - 24 - nameW;
-                Paint badgeText = board.text(9, Color.parseColor("#6EE7B7"), true);
+                float badgeRight = listRight - 38 - nameW;
+                Paint badgeText = board.text(
+                    9.5f, Color.parseColor("#6EE7B7"), true
+                );
                 String badge = isEn ? "Open" : "باز است";
-                float badgeW = board.measure(badge, badgeText) + 14;
+                float badgeW = board.measure(badge, badgeText) + 16;
                 Paint badgeBg = board.paint;
                 badgeBg.reset();
                 badgeBg.setAntiAlias(true);
-                badgeBg.setColor(alpha(Color.parseColor("#34D399"), 36));
+                badgeBg.setColor(alpha(Color.parseColor("#34D399"), 44));
                 board.roundRect(
-                    badgeRight - badgeW, y + 3, badgeRight, y + 20, 9, badgeBg
+                    badgeRight - badgeW, nameBaseline - 16,
+                    badgeRight, nameBaseline + 3, 9.5f, badgeBg
                 );
-                board.centre(badge, badgeRight - badgeW / 2, y + 15.5f, badgeText);
+                board.centre(
+                    badge, badgeRight - badgeW / 2, nameBaseline - 2.5f,
+                    badgeText
+                );
             }
 
-            Paint startPaint = board.text(
-                12,
-                alpha(Color.WHITE, dim ? 84 : 140),
-                true
-            );
-            String startClock = WidgetData.digits(
-                s.start.atZone(TEHRAN).format(HH_MM),
+            String range = WidgetData.digits(
+                s.start.atZone(TEHRAN).format(HH_MM) + " – " +
+                    s.end.atZone(TEHRAN).format(HH_MM),
                 isEn
             );
-            String startText = isEn
-                ? "Opens " + startClock
-                : "شروع " + startClock;
-            board.right(
-                board.fit(startText, listRight - listLeft, startPaint),
-                listRight - 18,
-                y + 38,
-                startPaint
-            );
-            y += rowH;
+            if (twoLine) {
+                float secondBaseline = y + rowH - 14;
+                // Time-range box under the name, like the in-app list.
+                Paint rangePaint = board.text(
+                    12, alpha(Color.WHITE, dim ? 120 : 195), true
+                );
+                float rangeW = board.measure(range, rangePaint) + 18;
+                Paint rangeBg = board.paint;
+                rangeBg.reset();
+                rangeBg.setAntiAlias(true);
+                rangeBg.setColor(alpha(Color.WHITE, 16));
+                board.roundRect(
+                    listRight - 14 - rangeW, secondBaseline - 16,
+                    listRight - 14, secondBaseline + 5, 8, rangeBg
+                );
+                board.centre(
+                    range,
+                    listRight - 14 - rangeW / 2,
+                    secondBaseline - 1.5f,
+                    rangePaint
+                );
+
+                // Live countdown on the left of the second line.
+                String countLabel;
+                int countColor;
+                if (s.finished && reopen == null) {
+                    countLabel = isEn ? "Finished" : "تمام‌شده";
+                    countColor = alpha(Color.WHITE, 130);
+                } else {
+                    String clock = clockHms(
+                        s.target.toEpochMilli() - now.toEpochMilli(), isEn
+                    );
+                    countLabel = s.open && reopen == null
+                        ? (isEn ? "Closes in " : "پایان تا ") + clock
+                        : (isEn ? "Opens in " : "شروع تا ") + clock;
+                    countColor = alpha(vivid, dim ? 150 : 255);
+                }
+                Paint countPaint = board.text(12, countColor, true);
+                board.left(
+                    board.fit(
+                        countLabel,
+                        listRight - 22 - rangeW - listLeft - 12,
+                        countPaint
+                    ),
+                    listLeft + 14,
+                    secondBaseline - 1.5f,
+                    countPaint
+                );
+
+                // Open-session progress along the card's bottom edge.
+                if (s.open && reopen == null && rowH >= 60) {
+                    float span = Math.max(
+                        1, s.end.toEpochMilli() - s.start.toEpochMilli()
+                    );
+                    float doneFrac = Math.max(0, Math.min(1,
+                        (now.toEpochMilli() - s.start.toEpochMilli()) / span
+                    ));
+                    Paint track = board.paint;
+                    track.reset();
+                    track.setAntiAlias(true);
+                    track.setColor(alpha(Color.WHITE, 26));
+                    board.roundRect(
+                        listLeft + 14, y + rowH - 6,
+                        listRight - 14, y + rowH - 3, 1.5f, track
+                    );
+                    track.setColor(alpha(vivid, 230));
+                    board.roundRect(
+                        listLeft + 14, y + rowH - 6,
+                        listLeft + 14 +
+                            (listRight - listLeft - 28) * doneFrac,
+                        y + rowH - 3, 1.5f, track
+                    );
+                }
+            } else {
+                // Compact single line (short widget / market-closed
+                // banner): name right, live countdown left — designed
+                // as one line, so nothing can collide.
+                String countLabel;
+                int countColor;
+                if (s.finished && reopen == null) {
+                    countLabel = (isEn ? "Finished · " : "تمام‌شده · ") + range;
+                    countColor = alpha(Color.WHITE, 130);
+                } else {
+                    String clock = clockHms(
+                        s.target.toEpochMilli() - now.toEpochMilli(), isEn
+                    );
+                    countLabel = s.open && reopen == null
+                        ? (isEn ? "Closes in " : "پایان تا ") + clock
+                        : (isEn ? "Opens in " : "شروع تا ") + clock;
+                    countColor = alpha(vivid, dim ? 165 : 255);
+                }
+                Paint countPaint = board.text(
+                    rowH < 32 ? 11 : 12, countColor, true
+                );
+                float nameW = board.measure(label, name);
+                board.left(
+                    board.fit(
+                        countLabel,
+                        listRight - 44 - nameW - listLeft - 14,
+                        countPaint
+                    ),
+                    listLeft + 14,
+                    nameBaseline,
+                    countPaint
+                );
+            }
+            y += rowH + gap;
         }
         return board.bitmap;
     }
@@ -644,33 +805,59 @@ final class WidgetArt {
         float radius
     ) {
         Paint p = board.paint;
-        RectF oval = new RectF(cx - radius, cy - radius, cx + radius, cy + radius);
+        float ringR = radius - 16;
+        RectF oval = new RectF(
+            cx - ringR, cy - ringR, cx + ringR, cy + ringR
+        );
 
+        // Quiet centre disc so the countdown sits on its own ground.
         p.reset();
         p.setAntiAlias(true);
+        p.setColor(alpha(Color.parseColor("#070B12"), 205));
+        board.canvas.drawCircle(cx, cy, ringR - 12, p);
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(6, radius * 0.11f));
-        p.setColor(alpha(Color.WHITE, 18));
-        board.canvas.drawCircle(cx, cy, radius, p);
+        p.setStrokeWidth(1f);
+        p.setColor(alpha(Color.WHITE, 22));
+        board.canvas.drawCircle(cx, cy, ringR - 12, p);
+        p.setStyle(Paint.Style.FILL);
 
-        // 24 hour ticks.
-        p.setStrokeWidth(1.4f);
-        p.setColor(alpha(Color.WHITE, 72));
+        // Track.
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(7f);
+        p.setColor(alpha(Color.WHITE, 26));
+        board.canvas.drawCircle(cx, cy, ringR, p);
+
+        // 24 hour ticks just inside the ring.
+        p.setStrokeWidth(1.5f);
+        p.setColor(alpha(Color.WHITE, 96));
         for (int hour = 0; hour < 24; hour++) {
             double angle = (hour / 24.0) * Math.PI * 2 - Math.PI / 2;
-            float inner = radius - (hour % 6 == 0 ? 13 : 9);
+            float inner = ringR - (hour % 6 == 0 ? 13 : 9);
             board.canvas.drawLine(
                 cx + inner * (float) Math.cos(angle),
                 cy + inner * (float) Math.sin(angle),
-                cx + (radius - 5) * (float) Math.cos(angle),
-                cy + (radius - 5) * (float) Math.sin(angle),
+                cx + (ringR - 5) * (float) Math.cos(angle),
+                cy + (ringR - 5) * (float) Math.sin(angle),
                 p
             );
         }
 
-        // One coloured arc per session (Tehran hours).
-        p.setStrokeWidth(Math.max(6, radius * 0.11f));
-        p.setStrokeCap(Paint.Cap.ROUND);
+        // Hour numbers outside the ring, like the in-app clock face.
+        Paint hourPaint = board.text(10.5f, alpha(Color.WHITE, 165), true);
+        String[] hours = {"00", "06", "12", "18"};
+        for (int i = 0; i < 4; i++) {
+            double angle = (i / 4.0) * Math.PI * 2 - Math.PI / 2;
+            board.centre(
+                WidgetData.digits(hours[i], isEn),
+                cx + (radius - 7) * (float) Math.cos(angle),
+                cy + (radius - 7) * (float) Math.sin(angle) + 3.5f,
+                hourPaint
+            );
+        }
+
+        // One coloured arc per session (Tehran hours): a soft glow
+        // under a vivid main arc.
         for (Session s : sessions) {
             float startMin = tehranMinutes(s.start);
             float durationMin = Math.min(
@@ -679,18 +866,21 @@ final class WidgetArt {
             );
             float startAngle = (startMin / 1440f) * 360f - 90f;
             float sweep = Math.max(2f, (durationMin / 1440f) * 360f - 2f);
-            int a = reopen != null || s.finished ? 58 : s.open ? 255 : 196;
-            p.setColor(alpha(s.color, a));
+            int vivid = brighten(s.color);
+            boolean dim = reopen != null || s.finished;
+            p.setStrokeWidth(13f);
+            p.setColor(alpha(vivid, dim ? 16 : 52));
+            board.canvas.drawArc(oval, startAngle, sweep, false, p);
+            p.setStrokeWidth(7.5f);
+            p.setColor(alpha(vivid, dim ? 74 : s.open ? 255 : 218));
             board.canvas.drawArc(oval, startAngle, sweep, false, p);
         }
-        p.setStrokeCap(Paint.Cap.BUTT);
 
         // Hand for now.
         double handAngle =
             (tehranMinutes(now) / 1440.0) * Math.PI * 2 - Math.PI / 2;
-        float handLen = radius - 15;
-        p.setStrokeWidth(2.2f);
-        p.setStrokeCap(Paint.Cap.ROUND);
+        float handLen = ringR - 15;
+        p.setStrokeWidth(2.4f);
         p.setColor(Color.WHITE);
         board.canvas.drawLine(
             cx,
@@ -704,19 +894,24 @@ final class WidgetArt {
         board.canvas.drawCircle(
             cx + handLen * (float) Math.cos(handAngle),
             cy + handLen * (float) Math.sin(handAngle),
-            3.6f,
+            4f,
             p
         );
+        p.setColor(Color.WHITE);
+        board.canvas.drawCircle(cx, cy, 3f, p);
 
-        // Centre countdown — always to a future instant, never negative.
+        // Centre countdown — big white HH:MM with smaller seconds,
+        // exactly like the in-app ring; always to a future instant.
         String clock;
         String label;
+        int labelDot;
         if (reopen != null) {
             clock = clockHms(
                 reopen.toEpochMilli() - now.toEpochMilli(),
                 isEn
             );
             label = isEn ? "until market opens" : "تا باز شدن بازار";
+            labelDot = Color.parseColor("#7DD3FC");
         } else if (primary != null) {
             clock = clockHms(
                 primary.target.toEpochMilli() - now.toEpochMilli(),
@@ -729,29 +924,49 @@ final class WidgetArt {
                 : (isEn
                     ? "until " + primary.en + " opens"
                     : "تا شروع " + primary.fa);
+            labelDot = brighten(primary.color);
         } else {
             clock = "";
             label = isEn ? "No sessions selected" : "سشنی انتخاب نشده";
+            labelDot = Color.parseColor("#2DD4BF");
         }
+        float clockBaseline = cy + ringR * 0.10f;
         if (!clock.isEmpty()) {
-            Paint clockPaint = board.text(
-                Math.max(13, radius * 0.21f),
-                Color.parseColor("#2DD4BF"),
-                true
+            int split = clock.lastIndexOf(':');
+            String main = split > 0 ? clock.substring(0, split) : clock;
+            String secs = split > 0 ? clock.substring(split) : "";
+            float mainSize = Math.max(19, Math.min(34, ringR * 0.36f));
+            Paint mainPaint = board.text(mainSize, Color.WHITE, true);
+            Paint secsPaint = board.text(
+                mainSize * 0.55f, alpha(Color.WHITE, 140), true
             );
-            board.centre(clock, cx, cy + radius * 0.08f, clockPaint);
+            float totalW = board.measure(main, mainPaint) +
+                board.measure(secs, secsPaint);
+            board.left(main, cx - totalW / 2, clockBaseline, mainPaint);
+            board.left(
+                secs,
+                cx - totalW / 2 + board.measure(main, mainPaint),
+                clockBaseline,
+                secsPaint
+            );
         }
         Paint labelPaint = board.text(
-            Math.max(8.5f, radius * 0.115f),
-            alpha(Color.WHITE, 150),
+            Math.max(10, Math.min(13, ringR * 0.135f)),
+            alpha(Color.WHITE, 190),
             true
         );
-        board.centre(
-            board.fit(label, radius * 1.7f, labelPaint),
-            cx,
-            cy + radius * 0.08f + Math.max(13, radius * 0.21f),
-            labelPaint
+        String fittedLabel = board.fit(label, ringR * 1.62f, labelPaint);
+        float labelW = board.measure(fittedLabel, labelPaint);
+        float labelBaseline = clockBaseline +
+            Math.max(16, ringR * 0.22f);
+        Paint labelDotPaint = board.paint;
+        labelDotPaint.reset();
+        labelDotPaint.setAntiAlias(true);
+        labelDotPaint.setColor(labelDot);
+        board.canvas.drawCircle(
+            cx + labelW / 2 + 8, labelBaseline - 4, 3.6f, labelDotPaint
         );
+        board.centre(fittedLabel, cx - 4, labelBaseline, labelPaint);
     }
 
     // ------------------------------------------------------------ trade news
@@ -762,11 +977,58 @@ final class WidgetArt {
                 return Color.parseColor("#F87171");
             case "Medium":
                 return Color.parseColor("#FB923C");
+            case "Low":
+                return Color.parseColor("#FACC15");
             case "Holiday":
                 return Color.parseColor("#C084FC");
             default:
                 return Color.parseColor("#9CA3AF");
         }
+    }
+
+    /** The in-app خبر filters, as pushed in the snapshot: the pill
+     *  names them so the widget visibly follows the app settings. */
+    private static String newsFilterLabel(JSONObject data, boolean isEn) {
+        JSONObject filters = data.optJSONObject("newsFilters");
+        JSONArray currencies = filters == null
+            ? null
+            : filters.optJSONArray("currencies");
+        JSONArray impacts = filters == null
+            ? null
+            : filters.optJSONArray("impacts");
+        boolean hasCurrencies = currencies != null && currencies.length() > 0;
+        boolean hasImpacts = impacts != null && impacts.length() > 0;
+        if (!hasCurrencies && !hasImpacts) {
+            return isEn ? "All events" : "همه خبرها";
+        }
+        StringBuilder out = new StringBuilder();
+        if (hasCurrencies) {
+            int shownCount = Math.min(3, currencies.length());
+            for (int i = 0; i < shownCount; i++) {
+                if (i > 0) out.append(" · ");
+                out.append(currencies.optString(i));
+            }
+            if (currencies.length() > shownCount) out.append(" …");
+        }
+        if (hasImpacts) {
+            if (out.length() > 0) out.append(" — ");
+            for (int i = 0; i < impacts.length(); i++) {
+                if (i > 0) out.append(" · ");
+                String impact = impacts.optString(i);
+                if (isEn) {
+                    out.append(impact);
+                } else if ("High".equals(impact)) {
+                    out.append("مهم");
+                } else if ("Medium".equals(impact)) {
+                    out.append("متوسط");
+                } else if ("Low".equals(impact)) {
+                    out.append("کم");
+                } else {
+                    out.append("تعطیل");
+                }
+            }
+        }
+        return out.toString();
     }
 
     static Bitmap tradeNews(
@@ -782,124 +1044,133 @@ final class WidgetArt {
         float h = board.h;
         long nowMs = System.currentTimeMillis();
 
-        List<JSONObject> upcoming = new ArrayList<>();
+        // The snapshot already carries only the events matching the
+        // filters set inside the app's خبر section (currency and
+        // impact); the widget shows them as they are.
+        List<JSONObject> shown = new ArrayList<>();
         JSONArray news = data.optJSONArray("news");
         if (news != null) {
             for (int i = 0; i < news.length(); i++) {
                 JSONObject event = news.optJSONObject(i);
                 if (event == null) continue;
-                if (event.optLong("at", 0) > nowMs) upcoming.add(event);
+                if (event.optLong("at", 0) > nowMs) shown.add(event);
             }
         }
-        upcoming.sort(
+        shown.sort(
             (a, b) -> Long.compare(a.optLong("at"), b.optLong("at"))
         );
-        boolean hasHigh = false;
-        for (JSONObject e : upcoming) {
-            if ("High".equals(e.optString("impact"))) hasHigh = true;
-        }
-        List<JSONObject> shown = new ArrayList<>();
-        for (JSONObject e : upcoming) {
-            if (!hasHigh || "High".equals(e.optString("impact"))) {
-                shown.add(e);
-            }
-        }
 
         chip(board, w - 16, 13, false);
-        Paint title = board.text(18, Color.WHITE, true);
+        Paint title = board.text(19, Color.WHITE, true);
         board.right(
             isEn ? "Economic Calendar" : "تقویم اقتصادی",
-            w - 16 - 42,
-            13 + 24,
+            w - 16 - 44,
+            13 + 25,
             title
         );
-        if (!shown.isEmpty()) {
-            Paint pillText = board.text(10, alpha(Color.WHITE, 165), true);
-            String pill = hasHigh
-                ? (isEn ? "High impact only" : "فقط خبرهای مهم")
-                : (isEn ? "All events" : "همه خبرها");
-            float pillW = board.measure(pill, pillText) + 20;
-            Paint pillBg = board.paint;
-            pillBg.reset();
-            pillBg.setAntiAlias(true);
-            pillBg.setColor(alpha(Color.WHITE, 18));
-            board.roundRect(52, 16, 52 + pillW, 16 + 24, 12, pillBg);
-            pillBg.setStyle(Paint.Style.STROKE);
-            pillBg.setStrokeWidth(1f);
-            pillBg.setColor(alpha(Color.WHITE, 34));
-            board.roundRect(52, 16, 52 + pillW, 16 + 24, 12, pillBg);
-            pillBg.setStyle(Paint.Style.FILL);
-            board.centre(pill, 52 + pillW / 2, 16 + 16.5f, pillText);
-        }
+        // Filter pill on the left, clear of the ✎ edit button.
+        Paint pillText = board.text(11, alpha(Color.WHITE, 220), true);
+        String pill = board.fit(
+            newsFilterLabel(data, isEn), w * 0.42f, pillText
+        );
+        float pillW = board.measure(pill, pillText) + 24;
+        Paint pillBg = board.paint;
+        pillBg.reset();
+        pillBg.setAntiAlias(true);
+        pillBg.setColor(alpha(Color.parseColor("#2DD4BF"), 30));
+        board.roundRect(52, 15, 52 + pillW, 15 + 28, 14, pillBg);
+        pillBg.setStyle(Paint.Style.STROKE);
+        pillBg.setStrokeWidth(1f);
+        pillBg.setColor(alpha(Color.parseColor("#5EEAD4"), 80));
+        board.roundRect(52, 15, 52 + pillW, 15 + 28, 14, pillBg);
+        pillBg.setStyle(Paint.Style.FILL);
+        board.centre(pill, 52 + pillW / 2, 15 + 19.5f, pillText);
 
         if (shown.isEmpty()) {
-            Paint empty = board.text(12.5f, alpha(Color.WHITE, 130), true);
+            Paint empty = board.text(14.5f, alpha(Color.WHITE, 215), true);
+            board.centre(
+                board.fit(
+                    isEn
+                        ? "No upcoming event matches the app filters."
+                        : "خبر پیش‌رویی با فیلترهای برنامه نیست.",
+                    w - 48,
+                    empty
+                ),
+                w / 2,
+                h / 2 - 2,
+                empty
+            );
+            Paint emptySub = board.text(11.5f, alpha(Color.WHITE, 140), true);
             board.centre(
                 isEn
-                    ? "No upcoming event in this week's calendar."
-                    : "خبر پیش‌رویی در تقویم این هفته نیست.",
+                    ? "Filters come from the News section in the app."
+                    : "فیلترها از بخش خبر داخل برنامه گرفته می‌شود.",
                 w / 2,
-                h / 2 + 14,
-                empty
+                h / 2 + 20,
+                emptySub
             );
             return board.bitmap;
         }
 
+        // Next event, highlighted in its own card.
         JSONObject next = shown.get(0);
         long nextAt = next.optLong("at");
-        float contentTop = 60;
-
-        // Countdown on the left (never negative: past events are
-        // filtered out and the value is clamped at zero).
-        Paint countdown = board.text(
-            19,
-            Color.parseColor("#F87171"),
-            true
+        int nextColor = impactColor(next.optString("impact"));
+        float cardTop = 58;
+        float cardH = h >= 260 ? 104 : 96;
+        float cardLeft = 16;
+        float cardRight = w - 16;
+        Paint card = board.paint;
+        card.reset();
+        card.setAntiAlias(true);
+        card.setColor(alpha(Color.WHITE, 20));
+        board.roundRect(
+            cardLeft, cardTop, cardRight, cardTop + cardH, 20, card
         );
-        board.left(clockHms(nextAt - nowMs, isEn), 18, contentTop + 20, countdown);
-        Paint countdownLabel = board.text(10, alpha(Color.WHITE, 130), true);
-        board.left(
-            isEn ? "until next event" : "تا خبر بعدی",
-            18,
-            contentTop + 38,
-            countdownLabel
+        card.setStyle(Paint.Style.STROKE);
+        card.setStrokeWidth(1.2f);
+        card.setColor(alpha(nextColor, 120));
+        board.roundRect(
+            cardLeft, cardTop, cardRight, cardTop + cardH, 20, card
+        );
+        card.setStyle(Paint.Style.FILL);
+        // Impact bar on the right edge of the card.
+        card.setColor(nextColor);
+        board.roundRect(
+            cardRight - 13, cardTop + 14,
+            cardRight - 8, cardTop + cardH - 14, 2.5f, card
         );
 
-        // Impact bar on the right edge.
-        Paint bar = board.paint;
-        bar.reset();
-        bar.setAntiAlias(true);
-        bar.setColor(impactColor(next.optString("impact")));
-        board.roundRect(w - 14, contentTop, w - 10, contentTop + 52, 2, bar);
-
-        // Title + currency badge + meta.
-        float titleLeft = 132;
-        float titleRight = w - 24;
-        Paint eventTitle = board.text(18.5f, Color.WHITE, true);
-        String eventName = next.optString("title");
+        // Title across the top of the card (full width, so it never
+        // truncates), currency badge at its right end.
+        float textLeft = cardLeft + 16;
+        float textRight = cardRight - 24;
         String currency = next.optString("currency");
-        Paint badgeText = board.text(
-            11,
-            impactColor(next.optString("impact")),
-            true
-        );
-        float badgeW = board.measure(currency, badgeText) + 16;
+        Paint badgeText = board.text(11.5f, brighten(nextColor), true);
+        float badgeW = board.measure(currency, badgeText) + 18;
+        float badgeLeft = textRight - badgeW;
+        Paint eventTitle = board.text(20, Color.WHITE, true);
         String fitted = board.fit(
-            eventName,
-            titleRight - titleLeft - badgeW - 10,
+            next.optString("title"),
+            badgeLeft - textLeft - 10,
             eventTitle
         );
-        board.left(fitted, titleLeft, contentTop + 20, eventTitle);
-        float badgeLeft = titleLeft + board.measure(fitted, eventTitle) + 8;
+        float titleBaseline = cardTop + 33;
+        board.left(fitted, textLeft, titleBaseline, eventTitle);
         Paint badgeBg = board.paint;
         badgeBg.reset();
         badgeBg.setAntiAlias(true);
-        badgeBg.setColor(alpha(impactColor(next.optString("impact")), 42));
-        board.roundRect(badgeLeft, contentTop + 3, badgeLeft + badgeW,
-            contentTop + 24, 7, badgeBg);
-        board.centre(currency, badgeLeft + badgeW / 2, contentTop + 18, badgeText);
+        badgeBg.setColor(alpha(nextColor, 54));
+        board.roundRect(
+            badgeLeft, titleBaseline - 18,
+            badgeLeft + badgeW, titleBaseline + 5, 8, badgeBg
+        );
+        board.centre(
+            currency, badgeLeft + badgeW / 2, titleBaseline - 2, badgeText
+        );
 
-        Paint meta = board.text(12, alpha(Color.WHITE, 155), true);
+        // Time + forecast/previous under the title.
+        Paint meta = board.text(13.5f, alpha(Color.WHITE, 210), true);
         StringBuilder metaText = new StringBuilder();
         metaText.append(WidgetData.digits(
             Instant.ofEpochMilli(nextAt).atZone(TEHRAN).format(HH_MM),
@@ -918,106 +1189,118 @@ final class WidgetArt {
                 .append(previous);
         }
         board.left(
-            board.fit(metaText.toString(), titleRight - titleLeft, meta),
-            titleLeft,
-            contentTop + 42,
+            board.fit(metaText.toString(), textRight - textLeft, meta),
+            textLeft,
+            titleBaseline + 27,
             meta
         );
 
-        // Following events of the next event's day, under a day label.
-        List<JSONObject> following = new ArrayList<>();
-        if (shown.size() > 1) {
-            LocalDate followingDay = Instant.ofEpochMilli(
-                shown.get(1).optLong("at")
-            ).atZone(TEHRAN).toLocalDate();
-            for (int i = 1; i < shown.size() && following.size() < 2; i++) {
-                LocalDate day = Instant.ofEpochMilli(
-                    shown.get(i).optLong("at")
-                ).atZone(TEHRAN).toLocalDate();
-                if (day.equals(followingDay)) following.add(shown.get(i));
+        // Bottom row of the card: the live countdown (never
+        // negative — past events are filtered out and the value is
+        // clamped) with its label, and the day on the right.
+        float bottomBaseline = cardTop + cardH - 16;
+        Paint countdown = board.text(23, brighten(nextColor), true);
+        String countdownText = clockHms(nextAt - nowMs, isEn);
+        board.left(countdownText, textLeft, bottomBaseline, countdown);
+        Paint countdownLabel = board.text(
+            11, alpha(Color.WHITE, 170), true
+        );
+        board.left(
+            isEn ? "until next event" : "تا خبر بعدی",
+            textLeft + board.measure(countdownText, countdown) + 10,
+            bottomBaseline - 1,
+            countdownLabel
+        );
+        Paint dayPaint = board.text(
+            12.5f, Color.parseColor("#5EEAD4"), true
+        );
+        board.right(
+            dayLabel(
+                Instant.ofEpochMilli(nextAt).atZone(TEHRAN).toLocalDate(),
+                isEn
+            ),
+            textRight,
+            bottomBaseline - 1,
+            dayPaint
+        );
+
+        // Following events as bold rows, grouped under day labels,
+        // filling whatever height the widget actually has.
+        float y = cardTop + cardH + 12;
+        LocalDate lastDay = Instant.ofEpochMilli(nextAt)
+            .atZone(TEHRAN).toLocalDate();
+        for (int i = 1; i < shown.size(); i++) {
+            JSONObject event = shown.get(i);
+            LocalDate day = Instant.ofEpochMilli(event.optLong("at"))
+                .atZone(TEHRAN).toLocalDate();
+            float needed = 46 + (day.equals(lastDay) ? 0 : 24);
+            if (y + needed > h - 12) break;
+            if (!day.equals(lastDay)) {
+                Paint groupPaint = board.text(
+                    12.5f, Color.parseColor("#5EEAD4"), true
+                );
+                board.right(dayLabel(day, isEn), w - 18, y + 14, groupPaint);
+                y += 24;
+                lastDay = day;
             }
-            if (!following.isEmpty()) {
-                float y = contentTop + 62;
-                if (y + 58 < h) {
-                    Paint divider = board.paint;
-                    divider.reset();
-                    divider.setAntiAlias(true);
-                    divider.setColor(alpha(Color.WHITE, 24));
-                    board.canvas.drawRect(18, y, w - 18, y + 1, divider);
-                    Paint dayPaint = board.text(
-                        12.5f,
-                        Color.parseColor("#2DD4BF"),
-                        true
-                    );
-                    board.right(
-                        dayLabel(followingDay, isEn),
-                        w - 18,
-                        y + 20,
-                        dayPaint
-                    );
-                    float rowY = y + 42;
-                    for (JSONObject event : following) {
-                        Paint rowTitle = board.text(
-                            13.5f,
-                            alpha(Color.WHITE, 222),
-                            true
-                        );
-                        String rowCurrency = event.optString("currency");
-                        Paint rowBadgeText = board.text(
-                            10.5f,
-                            impactColor(event.optString("impact")),
-                            true
-                        );
-                        float rowBadgeW =
-                            board.measure(rowCurrency, rowBadgeText) + 14;
-                        Paint rowTime = board.text(
-                            12,
-                            alpha(Color.WHITE, 140),
-                            true
-                        );
-                        String rowClock = WidgetData.digits(
-                            Instant.ofEpochMilli(event.optLong("at"))
-                                .atZone(TEHRAN)
-                                .format(HH_MM),
-                            isEn
-                        );
-                        float rowTimeW = board.measure(rowClock, rowTime);
-                        board.right(rowClock, w - 18, rowY, rowTime);
-                        float rowBadgeRight = w - 26 - rowTimeW;
-                        Paint rowBadgeBg = board.paint;
-                        rowBadgeBg.reset();
-                        rowBadgeBg.setAntiAlias(true);
-                        rowBadgeBg.setColor(
-                            alpha(impactColor(event.optString("impact")), 42)
-                        );
-                        board.roundRect(
-                            rowBadgeRight - rowBadgeW,
-                            rowY - 15,
-                            rowBadgeRight,
-                            rowY + 5,
-                            6,
-                            rowBadgeBg
-                        );
-                        board.centre(
-                            rowCurrency,
-                            rowBadgeRight - rowBadgeW / 2,
-                            rowY - 1,
-                            rowBadgeText
-                        );
-                        board.left(
-                            board.fit(
-                                event.optString("title"),
-                                rowBadgeRight - rowBadgeW - 26,
-                                rowTitle
-                            ),
-                            18,
-                            rowY,
-                            rowTitle
-                        );
-                        rowY += 26;
-                    }
-                }
-            }
+            int rowColor = impactColor(event.optString("impact"));
+            Paint rowBg = board.paint;
+            rowBg.reset();
+            rowBg.setAntiAlias(true);
+            rowBg.setColor(alpha(Color.WHITE, 13));
+            board.roundRect(16, y, w - 16, y + 40, 14, rowBg);
+            rowBg.setStyle(Paint.Style.STROKE);
+            rowBg.setStrokeWidth(1f);
+            rowBg.setColor(alpha(Color.WHITE, 26));
+            board.roundRect(16, y, w - 16, y + 40, 14, rowBg);
+            rowBg.setStyle(Paint.Style.FILL);
+            rowBg.setColor(rowColor);
+            board.roundRect(w - 25, y + 9, w - 21, y + 31, 2, rowBg);
+
+            float rowBaseline = y + 26;
+            Paint rowTime = board.text(13.5f, Color.WHITE, true);
+            String rowClock = WidgetData.digits(
+                Instant.ofEpochMilli(event.optLong("at"))
+                    .atZone(TEHRAN)
+                    .format(HH_MM),
+                isEn
+            );
+            board.right(rowClock, w - 34, rowBaseline, rowTime);
+            float rowTimeW = board.measure(rowClock, rowTime);
+
+            String rowCurrency = event.optString("currency");
+            Paint rowBadgeText = board.text(
+                11, brighten(rowColor), true
+            );
+            float rowBadgeW = board.measure(rowCurrency, rowBadgeText) + 16;
+            float rowBadgeRight = w - 42 - rowTimeW;
+            Paint rowBadgeBg = board.paint;
+            rowBadgeBg.reset();
+            rowBadgeBg.setAntiAlias(true);
+            rowBadgeBg.setColor(alpha(rowColor, 50));
+            board.roundRect(
+                rowBadgeRight - rowBadgeW, rowBaseline - 17,
+                rowBadgeRight, rowBaseline + 5, 7, rowBadgeBg
+            );
+            board.centre(
+                rowCurrency,
+                rowBadgeRight - rowBadgeW / 2,
+                rowBaseline - 1.5f,
+                rowBadgeText
+            );
+
+            Paint rowTitle = board.text(15, alpha(Color.WHITE, 242), true);
+            board.left(
+                board.fit(
+                    event.optString("title"),
+                    rowBadgeRight - rowBadgeW - 42,
+                    rowTitle
+                ),
+                30,
+                rowBaseline,
+                rowTitle
+            );
+            y += 46;
         }
         return board.bitmap;
     }
@@ -1150,10 +1433,15 @@ final class WidgetArt {
         JSONObject side = timer == null
             ? null
             : timer.optJSONObject(pomodoro ? "pomo" : "normal");
-        long remaining = remainingSec(side);
         long duration = side == null ? 0 : side.optLong("durationSec", 0);
-        boolean running = side != null && side.optBoolean("running");
-        boolean finished = side != null && side.optBoolean("finished");
+        long endAt = side == null ? 0 : side.optLong("endAt", 0);
+        boolean rawRunning = side != null && side.optBoolean("running");
+        boolean running = rawRunning && endAt > System.currentTimeMillis();
+        boolean finished = side != null &&
+            (side.optBoolean("finished") ||
+                (rawRunning && endAt > 0 &&
+                    endAt <= System.currentTimeMillis()));
+        long remaining = finished ? 0 : remainingSec(side);
         float fraction = duration > 0
             ? Math.max(0, Math.min(1, (float) remaining / duration))
             : 0;
@@ -1336,7 +1624,7 @@ final class WidgetArt {
     // ------------------------------------------------------------ tasks
 
     /** Header height + row height the overlay tap rows line up with. */
-    static final int TASKS_HEADER_DP = 64;
+    static final int TASKS_HEADER_DP = 52;
     static final int TASKS_ROW_DP = 36;
     static final int TASKS_MAX_ROWS = 7;
 
@@ -1346,9 +1634,10 @@ final class WidgetArt {
     }
 
     /**
-     * Aurora background. Unconfigured: only «کارهای روزانه» centred,
-     * nothing else. Configured: that period's tasks under the title,
-     * with progress at the bottom.
+     * Aurora background. Unconfigured or empty: only
+     * «کارهای روزانه» centred, nothing else — no period subtitle,
+     * no grey empty-state line. With tasks: that period's tasks
+     * under the title, with progress at the bottom.
      */
     static Bitmap tasks(
         Context context,
@@ -1363,55 +1652,42 @@ final class WidgetArt {
         float w = board.w;
         float h = board.h;
 
-        if (period == null) {
-            Paint title = board.text(25, Color.WHITE, true);
-            // Soft shadow so the words sit on the aurora.
-            title.setShadowLayer(12, 0, 2, alpha(Color.BLACK, 170));
+        int total = period == null ? 0 : period.optInt("total");
+        if (period == null || total == 0) {
+            // Resting state: only «کارهای روزانه» centred on the
+            // aurora in a strong font — no subtitle, no grey
+            // "nothing recorded" line, nothing else.
+            Paint title = board.text(27, Color.WHITE, true);
+            title.setShadowLayer(14, 0, 2, alpha(Color.BLACK, 180));
             board.centre(
-                isEn ? "Daily Tasks" : "کارهای روزانه",
+                board.fit(
+                    isEn ? "Daily Tasks" : "کارهای روزانه",
+                    w - 36,
+                    title
+                ),
                 w / 2,
-                h / 2 + 9,
+                h / 2 + 10,
                 title
             );
             title.clearShadowLayer();
             return board.bitmap;
         }
 
-        Paint title = board.text(19, Color.WHITE, true);
+        Paint title = board.text(20, Color.WHITE, true);
         title.setShadowLayer(10, 0, 2, alpha(Color.BLACK, 160));
         board.centre(
             isEn ? "Daily Tasks" : "کارهای روزانه",
             w / 2,
-            30,
+            34,
             title
         );
         title.clearShadowLayer();
-        Paint label = board.text(12, alpha(Color.parseColor("#99F6E4"), 230), true);
-        board.centre(
-            board.fit(period.optString("label"), w - 32, label),
-            w / 2,
-            50,
-            label
-        );
 
         JSONArray items = period.optJSONArray("items");
-        int total = period.optInt("total");
         int done = period.optInt("done");
         int rows = items == null
             ? 0
             : tasksRowCount(heightDp, items.length());
-
-        if (total == 0) {
-            Paint empty = board.text(12.5f, alpha(Color.WHITE, 175), true);
-            board.centre(
-                isEn
-                    ? "No tasks for this period yet."
-                    : "برای این دوره هنوز کاری ثبت نشده است.",
-                w / 2,
-                h / 2 + 18,
-                empty
-            );
-        }
 
         for (int i = 0; i < rows; i++) {
             JSONObject item = items.optJSONObject(i);

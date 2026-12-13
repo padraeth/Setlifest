@@ -10381,6 +10381,7 @@ function SetlifestCore() {
   }, []);
 
   // ---- Home-screen widgets (Android app) ----
+  const [widgetNewsTick, setWidgetNewsTick] = useState(0);
   // Push a small snapshot (selected week's daily tasks, pomodoro +
   // normal timer, next important news) to the native shell whenever
   // it changes; the widgets render from it while the app is closed.
@@ -10476,21 +10477,67 @@ function SetlifestCore() {
           );
         }
         let news = [];
+        let newsFilters = { currencies: [], impacts: [] };
         try {
           const cache = JSON.parse(
             localStorage.getItem('setlifest_forex_calendar_v1') || 'null'
           );
+          // The خبر widget follows the filters set inside the app's
+          // news section (same storage the news page keeps): chosen
+          // currencies and impacts, nothing chosen = everything.
+          try {
+            const stored = JSON.parse(
+              localStorage.getItem('setlifest_forex_news_filters_v1') ||
+                'null'
+            );
+            if (stored && typeof stored === 'object') {
+              newsFilters = {
+                currencies: Array.isArray(stored.currencies)
+                  ? stored.currencies.filter(
+                      (code) =>
+                        typeof code === 'string' && /^[A-Z]{3}$/.test(code)
+                    )
+                  : [],
+                impacts: Array.isArray(stored.impacts)
+                  ? ['High', 'Medium', 'Low', 'Holiday'].filter((impact) =>
+                      stored.impacts.includes(impact)
+                    )
+                  : []
+              };
+            }
+          } catch {
+            newsFilters = { currencies: [], impacts: [] };
+          }
           const now = Date.now();
+          const newYorkDay = new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'America/New_York',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit'
+          });
           news = (cache?.events || [])
-            .filter(
-              (e) =>
-                e &&
-                (e.impact === 'High' || e.impact === 'Medium') &&
-                e.at &&
-                new Date(e.at).getTime() > now
-            )
+            .filter((e) => {
+              if (!e || !e.at) return false;
+              const at = new Date(e.at).getTime();
+              if (!(at > now)) return false;
+              // Sunday never shows in خبر (market closed).
+              const dayKey = newYorkDay.format(new Date(at));
+              if (new Date(`${dayKey}T12:00:00Z`).getUTCDay() === 0)
+                return false;
+              if (
+                newsFilters.currencies.length > 0 &&
+                !newsFilters.currencies.includes(e.currency)
+              )
+                return false;
+              if (
+                newsFilters.impacts.length > 0 &&
+                !newsFilters.impacts.includes(e.impact)
+              )
+                return false;
+              return true;
+            })
             .sort((a, b) => new Date(a.at) - new Date(b.at))
-            .slice(0, 10)
+            .slice(0, 14)
             .map((e) => ({
               title: e.title,
               currency: e.currency,
@@ -10581,7 +10628,8 @@ function SetlifestCore() {
               durationSec: timerState.durationSec
             }
           },
-          news
+          news,
+          newsFilters
         };
         native
           .setWidgetData?.({ data: JSON.stringify(snapshot) })
@@ -10592,7 +10640,20 @@ function SetlifestCore() {
     }, 500);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, timerState, taskWeekMonth, taskWeekNum, isEn]);
+  }, [data, timerState, taskWeekMonth, taskWeekNum, isEn, widgetNewsTick]);
+
+  // Changing the خبر filters (or a fresh calendar landing) inside the
+  // app must reach the news widget at once, not on the next unrelated
+  // state change.
+  useEffect(() => {
+    const bump = () => setWidgetNewsTick((n) => n + 1);
+    window.addEventListener('setlifest:news-filters', bump);
+    window.addEventListener('setlifest:forex-cache', bump);
+    return () => {
+      window.removeEventListener('setlifest:news-filters', bump);
+      window.removeEventListener('setlifest:forex-cache', bump);
+    };
+  }, []);
 
   // Widget taps queued while the app was closed (tick a task,
   // play/pause a timer) plus the section a widget asked to open.
@@ -10627,6 +10688,93 @@ function SetlifestCore() {
             handleStartPausePomodoro();
           } else if (action?.type === 'toggleTimer') {
             handleStartPauseCountdown();
+          } else if (
+            action?.type === 'setTimer' ||
+            action?.type === 'setPomodoro'
+          ) {
+            const pomo = action.type === 'setPomodoro';
+            const endAt =
+              typeof action.endAt === 'number' && action.endAt > 0
+                ? action.endAt
+                : null;
+            const remainingSec = Math.max(
+              0,
+              Math.round(Number(action.remainingSec) || 0)
+            );
+            const durationSec = Math.max(
+              1,
+              Math.round(Number(action.durationSec) || 0) || remainingSec
+            );
+            const now = Date.now();
+            setTimerNow(now);
+            setTimerState((prev) => {
+              if (!pomo) {
+                if (action.running && endAt && endAt > now) {
+                  return {
+                    ...prev,
+                    durationSec: Math.max(prev.durationSec, durationSec),
+                    running: true,
+                    finished: false,
+                    remainingSec,
+                    endAt
+                  };
+                }
+                if (action.running) {
+                  // Ran to the end while the app was closed.
+                  return {
+                    ...prev,
+                    running: false,
+                    endAt: null,
+                    remainingSec: 0,
+                    finished: true
+                  };
+                }
+                return {
+                  ...prev,
+                  running: false,
+                  endAt: null,
+                  finished: false,
+                  remainingSec
+                };
+              }
+              if (action.running && endAt && endAt > now) {
+                return {
+                  ...prev,
+                  pomoRunning: true,
+                  pomoFinished: false,
+                  pomoRemainingSec: remainingSec,
+                  pomoEndAt: endAt
+                };
+              }
+              if (action.running) {
+                // The phase finished while the app was closed: log it
+                // once for the report, like a phase ending on load.
+                const alreadyLogged = prev.pomoHistory.some(
+                  (x) => x.id === `${prev.pomoPhase}:${endAt}`
+                );
+                return {
+                  ...prev,
+                  pomoHistory: alreadyLogged
+                    ? prev.pomoHistory
+                    : appendPomoSession(prev.pomoHistory, prev, endAt),
+                  pomoCompleted:
+                    !alreadyLogged && prev.pomoPhase === 'focus'
+                      ? prev.pomoCompleted + 1
+                      : prev.pomoCompleted,
+                  pomoRunning: false,
+                  pomoEndAt: null,
+                  pomoRemainingSec: 0,
+                  pomoFinished: true
+                };
+              }
+              return {
+                ...prev,
+                pomoRunning: false,
+                pomoEndAt: null,
+                pomoFinished: false,
+                pomoRemainingSec: remainingSec
+              };
+            });
           }
         }
       }
@@ -27384,7 +27532,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.1.6</span>
+        <span dir="ltr">1.1.7</span>
       </p>
     </div>
   );
@@ -28797,7 +28945,14 @@ function SetlifestCore() {
       <main
         className="setlifest-main max-w-lg mx-auto px-4"
         style={{
-          paddingTop: 'calc(1.25rem + env(safe-area-inset-top))'
+          // In the Android app the native shell already pads the
+          // WebView below the status bar, so the header only needs a
+          // small gap here (adding the safe-area inset again doubled
+          // it and pushed the header far down the phone). On the
+          // website the inset keeps it clear of the notch.
+          paddingTop: nativePlugin()
+            ? '0.625rem'
+            : 'calc(0.75rem + env(safe-area-inset-top))'
         }}
       >
         {renderTopHeader()}

@@ -282,6 +282,8 @@ function readForexCalendarCache(): CachedForexCalendar | null {
 function writeForexCalendarCache(cache: CachedForexCalendar) {
   try {
     window.localStorage.setItem(FOREX_CACHE_KEY, JSON.stringify(cache));
+    // Let the home-screen news widget snapshot refresh right away.
+    window.dispatchEvent(new Event('setlifest:forex-cache'));
   } catch {
     // Storage full/blocked: the in-memory copy still renders.
   }
@@ -339,6 +341,9 @@ function readNewsFilters(): StoredNewsFilters {
 function writeNewsFilters(filters: StoredNewsFilters) {
   try {
     window.localStorage.setItem(FOREX_FILTERS_KEY, JSON.stringify(filters));
+    // The economic-calendar widget uses these same filters; tell the
+    // app shell to push a fresh widget snapshot immediately.
+    window.dispatchEvent(new Event('setlifest:news-filters'));
   } catch {
     // Storage blocked: the filters still apply for this visit.
   }

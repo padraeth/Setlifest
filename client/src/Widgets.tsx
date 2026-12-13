@@ -13,7 +13,7 @@
 //   1×1  shortcut — the app icon; the first tap asks which section it
 //        belongs to (e.g. ماشین حساب), then it carries that section's
 //        name and icon and a tap opens the section directly.
-//   5×3  trade — ONE type per widget, chosen in its edit/config:
+//   5×4  trade (۵ افقی × ۴ عمودی) — ONE type per widget, chosen in its edit/config:
 //        «زمان» («سشن‌های من» with the circular session clock, live
 //        countdown, session colours and the same background as the
 //        ترید > زمان box) OR «خبر» (the economic calendar, like
@@ -125,7 +125,6 @@ type TimerWidgetView = 'pomodoro' | 'timer';
 type WidgetConfig = {
   shortcutSection: string | null; // 1×1 target; null = not chosen yet
   tradeView: TradeWidgetView;
-  tradeHighOnly: boolean; // economic calendar: high impact only
   timerView: TimerWidgetView;
 };
 
@@ -135,7 +134,6 @@ function loadWidgetConfig(): WidgetConfig {
   const fallback: WidgetConfig = {
     shortcutSection: null,
     tradeView: 'sessions',
-    tradeHighOnly: true,
     timerView: 'pomodoro'
   };
   try {
@@ -152,7 +150,6 @@ function loadWidgetConfig(): WidgetConfig {
       // Older saves could hold 'both'; a trade widget is now exactly
       // one type, so 'both' becomes زمان.
       tradeView: parsed.tradeView === 'news' ? 'news' : 'sessions',
-      tradeHighOnly: parsed.tradeHighOnly !== false,
       timerView: parsed.timerView === 'timer' ? 'timer' : 'pomodoro'
     };
   } catch {
@@ -411,7 +408,7 @@ function SectionPicker({
   );
 }
 
-// ------------------------------------------------------------ 5×3 trade
+// ------------------------------------------------------------ 5×4 trade
 
 type ForexImpact = 'High' | 'Medium' | 'Low' | 'Holiday';
 type ForexEvent = {
@@ -459,6 +456,33 @@ function readForexCache(): { events: ForexEvent[]; fetchedAt: string } | null {
       : null;
   } catch {
     return null;
+  }
+}
+
+const FOREX_FILTERS_KEY = 'setlifest_forex_news_filters_v1';
+
+function readNewsFilters(): { currencies: string[]; impacts: ForexImpact[] } {
+  try {
+    const parsed = JSON.parse(
+      window.localStorage.getItem(FOREX_FILTERS_KEY) || 'null'
+    ) as { currencies?: unknown; impacts?: unknown } | null;
+    if (!parsed || typeof parsed !== 'object')
+      return { currencies: [], impacts: [] };
+    return {
+      currencies: Array.isArray(parsed.currencies)
+        ? parsed.currencies.filter(
+            (code): code is string =>
+              typeof code === 'string' && /^[A-Z]{3}$/.test(code)
+          )
+        : [],
+      impacts: Array.isArray(parsed.impacts)
+        ? (['High', 'Medium', 'Low', 'Holiday'] as ForexImpact[]).filter(
+            (impact) => (parsed.impacts as unknown[]).includes(impact)
+          )
+        : []
+    };
+  } catch {
+    return { currencies: [], impacts: [] };
   }
 }
 
@@ -679,14 +703,12 @@ function TradeWidget({
   isEn,
   now,
   view,
-  highOnly,
   onOpenTime,
   onOpenNews
 }: {
   isEn: boolean;
   now: Date;
   view: TradeWidgetView;
-  highOnly: boolean;
   onOpenTime: () => void;
   onOpenNews: () => void;
 }) {
@@ -713,9 +735,37 @@ function TradeWidget({
     // Recomputed each minute; the countdown itself ticks per second.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [events, Math.floor(now.getTime() / 60000)]);
-  const shown = highOnly
-    ? upcoming.filter((event) => event.impact === 'High')
-    : upcoming;
+  // The news widget follows the filters set inside the app's خبر
+  // section (currencies + impacts; nothing chosen = everything).
+  const newsFilters = readNewsFilters();
+  const shown = upcoming.filter(
+    (event) =>
+      (newsFilters.currencies.length === 0 ||
+        newsFilters.currencies.includes(event.currency)) &&
+      (newsFilters.impacts.length === 0 ||
+        newsFilters.impacts.includes(event.impact))
+  );
+  const filterPill =
+    newsFilters.currencies.length === 0 && newsFilters.impacts.length === 0
+      ? t('همه خبرها', 'All events')
+      : [
+          newsFilters.currencies.slice(0, 3).join(' · '),
+          newsFilters.impacts
+            .map((impact) =>
+              isEn
+                ? impact
+                : impact === 'High'
+                  ? 'مهم'
+                  : impact === 'Medium'
+                    ? 'متوسط'
+                    : impact === 'Low'
+                      ? 'کم'
+                      : 'تعطیل'
+            )
+            .join(' · ')
+        ]
+          .filter(Boolean)
+          .join(' — ');
   const nextEvent = shown[0] ?? null;
   // The following rows sit under one day label (e.g. فردا), so they
   // are the next events of that same Tehran day.
@@ -835,9 +885,7 @@ function TradeWidget({
           </span>
           {nextEvent && (
             <span className="rounded-full bg-white/[0.07] border border-white/[0.1] px-2 py-0.5 text-[10px] font-black text-white/60">
-              {highOnly
-                ? t('فقط خبرهای مهم', 'High impact only')
-                : t('همه خبرها', 'All events')}
+              {filterPill}
             </span>
           )}
         </span>
@@ -855,15 +903,10 @@ function TradeWidget({
           </span>
         ) : !nextEvent ? (
           <span className="mt-3 block text-center text-[11px] font-bold text-white/45">
-            {highOnly
-              ? t(
-                  'خبر مهم پیش‌رویی در تقویم این هفته نیست.',
-                  'No high-impact event ahead this week.'
-                )
-              : t(
-                  'خبر پیش‌رویی در تقویم این هفته نیست.',
-                  'No event ahead this week.'
-                )}
+            {t(
+              'خبر پیش‌رویی با فیلترهای برنامه نیست.',
+              'No upcoming event matches the app filters.'
+            )}
           </span>
         ) : (
           <>
@@ -871,7 +914,7 @@ function TradeWidget({
               <span className="shrink-0 text-center">
                 <span
                   dir="ltr"
-                  className="block text-[15px] font-black text-red-400 tabular-nums leading-none"
+                  className="block text-[17px] font-black text-red-400 tabular-nums leading-none"
                 >
                   {countdownHms(Date.parse(nextEvent.at ?? ''), now.getTime(), isEn)}
                 </span>
@@ -883,7 +926,7 @@ function TradeWidget({
                 <span className="flex items-center gap-2">
                   <span
                     dir="ltr"
-                    className="text-[15px] font-black text-white truncate text-left"
+                    className="text-[16px] font-black text-white truncate text-left"
                   >
                     {nextEvent.title}
                   </span>
@@ -893,7 +936,7 @@ function TradeWidget({
                     {nextEvent.currency}
                   </span>
                 </span>
-                <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold text-white/55">
+                <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] font-black text-white/70">
                   <span dir="ltr" className="tabular-nums">
                     {nextEvent.at
                       ? formatZoneClock(new Date(nextEvent.at), 'Asia/Tehran', isEn)
@@ -926,7 +969,7 @@ function TradeWidget({
                   >
                     <span
                       dir="ltr"
-                      className="flex-1 min-w-0 truncate text-left text-[12px] font-bold text-white/85"
+                      className="flex-1 min-w-0 truncate text-left text-[13px] font-black text-white/95"
                     >
                       {event.title}
                     </span>
@@ -1011,7 +1054,6 @@ function TasksWidget({
   isEn,
   month,
   week,
-  rangeLabel,
   days,
   configured,
   onOpenSettings,
@@ -1037,7 +1079,7 @@ function TasksWidget({
     0
   );
 
-  if (!configured) {
+  if (!configured || total === 0) {
     return (
       <button
         type="button"
@@ -1049,7 +1091,7 @@ function TasksWidget({
         className="w-[62%] max-w-[248px] min-w-[196px] aspect-square rounded-[26px] border border-white/[0.14] shadow-[0_18px_40px_rgba(0,0,0,0.6)] flex items-center justify-center active:scale-[0.99] transition"
         style={{ background: AURORA_BG }}
       >
-        <span className="text-[19px] font-black text-white tracking-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
+        <span className="text-[22px] font-black text-white tracking-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
           {t('کارهای روزانه', 'Daily Tasks')}
         </span>
       </button>
@@ -1073,26 +1115,9 @@ function TasksWidget({
         <span className="block text-[15px] font-black text-white leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
           {t('کارهای روزانه', 'Daily Tasks')}
         </span>
-        <span className="block text-[10px] font-bold text-teal-200/85 leading-tight truncate">
-          {hasWeek
-            ? `${isEn ? JALALI_MONTHS_EN[month - 1] : JALALI_MONTHS_FA[month - 1]} · ${
-                isEn ? WEEK_NAMES_EN[week - 1] : WEEK_NAMES_FA[week - 1]
-              }${rangeLabel ? ` · ${rangeLabel}` : ''}`
-            : t('هفته‌ای انتخاب نشده', 'No week selected')}
-        </span>
       </button>
 
-      {total === 0 ? (
-        <div className="flex-1 flex items-center justify-center text-center px-2">
-          <p className="text-[11px] font-bold text-white/50 leading-relaxed">
-            {t(
-              'برای این هفته هنوز کاری ثبت نشده است.',
-              'No tasks recorded for this week yet.'
-            )}
-          </p>
-        </div>
-      ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto mt-2 space-y-2 pe-0.5">
+      <div className="flex-1 min-h-0 overflow-y-auto mt-2 space-y-2 pe-0.5">
           {days.map((day) => (
             <div key={day.id}>
               <p
@@ -1144,8 +1169,7 @@ function TasksWidget({
               )}
             </div>
           ))}
-        </div>
-      )}
+      </div>
 
       {hasWeek && total > 0 && (
         <div className="shrink-0 mt-2">
@@ -1513,7 +1537,7 @@ export default function WidgetsPage({
 
       <WidgetBlock
         title={t('ویجت ترید', 'Trade Widget')}
-        size="5×3"
+        size="5×4"
         isEn={isEn}
         config={
           <div className="space-y-2.5">
@@ -1528,24 +1552,10 @@ export default function WidgetsPage({
                 { id: 'news', label: t('خبر', 'News') }
               ]}
             />
-            <Segmented
-              ariaLabel={t('شدت خبرها', 'News impact')}
-              value={config.tradeHighOnly ? 'high' : 'all'}
-              onChange={(value) =>
-                setConfig((prev) => ({
-                  ...prev,
-                  tradeHighOnly: value === 'high'
-                }))
-              }
-              options={[
-                { id: 'high', label: t('فقط خبرهای مهم', 'High impact only') },
-                { id: 'all', label: t('همه خبرها', 'All events') }
-              ]}
-            />
             <p className="text-[11px] font-bold text-white/50 leading-relaxed">
               {t(
-                'هر ویجت ترید فقط یک نوع است: زمان یا خبر. ساعت‌ها به وقت تهران است و با زدن روی ویجت، همان بخش ترید باز می‌شود.',
-                'Each trade widget is exactly one type: Time or News. Times are Tehran time; tapping the widget opens that trade section.'
+                'هر ویجت ترید فقط یک نوع است: زمان یا خبر (۵ افقی × ۴ عمودی). فیلترهای خبر از تنظیمات بخش خبر داخل برنامه گرفته می‌شود و ساعت‌ها به وقت تهران است.',
+                'Each trade widget is exactly one type: Time or News (5 wide × 4 tall). News filters come from the in-app News settings; times are Tehran time.'
               )}
             </p>
           </div>
@@ -1555,7 +1565,6 @@ export default function WidgetsPage({
           isEn={isEn}
           now={now}
           view={config.tradeView}
-          highOnly={config.tradeHighOnly}
           onOpenTime={() => onNavigate('trade-time')}
           onOpenNews={() => onNavigate('trade-news')}
         />

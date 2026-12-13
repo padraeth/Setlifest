@@ -2,7 +2,7 @@
 <!-- RemoteViews-safe layout only: FrameLayout + LinearLayout +
      ImageView + TextView. The aurora «کارهای روزانه» design is a
      bitmap drawn by WidgetArt; transparent rows on top line up with
-     the drawn task rows (64dp header, 36dp rows) so each task ticks
+     the drawn task rows (52dp header, 36dp rows) so each task ticks
      in place, and the title strip re-opens the week/month settings. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_tasks_root"
@@ -21,7 +21,7 @@
         <TextView
             android:id="@+id/widget_tasks_header"
             android:layout_width="match_parent"
-            android:layout_height="64dp" />
+            android:layout_height="52dp" />
         <TextView
             android:id="@+id/widget_tasks_row_1"
             android:layout_width="match_parent"

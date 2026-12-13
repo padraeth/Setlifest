@@ -16,9 +16,13 @@ import org.json.JSONObject;
  *  - «پومودورو»: the pomodoro progress circle (same ring design as
  *    the in-app pomodoro), phase, round dots and play/pause.
  *  - «تایمر»: the normal timer with its circle and play/pause.
- * Pressing play/pause flips the widget at once, queues the command
- * for the web app and opens زمان on that mode, where the real timer
- * takes over. Tapping the widget opens زمان on that mode too.
+ * Pressing play/pause starts or pauses it right on the home
+ * screen: the widget flips at once (countdown anchored to the tap)
+ * and the exact resulting state is queued for the web app, which
+ * applies it the next time it opens or returns to the foreground —
+ * so widget and app always agree, even if the app stays closed
+ * while the timer runs or finishes. Tapping the widget itself
+ * (not the button) opens زمان on that mode.
  */
 public class TimerWidget extends AppWidgetProvider {
 
@@ -61,36 +65,55 @@ public class TimerWidget extends AppWidgetProvider {
         try {
             JSONObject data = WidgetData.read(context);
             JSONObject timerData = data.optJSONObject("timer");
-            if (timerData != null) {
-                JSONObject side = timerData.optJSONObject(
-                    pomo ? "pomo" : "normal"
-                );
-                if (side != null) flip(side);
-                WidgetData.write(context, data);
+            if (timerData == null) {
+                timerData = new JSONObject();
+                data.put("timer", timerData);
             }
+            JSONObject side = timerData.optJSONObject(
+                pomo ? "pomo" : "normal"
+            );
+            if (side == null) {
+                // No snapshot yet (app never opened): a fresh
+                // 25-minute side, so play still starts something real.
+                side = new JSONObject();
+                side.put("durationSec", 25 * 60);
+                side.put("remainingSec", 25 * 60);
+                side.put("running", false);
+                side.put("finished", false);
+                side.put("endAt", 0);
+                if (pomo) {
+                    side.put("phase", "focus");
+                    side.put("round", 1);
+                    side.put("rounds", 4);
+                }
+                timerData.put(pomo ? "pomo" : "normal", side);
+            }
+            flip(side);
+            WidgetData.write(context, data);
+            // Queue the exact resulting state (anchored to this tap),
+            // not a bare toggle: whenever the app next opens it lands
+            // on precisely what the widget shows.
             JSONObject queued = new JSONObject();
-            queued.put("type", pomo ? "togglePomodoro" : "toggleTimer");
+            queued.put("type", pomo ? "setPomodoro" : "setTimer");
+            queued.put("running", side.optBoolean("running"));
+            queued.put("endAt", side.optLong("endAt", 0));
+            queued.put("remainingSec", side.optLong("remainingSec", 0));
+            queued.put("durationSec", side.optLong("durationSec", 0));
             WidgetData.queueAction(context, queued);
         } catch (JSONException ignored) {
             // keep the widget alive on bad data
         }
+        // Redraw in place — play starts it here on the home screen,
+        // the app is NOT opened.
         WidgetData.refreshAll(context);
-        // Open زمان on that mode so the real timer applies the command.
-        Intent open = new Intent(context, MainActivity.class);
-        open.setAction(Intent.ACTION_VIEW);
-        open.putExtra("section", pomo ? "pomodoro" : "time");
-        open.addFlags(
-            Intent.FLAG_ACTIVITY_NEW_TASK |
-            Intent.FLAG_ACTIVITY_CLEAR_TOP |
-            Intent.FLAG_ACTIVITY_SINGLE_TOP
-        );
-        context.startActivity(open);
     }
 
     /** Optimistic play/pause flip of one timer side in the snapshot. */
     private void flip(JSONObject side) throws JSONException {
         long now = System.currentTimeMillis();
-        if (side.optBoolean("running")) {
+        boolean live = side.optBoolean("running") &&
+            side.optLong("endAt", 0) > now;
+        if (live) {
             long endAt = side.optLong("endAt", now);
             side.put(
                 "remainingSec",
@@ -99,7 +122,11 @@ public class TimerWidget extends AppWidgetProvider {
             side.put("running", false);
             side.put("endAt", 0);
         } else {
-            long remaining = side.optLong("remainingSec", 0);
+            long remaining = side.optBoolean("finished") ||
+                    (side.optBoolean("running") &&
+                        side.optLong("endAt", 0) <= now)
+                ? 0
+                : side.optLong("remainingSec", 0);
             if (remaining <= 0) {
                 remaining = side.optLong("durationSec", 0);
             }
@@ -128,7 +155,8 @@ public class TimerWidget extends AppWidgetProvider {
         JSONObject side = timer == null
             ? null
             : timer.optJSONObject(pomodoro ? "pomo" : "normal");
-        boolean running = side != null && side.optBoolean("running");
+        boolean running = side != null && side.optBoolean("running") &&
+            side.optLong("endAt", 0) > System.currentTimeMillis();
 
         RemoteViews views = new RemoteViews(
             context.getPackageName(),
