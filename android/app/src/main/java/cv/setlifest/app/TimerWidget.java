@@ -11,11 +11,14 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * 4×2 pomodoro + normal-timer widget: live remaining time of both
- * (computed from the end timestamps the web app pushed), with a
- * play/pause button each. Pressing play/pause flips the widget at
- * once, queues the command for the web app and opens زمان on that
- * mode, where the real timer takes over.
+ * Time widget — exactly ONE type per widget, chosen in its
+ * edit/settings (WidgetConfigActivity, also the ✎ button):
+ *  - «پومودورو»: the pomodoro progress circle (same ring design as
+ *    the in-app pomodoro), phase, round dots and play/pause.
+ *  - «تایمر»: the normal timer with its circle and play/pause.
+ * Pressing play/pause flips the widget at once, queues the command
+ * for the web app and opens زمان on that mode, where the real timer
+ * takes over. Tapping the widget opens زمان on that mode too.
  */
 public class TimerWidget extends AppWidgetProvider {
 
@@ -30,9 +33,18 @@ public class TimerWidget extends AppWidgetProvider {
         AppWidgetManager manager,
         int[] widgetIds
     ) {
+        WidgetData.scheduleMinuteRefresh(context);
+        for (int id : widgetIds) updateOne(context, manager, id);
+    }
+
+    @Override
+    public void onDeleted(Context context, int[] widgetIds) {
+        android.content.SharedPreferences.Editor editor =
+            WidgetData.prefs(context).edit();
         for (int id : widgetIds) {
-            manager.updateAppWidget(id, buildViews(context));
+            editor.remove(WidgetData.timerTypeKey(id));
         }
+        editor.apply();
     }
 
     @Override
@@ -94,87 +106,71 @@ public class TimerWidget extends AppWidgetProvider {
             side.put("remainingSec", remaining);
             side.put("running", remaining > 0);
             side.put("endAt", remaining > 0 ? now + remaining * 1000 : 0);
+            side.put("finished", false);
         }
     }
 
-    private long remainingSec(JSONObject side) {
-        if (side == null) return 0;
-        if (side.optBoolean("running")) {
-            long endAt = side.optLong("endAt", 0);
-            return Math.max(
-                0,
-                Math.round((endAt - System.currentTimeMillis()) / 1000.0)
-            );
-        }
-        return Math.max(0, side.optLong("remainingSec", 0));
-    }
-
-    private RemoteViews buildViews(Context context) {
+    static void updateOne(
+        Context context,
+        AppWidgetManager manager,
+        int widgetId
+    ) {
         JSONObject data = WidgetData.read(context);
-        boolean isEn = WidgetData.isEn(data);
+        String type = WidgetData.configValue(
+            context,
+            WidgetData.timerTypeKey(widgetId),
+            "pomodoro"
+        );
+        boolean pomodoro = !"timer".equals(type);
+        int[] size = WidgetData.widgetSize(manager, widgetId, 250, 150);
+
         JSONObject timer = data.optJSONObject("timer");
-        JSONObject pomo = timer == null ? null : timer.optJSONObject("pomo");
-        JSONObject normal = timer == null
+        JSONObject side = timer == null
             ? null
-            : timer.optJSONObject("normal");
+            : timer.optJSONObject(pomodoro ? "pomo" : "normal");
+        boolean running = side != null && side.optBoolean("running");
 
         RemoteViews views = new RemoteViews(
             context.getPackageName(),
             R.layout.widget_timer
         );
-
-        String phase = pomo == null ? "" : pomo.optString("phaseLabel");
-        int round = pomo == null ? 1 : pomo.optInt("round", 1);
-        int rounds = pomo == null ? 4 : pomo.optInt("rounds", 4);
-        views.setTextViewText(
-            R.id.widget_timer_pomo_label,
-            (isEn ? "Pomodoro" : "پومودورو") +
-                (phase.isEmpty() ? "" : " · " + phase) +
-                " · " +
-                WidgetData.digits(round + "/" + rounds, isEn)
+        views.setImageViewBitmap(
+            R.id.widget_timer_image,
+            WidgetArt.timer(context, data, pomodoro, size[0], size[1])
         );
         views.setTextViewText(
-            R.id.widget_timer_pomo_clock,
-            WidgetData.clock(remainingSec(pomo), isEn)
-        );
-        views.setTextViewText(
-            R.id.widget_timer_pomo_btn,
-            pomo != null && pomo.optBoolean("running") ? "❚❚" : "▶"
-        );
-
-        views.setTextViewText(
-            R.id.widget_timer_normal_label,
-            isEn ? "Timer" : "تایمر"
-        );
-        views.setTextViewText(
-            R.id.widget_timer_normal_clock,
-            WidgetData.clock(remainingSec(normal), isEn)
-        );
-        views.setTextViewText(
-            R.id.widget_timer_normal_btn,
-            normal != null && normal.optBoolean("running") ? "❚❚" : "▶"
-        );
-
-        views.setOnClickPendingIntent(
-            R.id.widget_timer_pomo_side,
-            WidgetData.openSectionIntent(context, "pomodoro", 4001)
+            R.id.widget_timer_btn,
+            running ? "❚❚" : "▶"
         );
         views.setOnClickPendingIntent(
-            R.id.widget_timer_normal_side,
-            WidgetData.openSectionIntent(context, "time", 4002)
+            R.id.widget_timer_root,
+            WidgetData.openSectionIntent(
+                context,
+                pomodoro ? "pomodoro" : "time",
+                4000 + widgetId
+            )
         );
         views.setOnClickPendingIntent(
-            R.id.widget_timer_pomo_btn,
-            toggleIntent(context, ACTION_TOGGLE_POMO, 4003)
+            R.id.widget_timer_btn,
+            toggleIntent(
+                context,
+                pomodoro ? ACTION_TOGGLE_POMO : ACTION_TOGGLE_TIMER,
+                4100 + widgetId
+            )
         );
         views.setOnClickPendingIntent(
-            R.id.widget_timer_normal_btn,
-            toggleIntent(context, ACTION_TOGGLE_TIMER, 4004)
+            R.id.widget_timer_edit,
+            WidgetData.openConfigIntent(
+                context,
+                "timer",
+                widgetId,
+                4200 + widgetId
+            )
         );
-        return views;
+        manager.updateAppWidget(widgetId, views);
     }
 
-    private PendingIntent toggleIntent(
+    private static PendingIntent toggleIntent(
         Context context,
         String action,
         int requestCode

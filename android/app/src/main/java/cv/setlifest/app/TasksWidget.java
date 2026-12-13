@@ -5,7 +5,6 @@ import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Color;
 import android.view.View;
 import android.widget.RemoteViews;
 
@@ -14,15 +13,17 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * 2×2 tasks widget: the selected week's daily tasks (today first),
- * tickable in place. A tick flips the widget snapshot at once and
- * queues the change for the web app, which applies it to the real
- * data the next time it opens.
+ * «کارهای روزانه» widget: an aurora (شفق) background with only the
+ * words «کارهای روزانه» centred — nothing else. Tapping it opens
+ * its settings (WidgetConfigActivity) to choose which week and
+ * which month the daily tasks belong to; after choosing, that
+ * period's tasks show automatically on the aurora, tickable in
+ * place (a tick flips the snapshot at once and queues the change
+ * for the web app). Tapping the title re-opens the settings.
  */
 public class TasksWidget extends AppWidgetProvider {
 
     static final String ACTION_TOGGLE = "cv.setlifest.app.WIDGET_TOGGLE_TASK";
-    private static final int MAX_ROWS = 7;
 
     private static final int[] ROW_IDS = {
         R.id.widget_tasks_row_1,
@@ -33,24 +34,6 @@ public class TasksWidget extends AppWidgetProvider {
         R.id.widget_tasks_row_6,
         R.id.widget_tasks_row_7,
     };
-    private static final int[] BOX_IDS = {
-        R.id.widget_tasks_box_1,
-        R.id.widget_tasks_box_2,
-        R.id.widget_tasks_box_3,
-        R.id.widget_tasks_box_4,
-        R.id.widget_tasks_box_5,
-        R.id.widget_tasks_box_6,
-        R.id.widget_tasks_box_7,
-    };
-    private static final int[] TEXT_IDS = {
-        R.id.widget_tasks_text_1,
-        R.id.widget_tasks_text_2,
-        R.id.widget_tasks_text_3,
-        R.id.widget_tasks_text_4,
-        R.id.widget_tasks_text_5,
-        R.id.widget_tasks_text_6,
-        R.id.widget_tasks_text_7,
-    };
 
     @Override
     public void onUpdate(
@@ -58,9 +41,18 @@ public class TasksWidget extends AppWidgetProvider {
         AppWidgetManager manager,
         int[] widgetIds
     ) {
+        WidgetData.scheduleMinuteRefresh(context);
+        for (int id : widgetIds) updateOne(context, manager, id);
+    }
+
+    @Override
+    public void onDeleted(Context context, int[] widgetIds) {
+        android.content.SharedPreferences.Editor editor =
+            WidgetData.prefs(context).edit();
         for (int id : widgetIds) {
-            manager.updateAppWidget(id, buildViews(context));
+            editor.remove(WidgetData.tasksPeriodKey(id));
         }
+        editor.apply();
     }
 
     @Override
@@ -75,32 +67,26 @@ public class TasksWidget extends AppWidgetProvider {
         String subId = intent.getStringExtra("subId");
         if (goalId == null) return;
         try {
-            // Flip the snapshot so the widget reacts instantly…
+            // Flip the snapshot (every period copy of the task) so the
+            // widget reacts instantly…
             JSONObject data = WidgetData.read(context);
-            JSONObject tasks = data.optJSONObject("tasks");
-            JSONArray items = tasks == null
-                ? null
-                : tasks.optJSONArray("items");
-            if (items != null) {
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject item = items.optJSONObject(i);
-                    if (item == null) continue;
-                    boolean sameGoal = goalId.equals(item.optString("goalId"));
-                    boolean sameSub = (subId == null
-                        ? item.optString("subId").isEmpty()
-                        : subId.equals(item.optString("subId")));
-                    if (sameGoal && sameSub) {
-                        item.put("done", !item.optBoolean("done"));
+            JSONObject periods = data.optJSONObject("taskPeriods");
+            if (periods != null) {
+                JSONArray keys = periods.names();
+                if (keys != null) {
+                    for (int k = 0; k < keys.length(); k++) {
+                        JSONObject period = periods.optJSONObject(
+                            keys.optString(k)
+                        );
+                        if (period != null) {
+                            flipInPeriod(period, goalId, subId);
+                        }
                     }
                 }
-                int done = 0;
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject item = items.optJSONObject(i);
-                    if (item != null && item.optBoolean("done")) done++;
-                }
-                if (tasks != null) tasks.put("done", done);
-                WidgetData.write(context, data);
             }
+            JSONObject tasks = data.optJSONObject("tasks");
+            if (tasks != null) flipInPeriod(tasks, goalId, subId);
+            WidgetData.write(context, data);
             // …and queue the real change for the web app.
             JSONObject action = new JSONObject();
             action.put("type", "toggleTask");
@@ -113,31 +99,96 @@ public class TasksWidget extends AppWidgetProvider {
         WidgetData.refreshAll(context);
     }
 
-    private RemoteViews buildViews(Context context) {
+    private void flipInPeriod(
+        JSONObject period,
+        String goalId,
+        String subId
+    ) throws JSONException {
+        JSONArray items = period.optJSONArray("items");
+        if (items == null) return;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) continue;
+            boolean sameGoal = goalId.equals(item.optString("goalId"));
+            boolean sameSub = (subId == null
+                ? item.optString("subId").isEmpty()
+                : subId.equals(item.optString("subId")));
+            if (sameGoal && sameSub) {
+                item.put("done", !item.optBoolean("done"));
+            }
+        }
+        int done = 0;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null && item.optBoolean("done")) done++;
+        }
+        // total may exceed the stored items (capped); keep the ratio
+        // honest by only adjusting done within the stored list.
+        period.put("done", done);
+    }
+
+    static void updateOne(
+        Context context,
+        AppWidgetManager manager,
+        int widgetId
+    ) {
         JSONObject data = WidgetData.read(context);
-        boolean isEn = WidgetData.isEn(data);
-        JSONObject tasks = data.optJSONObject("tasks");
+        String periodKey = WidgetData.configValue(
+            context,
+            WidgetData.tasksPeriodKey(widgetId),
+            null
+        );
+        JSONObject period = null;
+        if (periodKey != null) {
+            JSONObject periods = data.optJSONObject("taskPeriods");
+            if (periods != null) {
+                period = periods.optJSONObject(periodKey);
+            }
+            if (period == null) {
+                // Chosen, but the app has not pushed that period yet:
+                // show the configured state with its label, not the
+                // resting title-only state.
+                period = new JSONObject();
+                try {
+                    period.put("label", periodLabel(context, periodKey));
+                    period.put("done", 0);
+                    period.put("total", 0);
+                    period.put("items", new JSONArray());
+                } catch (JSONException ignored) {
+                    // empty period still renders
+                }
+            }
+        }
+        int[] size = WidgetData.widgetSize(manager, widgetId, 170, 170);
+
         RemoteViews views = new RemoteViews(
             context.getPackageName(),
             R.layout.widget_tasks
         );
-        views.setTextViewText(
-            R.id.widget_tasks_title,
-            isEn ? "Daily Tasks" : "کارهای روزانه"
-        );
-        String weekLabel = tasks == null
-            ? ""
-            : tasks.optString("weekLabel");
-        views.setTextViewText(R.id.widget_tasks_week, weekLabel);
-        views.setOnClickPendingIntent(
-            R.id.widget_tasks_header,
-            WidgetData.openSectionIntent(context, "tasks", 3000)
+        views.setImageViewBitmap(
+            R.id.widget_tasks_image,
+            WidgetArt.tasks(context, data, period, size[0], size[1])
         );
 
-        JSONArray items = tasks == null ? null : tasks.optJSONArray("items");
-        int count = items == null ? 0 : Math.min(items.length(), MAX_ROWS);
-        for (int i = 0; i < MAX_ROWS; i++) {
-            if (i >= count) {
+        PendingIntent config = WidgetData.openConfigIntent(
+            context,
+            "tasks",
+            widgetId,
+            3000 + widgetId
+        );
+        // Resting state: the whole widget opens the settings.
+        // Configured: the title strip re-opens them, rows tick tasks.
+        views.setOnClickPendingIntent(R.id.widget_tasks_root, config);
+        views.setOnClickPendingIntent(R.id.widget_tasks_header, config);
+
+        JSONArray items = period == null
+            ? null
+            : period.optJSONArray("items");
+        int rows = items == null
+            ? 0
+            : WidgetArt.tasksRowCount(size[1], items.length());
+        for (int i = 0; i < ROW_IDS.length; i++) {
+            if (i >= rows) {
                 views.setViewVisibility(ROW_IDS[i], View.GONE);
                 continue;
             }
@@ -146,22 +197,12 @@ public class TasksWidget extends AppWidgetProvider {
                 views.setViewVisibility(ROW_IDS[i], View.GONE);
                 continue;
             }
-            boolean done = item.optBoolean("done");
             views.setViewVisibility(ROW_IDS[i], View.VISIBLE);
-            views.setTextViewText(BOX_IDS[i], done ? "✓" : "");
-            views.setTextViewText(TEXT_IDS[i], item.optString("title"));
-            views.setTextColor(
-                TEXT_IDS[i],
-                done
-                    ? Color.parseColor("#6B7280")
-                    : Color.parseColor("#FFFFFF")
-            );
             Intent toggle = new Intent(context, TasksWidget.class);
             toggle.setAction(ACTION_TOGGLE);
             toggle.putExtra("goalId", item.optString("goalId"));
             String subId = item.optString("subId");
             if (!subId.isEmpty()) toggle.putExtra("subId", subId);
-            // Distinct data URI so each row keeps its own PendingIntent.
             toggle.setData(
                 android.net.Uri.parse(
                     "setlifest://task/" +
@@ -174,35 +215,47 @@ public class TasksWidget extends AppWidgetProvider {
                 ROW_IDS[i],
                 PendingIntent.getBroadcast(
                     context,
-                    3100 + i,
+                    3100 + widgetId * 10 + i,
                     toggle,
                     PendingIntent.FLAG_UPDATE_CURRENT |
                     PendingIntent.FLAG_IMMUTABLE
                 )
             );
         }
+        manager.updateAppWidget(widgetId, views);
+    }
 
-        int total = tasks == null ? 0 : tasks.optInt("total");
-        int done = tasks == null ? 0 : tasks.optInt("done");
-        views.setTextViewText(
-            R.id.widget_tasks_empty,
-            total == 0
-                ? (isEn
-                    ? "No tasks for this week yet."
-                    : "برای این هفته هنوز کاری ثبت نشده است.")
-                : ""
-        );
-        views.setViewVisibility(
-            R.id.widget_tasks_empty,
-            total == 0 ? View.VISIBLE : View.GONE
-        );
-        views.setTextViewText(
-            R.id.widget_tasks_progress,
-            total == 0
-                ? ""
-                : WidgetData.digits(done + "/" + total, isEn) +
-                    (isEn ? " done" : " انجام شده")
-        );
-        return views;
+    /** «آذر · هفته سوم» from a period key, before data arrives. */
+    private static String periodLabel(Context context, String periodKey) {
+        boolean isEn = WidgetData.isEn(WidgetData.read(context));
+        String[] monthsFa = {
+            "فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور",
+            "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"
+        };
+        String[] monthsEn = {
+            "Farvardin", "Ordibehesht", "Khordad", "Tir", "Mordad",
+            "Shahrivar", "Mehr", "Aban", "Azar", "Dey", "Bahman", "Esfand"
+        };
+        String[] weeksFa = {
+            "هفته اول", "هفته دوم", "هفته سوم", "هفته چهارم"
+        };
+        String[] weeksEn = {"Week 1", "Week 2", "Week 3", "Week 4"};
+        try {
+            if (periodKey.startsWith("w")) {
+                String[] parts = periodKey.substring(1).split("-");
+                int month = Integer.parseInt(parts[0]);
+                int week = Integer.parseInt(parts[1]);
+                return (isEn ? monthsEn[month - 1] : monthsFa[month - 1]) +
+                    " · " +
+                    (isEn ? weeksEn[week - 1] : weeksFa[week - 1]);
+            }
+            if (periodKey.startsWith("m")) {
+                int month = Integer.parseInt(periodKey.substring(1));
+                return isEn ? monthsEn[month - 1] : monthsFa[month - 1];
+            }
+        } catch (Exception ignored) {
+            // fall through to the plain title
+        }
+        return isEn ? "Daily Tasks" : "کارهای روزانه";
     }
 }

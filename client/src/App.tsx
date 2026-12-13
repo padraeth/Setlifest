@@ -2432,7 +2432,11 @@ function GlobalStyles() {
       }
       .setlifest-view-in {
         animation: setlifestViewIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
-        will-change: opacity, transform;
+        /* No will-change: transform here — it would make this wrapper
+           the containing block for fixed descendants, so the roadmap
+           fullscreen canvas (position: fixed; inset: 0) would size
+           itself to the page column instead of the screen and come up
+           looking empty. */
       }
       @media (prefers-reduced-motion: reduce) {
         .setlifest-view-in { animation: none !important; }
@@ -2554,6 +2558,66 @@ function GlobalStyles() {
           animation: none !important;
         }
       }
+
+      /* ---------- Desktop layout (computer screens, >= 1024px) ----------
+         The phone layout is untouched; on a wide screen the same dark
+         blue boxes spread into a calm multi-column page instead of a
+         narrow phone column floating in the middle. */
+      .setlifest-nav-label { display: none; }
+      @media (min-width: 1024px) {
+        body {
+          background:
+            radial-gradient(900px 480px at 85% -120px, rgba(45, 212, 191, 0.10), transparent 60%),
+            radial-gradient(1000px 560px at 8% -160px, rgba(29, 78, 216, 0.16), transparent 62%),
+            radial-gradient(760px 520px at 50% 115%, rgba(124, 58, 237, 0.08), transparent 60%),
+            #06080D;
+          background-attachment: fixed;
+        }
+        .setlifest-main {
+          max-width: 1180px !important;
+          padding-left: 32px !important;
+          padding-right: 32px !important;
+        }
+        .setlifest-hub-grid,
+        .setlifest-hub-grid-2,
+        .setlifest-hub-grid-auto {
+          display: grid;
+          gap: 16px;
+        }
+        .setlifest-hub-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .setlifest-hub-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .setlifest-hub-grid-auto {
+          grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+        }
+        .setlifest-hub-card { min-height: 178px; justify-content: center; }
+        .setlifest-hub-card:hover { transform: translateY(-2px); }
+        .setlifest-segmented {
+          max-width: 640px;
+          margin-inline: auto;
+          width: 100%;
+        }
+        .setlifest-narrow {
+          max-width: 760px;
+          margin-inline: auto;
+          width: 100%;
+        }
+        .setlifest-nav-inner { max-width: 460px !important; }
+        .setlifest-nav-btn {
+          width: auto !important;
+          padding-inline: 22px;
+          gap: 8px;
+        }
+        .setlifest-nav-label {
+          display: inline;
+          font-size: 13px;
+          font-weight: 900;
+          white-space: nowrap;
+        }
+        .setlifest-header-dates { width: 150px !important; }
+      }
+      @media (min-width: 1024px) and (prefers-reduced-motion: reduce) {
+        .setlifest-hub-card:hover { transform: none; }
+      }
     `}</style>
   );
 }
@@ -2564,7 +2628,7 @@ function HubCard({ title, icon: IconComp, onClick }) {
     <button
       type="button"
       onClick={onClick}
-      className={`w-full rounded-[30px] p-7 sm:p-8 flex flex-col items-center text-center gap-4 transition-transform duration-150 ease-out transform-gpu active:scale-[0.98] hover:border-[#3B82F6]/60 hover:bg-[#131824] group ${ui.card}`}
+      className={`setlifest-hub-card w-full rounded-[30px] p-7 sm:p-8 flex flex-col items-center text-center gap-4 transition-transform duration-150 ease-out transform-gpu active:scale-[0.98] hover:border-[#3B82F6]/60 hover:bg-[#131824] group ${ui.card}`}
     >
       <div className="w-16 h-16 rounded-[20px] bg-[#1D4ED8] border border-[#3B82F6]/50 flex items-center justify-center shadow-lg shadow-[#1D4ED8]/30 group-hover:scale-105 transition-transform duration-200">
         <IconComp className="w-8 h-8 text-white" />
@@ -2581,7 +2645,7 @@ function SegmentedTabs({ tabs, value, onChange, ariaLabel }) {
     <div
       role="tablist"
       aria-label={ariaLabel}
-      className={`grid gap-1.5 rounded-[22px] p-1.5 ${ui.card}`}
+      className={`setlifest-segmented grid gap-1.5 rounded-[22px] p-1.5 ${ui.card}`}
       style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
     >
       {tabs.map((tab) => {
@@ -10336,35 +10400,80 @@ function SetlifestCore() {
           ...WEEKDAYS_SAT.filter((d) => d.id === todayId),
           ...WEEKDAYS_SAT.filter((d) => d.id !== todayId)
         ];
-        const items = [];
-        for (const day of orderedDays) {
-          const boxes = (data.goals || []).filter(
-            (g) =>
-              g.timeframe === 'taskblock' && g.category === scope + day.id
-          );
-          for (const box of boxes) {
-            if (box.blockType === 'divider') continue;
-            if (box.blockType === 'toggle') {
-              if (box.title) {
-                items.push({
-                  goalId: box.id,
-                  subId: '',
-                  title: box.title,
-                  done: Boolean(box.done)
-                });
-              }
-            } else {
-              for (const sub of box.subItems || []) {
-                if (sub.blockType === 'divider' || !sub.title) continue;
-                items.push({
-                  goalId: box.id,
-                  subId: sub.id,
-                  title: sub.title,
-                  done: Boolean(sub.done)
-                });
+        const collectItems = (itemScope) => {
+          const collected = [];
+          for (const day of orderedDays) {
+            const boxes = (data.goals || []).filter(
+              (g) =>
+                g.timeframe === 'taskblock' &&
+                g.category === itemScope + day.id
+            );
+            for (const box of boxes) {
+              if (box.blockType === 'divider') continue;
+              if (box.blockType === 'toggle') {
+                if (box.title) {
+                  collected.push({
+                    goalId: box.id,
+                    subId: '',
+                    title: box.title,
+                    done: Boolean(box.done),
+                    day: isEn ? day.labelEn : day.labelFa
+                  });
+                }
+              } else {
+                for (const sub of box.subItems || []) {
+                  if (sub.blockType === 'divider' || !sub.title) continue;
+                  collected.push({
+                    goalId: box.id,
+                    subId: sub.id,
+                    title: sub.title,
+                    done: Boolean(sub.done),
+                    day: isEn ? day.labelEn : day.labelFa
+                  });
+                }
               }
             }
           }
+          return collected;
+        };
+        const items = collectItems(scope);
+        // Every week/month period, so the کارهای روزانه widget can show
+        // whichever week or month its own settings pick, without the
+        // app having to be opened on that week first. Keys match the
+        // native config: w<month>-<week>, m<month> (whole month) and
+        // daily (the unscoped daily list).
+        const taskPeriods = {};
+        const addPeriod = (key, label, periodItems) => {
+          taskPeriods[key] = {
+            label,
+            done: periodItems.filter((i) => i.done).length,
+            total: periodItems.length,
+            items: periodItems.slice(0, 40)
+          };
+        };
+        addPeriod(
+          'daily',
+          t('کارهای روزانه', 'Daily Tasks'),
+          collectItems('t:d:')
+        );
+        for (let month = 1; month <= 12; month++) {
+          const monthItems = [];
+          for (let week = 1; week <= 4; week++) {
+            const weekItems = collectItems(`t:w${month}-${week}:`);
+            monthItems.push(...weekItems);
+            addPeriod(
+              `w${month}-${week}`,
+              `${
+                isEn ? MONTH_NAMES[month].en : MONTH_NAMES[month].fa
+              } · ${isEn ? WEEK_NAMES[week].en : WEEK_NAMES[week].fa}`,
+              weekItems
+            );
+          }
+          addPeriod(
+            `m${month}`,
+            isEn ? MONTH_NAMES[month].en : MONTH_NAMES[month].fa,
+            monthItems
+          );
         }
         let news = [];
         try {
@@ -10381,15 +10490,55 @@ function SetlifestCore() {
                 new Date(e.at).getTime() > now
             )
             .sort((a, b) => new Date(a.at) - new Date(b.at))
-            .slice(0, 3)
+            .slice(0, 10)
             .map((e) => ({
               title: e.title,
               currency: e.currency,
               impact: e.impact,
-              at: new Date(e.at).getTime()
+              at: new Date(e.at).getTime(),
+              forecast: e.forecast || '',
+              previous: e.previous || ''
             }));
         } catch {
           news = [];
+        }
+        let tradeSessions = null;
+        try {
+          const selected = JSON.parse(
+            localStorage.getItem('setlifest_trade_my_sessions_v1') ||
+              'null'
+          );
+          const times = JSON.parse(
+            localStorage.getItem('setlifest_trade_session_times_v1') ||
+              'null'
+          );
+          const colors = JSON.parse(
+            localStorage.getItem('setlifest_trade_session_colors_v1') ||
+              'null'
+          );
+          const defs = [
+            { id: 'asia', fa: 'آسیا', en: 'Asia', startMin: 20 * 60, endMin: 24 * 60, weekdays: [0, 1, 2, 3, 4], color: '#5FA8A0' },
+            { id: 'london', fa: 'لندن', en: 'London', startMin: 2 * 60, endMin: 5 * 60, weekdays: [1, 2, 3, 4, 5], color: '#7BAE7F' },
+            { id: 'newyork', fa: 'نیویورک', en: 'New York', startMin: 7 * 60, endMin: 10 * 60, weekdays: [1, 2, 3, 4, 5], color: '#D97B7B' },
+            { id: 'london-close', fa: 'کلوز لندن', en: 'London Close', startMin: 10 * 60, endMin: 12 * 60, weekdays: [1, 2, 3, 4, 5], color: '#C2A36B' }
+          ];
+          tradeSessions = defs
+            .filter(
+              (d) =>
+                !Array.isArray(selected) ||
+                selected.length === 0 ||
+                selected.includes(d.id)
+            )
+            .map((d) => ({
+              ...d,
+              ...(times && times[d.id] ? times[d.id] : {}),
+              color:
+                colors && typeof colors[d.id] === 'string'
+                  ? colors[d.id]
+                  : d.color
+            }));
+        } catch {
+          tradeSessions = null;
         }
         const phaseLabel =
           timerState.pomoPhase === 'break'
@@ -10410,9 +10559,13 @@ function SetlifestCore() {
             total: items.length,
             items: items.slice(0, 30)
           },
+          taskPeriods,
+          tradeSessions,
           timer: {
             pomo: {
+              phase: timerState.pomoPhase,
               phaseLabel,
+              finished: Boolean(timerState.pomoFinished),
               round: timerState.pomoRound,
               rounds: timerState.pomoSettings?.rounds || 4,
               running: Boolean(timerState.pomoRunning),
@@ -10421,6 +10574,7 @@ function SetlifestCore() {
               durationSec: timerState.pomoDurationSec
             },
             normal: {
+              finished: Boolean(timerState.finished),
               running: Boolean(timerState.running),
               endAt: timerState.endAt || 0,
               remainingSec: Math.round(timerRemainingSec),
@@ -13002,7 +13156,7 @@ function SetlifestCore() {
         {/* Dates / Settings gear slot: pull up to swap between them */}
         <div
           onPointerDown={handleHeaderSlotPointerDown}
-          className="relative h-14 w-[112px] shrink-0 overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing"
+          className="setlifest-header-dates relative h-14 w-[112px] shrink-0 overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing"
         >
           <button
             type="button"
@@ -15035,7 +15189,7 @@ function SetlifestCore() {
     // 1) Main Plan Hub (Tasks on top, Goals below)
     if (planSubView === null) {
       return (
-        <div className="space-y-4">
+        <div className="setlifest-hub-grid-2 space-y-4 lg:space-y-0">
           <HubCard
             title={t('کارها', 'Tasks')}
             icon={CheckSquare}
@@ -15069,6 +15223,7 @@ function SetlifestCore() {
             <span>{t('اهداف', 'Goals')}</span>
           </button>
 
+          <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
           <HubCard
             title={t('هفتگی', 'Weekly')}
             icon={Clock}
@@ -15084,6 +15239,7 @@ function SetlifestCore() {
             icon={Target}
             onClick={() => setGoalSection('general')}
           />
+          </div>
         </div>
       );
     }
@@ -15662,6 +15818,7 @@ function SetlifestCore() {
             )}
           </div>
 
+          <div className="setlifest-hub-grid-2 space-y-4 lg:space-y-0">
           <HubCard
             title={t('کارهای روزانه', 'Daily Tasks')}
             icon={ListTodo}
@@ -15672,6 +15829,7 @@ function SetlifestCore() {
             icon={Star}
             onClick={() => setTaskSection('important')}
           />
+          </div>
         </div>
       );
     }
@@ -26416,6 +26574,7 @@ function SetlifestCore() {
             <span>{t('مدیریت مالی', 'Finance')}</span>
           </button>
 
+          <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
           <HubCard
             title={t('دلاری', 'Dollar')}
             icon={DollarSign}
@@ -26431,6 +26590,7 @@ function SetlifestCore() {
             icon={Target}
             onClick={() => setFinanceView('goals')}
           />
+          </div>
         </div>
       );
     }
@@ -26911,6 +27071,7 @@ function SetlifestCore() {
               label: t(g.fa, g.en)
             }))}
           />
+          <div className="setlifest-hub-grid-auto space-y-4 lg:space-y-0">
           {groupSections.map((sec) => (
             <HubCard
               key={sec.id}
@@ -26940,6 +27101,7 @@ function SetlifestCore() {
               }}
             />
           ))}
+          </div>
         </div>
       );
     }
@@ -27222,7 +27384,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.1.5</span>
+        <span dir="ltr">1.1.6</span>
       </p>
     </div>
   );
@@ -28633,7 +28795,7 @@ function SetlifestCore() {
       <GlobalStyles />
 
       <main
-        className="max-w-lg mx-auto px-4"
+        className="setlifest-main max-w-lg mx-auto px-4"
         style={{
           paddingTop: 'calc(1.25rem + env(safe-area-inset-top))'
         }}
@@ -28734,7 +28896,7 @@ function SetlifestCore() {
               );
             })()}
             {homeGroup === 'home' && (
-              <>
+              <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
             <HubCard
               title={t('ترید', 'Trade')}
               icon={ChartCandlestick}
@@ -28759,10 +28921,10 @@ function SetlifestCore() {
                 setHomeSubView('roadmap');
               }}
             />
-              </>
+              </div>
             )}
             {homeGroup === 'tools' && (
-              <>
+              <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
             <HubCard
               title={t('زمان', 'Time')}
               icon={Timer}
@@ -28786,7 +28948,7 @@ function SetlifestCore() {
                 window.scrollTo({ top: 0 });
               }}
             />
-              </>
+              </div>
             )}
           </div>
         )}
@@ -28802,6 +28964,7 @@ function SetlifestCore() {
               <span>{t('عادات', 'Habits')}</span>
             </button>
 
+            <div className="setlifest-hub-grid-2 space-y-4 lg:space-y-0">
             <HubCard
               title={t('عادت‌های خوب', 'Good Habits')}
               icon={ShieldCheck}
@@ -28818,11 +28981,12 @@ function SetlifestCore() {
                 setSelectedBadHabitId(null);
               }}
             />
+            </div>
           </div>
         )}
 
         {activeTab === 'home' && homeSubView === 'calendar' && (
-          <div className="space-y-4">
+          <div className="setlifest-narrow space-y-4">
             <button
               type="button"
               onClick={() => setHomeSubView(null)}
@@ -28843,7 +29007,7 @@ function SetlifestCore() {
         )}
 
         {activeTab === 'home' && homeSubView === 'calculator' && (
-          <div className="space-y-4">
+          <div className="setlifest-narrow space-y-4">
             <button
               type="button"
               onClick={() => setHomeSubView(null)}
@@ -29286,7 +29450,7 @@ function SetlifestCore() {
       >
         <div
           dir="ltr"
-          className={`max-w-[300px] mx-auto rounded-[30px] p-2.5 grid grid-cols-3 gap-1.5 ${ui.cardStrong}`}
+          className={`setlifest-nav-inner max-w-[300px] mx-auto rounded-[30px] p-2.5 grid grid-cols-3 gap-1.5 ${ui.cardStrong}`}
         >
           {/* Library */}
           <button
@@ -29299,7 +29463,7 @@ function SetlifestCore() {
               setFinanceView(null);
               setMovieForm({ open: false, kind: null, title: '', error: '' });
             }}
-            className={`mx-auto w-14 h-14 rounded-2xl flex items-center justify-center transition ${
+            className={`setlifest-nav-btn mx-auto w-14 h-14 rounded-2xl flex items-center justify-center transition ${
               activeTab === 'library'
                 ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/40'
                 : 'text-white/60 hover:text-white'
@@ -29307,6 +29471,7 @@ function SetlifestCore() {
             aria-label={t('کتابخانه', 'Library')}
           >
             <Library className="w-6 h-6" />
+            <span className="setlifest-nav-label">{t('کتابخانه', 'Library')}</span>
           </button>
 
           {/* Center: Home */}
@@ -29320,7 +29485,7 @@ function SetlifestCore() {
               setSelectedHabitId(null);
               setSelectedBadHabitId(null);
             }}
-            className={`mx-auto w-14 h-14 rounded-2xl flex items-center justify-center transition ${
+            className={`setlifest-nav-btn mx-auto w-14 h-14 rounded-2xl flex items-center justify-center transition ${
               activeTab === 'home'
                 ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/40'
                 : 'text-white/60 hover:text-white'
@@ -29328,6 +29493,7 @@ function SetlifestCore() {
             aria-label={t('خانه', 'Home')}
           >
             <Home className="w-6 h-6" />
+            <span className="setlifest-nav-label">{t('خانه', 'Home')}</span>
           </button>
 
           {/* Right: Goals & Tasks */}
@@ -29340,7 +29506,7 @@ function SetlifestCore() {
               setGoalSection(null);
               setTaskSection(null);
             }}
-            className={`mx-auto w-14 h-14 rounded-2xl flex items-center justify-center transition ${
+            className={`setlifest-nav-btn mx-auto w-14 h-14 rounded-2xl flex items-center justify-center transition ${
               activeTab === 'plan'
                 ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/40'
                 : 'text-white/60 hover:text-white'
@@ -29348,6 +29514,7 @@ function SetlifestCore() {
             aria-label={t('اهداف و کارها', 'Goals & Tasks')}
           >
             <Target className="w-6 h-6" />
+            <span className="setlifest-nav-label">{t('اهداف و کارها', 'Goals & Tasks')}</span>
           </button>
         </div>
       </nav>

@@ -13,7 +13,6 @@
 // nodes, and a legacy mirror is derived back from the nodes so older
 // backups / AI operations keep working.
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
 BookOpen,
 BoxSelect,
@@ -392,7 +391,7 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
         (w - 24) / Math.max(1, maxX - minX),
         (h - topReserve - bottomReserve) / Math.max(1, maxY - minY)
       ),
-      0.15,
+      0.05,
       1.6
     );
     applyViewport(
@@ -418,11 +417,20 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => fitView());
     });
-    const timer = setTimeout(() => fitView(), 240);
+    const timers = [
+      setTimeout(() => fitView(), 120),
+      setTimeout(() => fitView(), 360),
+      setTimeout(() => fitView(), 800)
+    ];
+    const onResize = () => fitView();
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
     return () => {
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
-      clearTimeout(timer);
+      timers.forEach(clearTimeout);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fullscreen]);
@@ -2979,6 +2987,19 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
           : 'rounded-[26px] h-[calc(100dvh-218px)] min-h-[540px]'
       }`}
       style={{
+        ...(fullscreen
+          ? {
+              position: 'fixed',
+              top: 0,
+              right: 0,
+              bottom: 0,
+              left: 0,
+              width: '100%',
+              height: '100dvh',
+              minHeight: '100vh',
+              zIndex: 120
+            }
+          : {}),
         backgroundColor: C.bg,
         color: C.text,
         border: fullscreen ? undefined : `1px solid ${C.panelBorder}`,
@@ -3549,12 +3570,29 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
         </div>
       )}
 
+      {ws.nodes.length === 0 && (
+        <div
+          data-ui="true"
+          className="absolute z-10 inset-0 flex items-center justify-center pointer-events-none px-8"
+        >
+          <p
+            className="text-center text-sm font-black leading-7"
+            style={{ color: C.dim }}
+          >
+            {t(
+              'هنوز گره‌ای روی این بوم نیست.',
+              'No nodes on this canvas yet.'
+            )}
+          </p>
+        </div>
+      )}
+
       {/* keep history tick referenced so undo/redo buttons refresh */}
       <span className="hidden">{histTick}</span>
     </div>
   );
 
-  if (fullscreen) return createPortal(canvas, document.body);
+  if (fullscreen) return canvas;
   // Full-bleed breakout from the app's narrow column, RTL-safe: equal
   // negative inline margins center the wide canvas on the viewport.
   return (

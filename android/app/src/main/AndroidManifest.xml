@@ -34,8 +34,8 @@
 
         </activity>
 
-        <!-- Home-screen widgets (1x1 shortcut, 5x3 trade, 2x2 tasks,
-             4x2 pomodoro + timer). -->
+        <!-- Home-screen widgets (1x1 shortcut, 5x3 trade — زمان or
+             خبر, 2x2 کارهای روزانه, 4x2 pomodoro or timer). -->
         <activity
             android:name=".ShortcutConfigActivity"
             android:exported="true"
@@ -45,6 +45,28 @@
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
             </intent-filter>
         </activity>
+
+        <!-- Edit/settings for the trade (زمان/خبر), timer
+             (پومودورو/تایمر) and tasks (week/month) widgets: shown
+             on placement and from each widget's edit button/tap. -->
+        <activity
+            android:name=".WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:theme="@style/AppTheme.NoActionBar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- Minute tick that keeps widget countdowns/clocks live. -->
+        <receiver
+            android:name=".WidgetRefreshReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="cv.setlifest.app.WIDGET_REFRESH" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".ShortcutWidget"

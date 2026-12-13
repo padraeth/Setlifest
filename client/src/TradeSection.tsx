@@ -109,13 +109,14 @@ export default function TradeSection({
   return (
     <div className="space-y-4">
       {backButton(t('ترید', 'Trade'), onBack)}
+      <div className="space-y-4 lg:space-y-0 setlifest-hub-grid">
       {boxes.map((box) => (
         <button
           key={box.id}
           type="button"
           onClick={() => setSection(box.id)}
           aria-label={box.title}
-          className={`w-full rounded-[30px] p-7 sm:p-8 flex flex-col items-center text-center gap-4 transition-all duration-200 active:scale-[0.98] hover:border-[#3B82F6]/60 hover:bg-[#131824] group ${card}`}
+          className={`setlifest-hub-card w-full rounded-[30px] p-7 sm:p-8 flex flex-col items-center text-center gap-4 transition-all duration-200 active:scale-[0.98] hover:border-[#3B82F6]/60 hover:bg-[#131824] group ${card}`}
         >
           <span className="w-16 h-16 rounded-[20px] bg-[#1D4ED8] border border-[#3B82F6]/50 flex items-center justify-center shadow-lg shadow-[#1D4ED8]/30 group-hover:scale-105 transition-transform duration-200">
             <box.icon className="w-8 h-8 text-white" aria-hidden="true" />
@@ -125,6 +126,7 @@ export default function TradeSection({
           </span>
         </button>
       ))}
+      </div>
     </div>
   );
 }

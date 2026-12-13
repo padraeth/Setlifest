@@ -1,7 +1,9 @@
 package cv.setlifest.app;
 
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
+import android.os.Bundle;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -90,8 +92,115 @@ public final class WidgetData {
             Intent.ACTION_BOOT_COMPLETED.equals(action);
     }
 
+    // Per-widget configuration (chosen in WidgetConfigActivity when
+    // the widget is placed, or later through its edit button / tap):
+    //   trade_type_<id>   "sessions" (زمان) or "news" (خبر)
+    //   timer_type_<id>   "pomodoro" or "timer"
+    //   tasks_period_<id> "w<month>-<week>", "m<month>" or "daily";
+    //                     absent = not chosen yet (title-only aurora)
+    static String tradeTypeKey(int widgetId) {
+        return "trade_type_" + widgetId;
+    }
+
+    static String timerTypeKey(int widgetId) {
+        return "timer_type_" + widgetId;
+    }
+
+    static String tasksPeriodKey(int widgetId) {
+        return "tasks_period_" + widgetId;
+    }
+
+    static String configValue(
+        Context context,
+        String key,
+        String fallback
+    ) {
+        return prefs(context).getString(key, fallback);
+    }
+
+    /** Tap target that opens one widget's edit/settings screen. */
+    static PendingIntent openConfigIntent(
+        Context context,
+        String kind,
+        int widgetId,
+        int requestCode
+    ) {
+        Intent intent = new Intent(context, WidgetConfigActivity.class);
+        intent.setAction("cv.setlifest.app.WIDGET_CONFIG");
+        intent.putExtra("kind", kind);
+        intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
+        intent.setData(
+            android.net.Uri.parse("setlifest://config/" + kind + "/" + widgetId)
+        );
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT |
+            PendingIntent.FLAG_IMMUTABLE
+        );
+    }
+
+    /** The widget's placed size in dp (portrait), with fallbacks. */
+    static int[] widgetSize(
+        AppWidgetManager manager,
+        int widgetId,
+        int fallbackW,
+        int fallbackH
+    ) {
+        Bundle options = manager.getAppWidgetOptions(widgetId);
+        int width = options.getInt(
+            AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,
+            fallbackW
+        );
+        int height = options.getInt(
+            AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT,
+            fallbackH
+        );
+        if (width <= 0) width = fallbackW;
+        if (height <= 0) height = fallbackH;
+        return new int[] {width, height};
+    }
+
+    /**
+     * Redraw the widgets every minute so countdowns and clocks stay
+     * live (the system update period alone is 30 minutes). Inexact,
+     * so no exact-alarm permission is needed; each refresh schedules
+     * the next one just after the minute boundary.
+     */
+    static void scheduleMinuteRefresh(Context context) {
+        try {
+            AlarmManager alarms = (AlarmManager) context.getSystemService(
+                Context.ALARM_SERVICE
+            );
+            if (alarms == null) return;
+            Intent intent = new Intent(
+                context,
+                WidgetRefreshReceiver.class
+            ).setAction(WidgetRefreshReceiver.ACTION_REFRESH);
+            PendingIntent pending = PendingIntent.getBroadcast(
+                context,
+                9001,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT |
+                PendingIntent.FLAG_IMMUTABLE
+            );
+            long now = System.currentTimeMillis();
+            long nextMinute = (now / 60000 + 1) * 60000 + 800;
+            alarms.setAndAllowWhileIdle(
+                AlarmManager.RTC,
+                nextMinute,
+                pending
+            );
+        } catch (Exception ignored) {
+            // Widgets still update on the system period.
+        }
+    }
+
     /** Ask every placed Setlifest widget to redraw. */
     static void refreshAll(Context context) {
+        scheduleMinuteRefresh(context);
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         Class<?>[] providers = {
             ShortcutWidget.class,
@@ -155,8 +264,8 @@ public final class WidgetData {
         long m = (sec % 3600) / 60;
         long s = sec % 60;
         String text = h > 0
-            ? String.format("%d:%02d:%02d", h, m, s)
-            : String.format("%02d:%02d", m, s);
+            ? String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
+            : String.format(java.util.Locale.US, "%02d:%02d", m, s);
         return digits(text, isEn);
     }
 

@@ -13,17 +13,21 @@
 //   1×1  shortcut — the app icon; the first tap asks which section it
 //        belongs to (e.g. ماشین حساب), then it carries that section's
 //        name and icon and a tap opens the section directly.
-//   5×3  trade — «سشن‌های من» with the circular session clock and a
-//        live countdown, over the economic calendar (next important
-//        news with its countdown, then the following events), like
-//        the user's reference. Sessions are the same ones the ترید >
-//        زمان box shows (selected sessions, custom hours, colours);
-//        news is the same Forex Factory calendar as ترید > خبر.
-//   2×2  tasks — the week selected in کارها (e.g. آذر · هفته سوم) and
-//        that week's daily tasks, tickable in place. Choosing another
-//        week here or in کارها updates both.
-//   4×2  pomodoro + normal timer — live status of both, with
-//        play/pause on the widget; a tap opens زمان on that mode.
+//   5×3  trade — ONE type per widget, chosen in its edit/config:
+//        «زمان» («سشن‌های من» with the circular session clock, live
+//        countdown, session colours and the same background as the
+//        ترید > زمان box) OR «خبر» (the economic calendar, like
+//        ترید > خبر) — never both in one widget. Countdowns are
+//        never negative: on the weekend the زمان type shows the
+//        market-closed state with the countdown to Monday's open.
+//   2×2  tasks — aurora (شفق) background with only «کارهای روزانه»
+//        centred; tapping opens its settings to pick which week or
+//        month, then that period's daily tasks show automatically,
+//        tickable in place.
+//   4×2  timer — ONE type per widget, chosen in its edit/config:
+//        «پومودورو» (with the pomodoro progress circle, like the
+//        in-app pomodoro) OR «تایمر» (normal timer). Play/pause on
+//        the widget; a tap opens زمان on that mode.
 //
 // Widget choices persist in localStorage (`setlifest_widgets_v1`, so
 // they ride along in the complete backup like every setlifest_* key).
@@ -115,8 +119,8 @@ export const WIDGET_SECTIONS: WidgetSection[] = [
 
 // ------------------------------------------------------------ config
 
-type TradeWidgetView = 'both' | 'sessions' | 'news';
-type TimerWidgetView = 'both' | 'pomodoro' | 'timer';
+type TradeWidgetView = 'sessions' | 'news';
+type TimerWidgetView = 'pomodoro' | 'timer';
 
 type WidgetConfig = {
   shortcutSection: string | null; // 1×1 target; null = not chosen yet
@@ -130,9 +134,9 @@ const WIDGETS_KEY = 'setlifest_widgets_v1';
 function loadWidgetConfig(): WidgetConfig {
   const fallback: WidgetConfig = {
     shortcutSection: null,
-    tradeView: 'both',
+    tradeView: 'sessions',
     tradeHighOnly: true,
-    timerView: 'both'
+    timerView: 'pomodoro'
   };
   try {
     const parsed = JSON.parse(
@@ -145,15 +149,11 @@ function loadWidgetConfig(): WidgetConfig {
         WIDGET_SECTIONS.some((s) => s.id === parsed.shortcutSection)
           ? parsed.shortcutSection
           : null,
-      tradeView:
-        parsed.tradeView === 'sessions' || parsed.tradeView === 'news'
-          ? parsed.tradeView
-          : 'both',
+      // Older saves could hold 'both'; a trade widget is now exactly
+      // one type, so 'both' becomes زمان.
+      tradeView: parsed.tradeView === 'news' ? 'news' : 'sessions',
       tradeHighOnly: parsed.tradeHighOnly !== false,
-      timerView:
-        parsed.timerView === 'pomodoro' || parsed.timerView === 'timer'
-          ? parsed.timerView
-          : 'both'
+      timerView: parsed.timerView === 'timer' ? 'timer' : 'pomodoro'
     };
   } catch {
     return fallback;
@@ -873,7 +873,7 @@ function TradeWidget({
                   dir="ltr"
                   className="block text-[15px] font-black text-red-400 tabular-nums leading-none"
                 >
-                  -{countdownHms(Date.parse(nextEvent.at ?? ''), now.getTime(), isEn)}
+                  {countdownHms(Date.parse(nextEvent.at ?? ''), now.getTime(), isEn)}
                 </span>
                 <span className="mt-1 block text-[9px] font-bold text-white/45">
                   {t('تا خبر بعدی', 'until next event')}
@@ -965,9 +965,7 @@ function TradeWidget({
 
   return (
     <div className="w-full max-w-[430px] rounded-[26px] bg-gradient-to-b from-[#0D1526] to-[#0A0E17] border border-white/[0.12] shadow-[0_18px_40px_rgba(0,0,0,0.6)] px-4 py-3.5">
-      {view !== 'news' && sessionsPart}
-      {view === 'both' && <div className="my-3 border-t border-white/[0.09]" />}
-      {view !== 'sessions' && newsPart}
+      {view === 'sessions' ? sessionsPart : newsPart}
     </div>
   );
 }
@@ -1000,13 +998,23 @@ const WEEK_NAMES_FA = ['هفته اول', 'هفته دوم', 'هفته سوم', 
 const WEEK_NAMES_EN = ['Week 1', 'Week 2', 'Week 3', 'Week 4'];
 const TODAY_DAY_IDS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 
+// Aurora (شفق) backdrop for the tasks widget: northern-lights ribbons
+// over the app's dark blue, nothing written on it but the title.
+const AURORA_BG =
+  'radial-gradient(120% 70% at 85% -10%, rgba(45,212,191,0.38), transparent 55%),' +
+  'radial-gradient(110% 65% at 10% 0%, rgba(74,222,128,0.26), transparent 52%),' +
+  'radial-gradient(130% 80% at 50% 115%, rgba(124,58,237,0.34), transparent 58%),' +
+  'radial-gradient(90% 60% at 95% 90%, rgba(59,130,246,0.30), transparent 55%),' +
+  'linear-gradient(180deg, #0A1220 0%, #070B14 100%)';
+
 function TasksWidget({
   isEn,
   month,
   week,
   rangeLabel,
   days,
-  onOpen,
+  configured,
+  onOpenSettings,
   onToggleItem
 }: {
   isEn: boolean;
@@ -1014,7 +1022,10 @@ function TasksWidget({
   week: number | null;
   rangeLabel: string;
   days: WidgetTaskDay[];
-  onOpen: () => void;
+  // False until the user picks a week/month in the widget settings:
+  // the resting widget is only «کارهای روزانه» centred on aurora.
+  configured: boolean;
+  onOpenSettings: () => void;
   onToggleItem: (item: WidgetTaskItem) => void;
 }) {
   const t = (fa: string, en: string) => (isEn ? en : fa);
@@ -1026,50 +1037,52 @@ function TasksWidget({
     0
   );
 
-  return (
-    <div className="w-[62%] max-w-[248px] min-w-[196px] aspect-square rounded-[26px] bg-gradient-to-b from-[#0D1526] to-[#0A0E17] border border-white/[0.12] shadow-[0_18px_40px_rgba(0,0,0,0.6)] px-3.5 py-3 flex flex-col">
+  if (!configured) {
+    return (
       <button
         type="button"
-        onClick={onOpen}
-        aria-label={t('کارهای روزانه — باز کردن کارها', 'Daily tasks — open Tasks')}
-        className="w-full text-start shrink-0 active:scale-[0.99] transition"
+        onClick={onOpenSettings}
+        aria-label={t(
+          'کارهای روزانه — تنظیمات ویجت',
+          'Daily Tasks — widget settings'
+        )}
+        className="w-[62%] max-w-[248px] min-w-[196px] aspect-square rounded-[26px] border border-white/[0.14] shadow-[0_18px_40px_rgba(0,0,0,0.6)] flex items-center justify-center active:scale-[0.99] transition"
+        style={{ background: AURORA_BG }}
       >
-        <span className="flex items-center gap-2">
-          <span className="w-8 h-8 rounded-xl bg-[#1D4ED8] border border-[#3B82F6]/50 flex items-center justify-center shrink-0">
-            <ListTodo className="w-4 h-4 text-white" aria-hidden="true" />
-          </span>
-          <span className="min-w-0">
-            <span className="block text-[13px] font-black text-white leading-tight">
-              {t('کارهای روزانه', 'Daily Tasks')}
-            </span>
-            <span className="block text-[10px] font-bold text-[#60A5FA] leading-tight truncate">
-              {hasWeek
-                ? `${isEn ? JALALI_MONTHS_EN[month - 1] : JALALI_MONTHS_FA[month - 1]} · ${
-                    isEn ? WEEK_NAMES_EN[week - 1] : WEEK_NAMES_FA[week - 1]
-                  }${rangeLabel ? ` · ${rangeLabel}` : ''}`
-                : t('هفته‌ای انتخاب نشده', 'No week selected')}
-            </span>
-          </span>
+        <span className="text-[19px] font-black text-white tracking-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.65)]">
+          {t('کارهای روزانه', 'Daily Tasks')}
+        </span>
+      </button>
+    );
+  }
+
+  return (
+    <div
+      className="w-[62%] max-w-[248px] min-w-[196px] aspect-square rounded-[26px] border border-white/[0.14] shadow-[0_18px_40px_rgba(0,0,0,0.6)] px-3.5 py-3 flex flex-col"
+      style={{ background: AURORA_BG }}
+    >
+      <button
+        type="button"
+        onClick={onOpenSettings}
+        aria-label={t(
+          'کارهای روزانه — تغییر هفته یا ماه',
+          'Daily tasks — change week or month'
+        )}
+        className="w-full text-center shrink-0 active:scale-[0.99] transition"
+      >
+        <span className="block text-[15px] font-black text-white leading-tight drop-shadow-[0_2px_8px_rgba(0,0,0,0.6)]">
+          {t('کارهای روزانه', 'Daily Tasks')}
+        </span>
+        <span className="block text-[10px] font-bold text-teal-200/85 leading-tight truncate">
+          {hasWeek
+            ? `${isEn ? JALALI_MONTHS_EN[month - 1] : JALALI_MONTHS_FA[month - 1]} · ${
+                isEn ? WEEK_NAMES_EN[week - 1] : WEEK_NAMES_FA[week - 1]
+              }${rangeLabel ? ` · ${rangeLabel}` : ''}`
+            : t('هفته‌ای انتخاب نشده', 'No week selected')}
         </span>
       </button>
 
-      {!hasWeek ? (
-        <div className="flex-1 flex flex-col items-center justify-center gap-2 text-center px-2">
-          <p className="text-[11px] font-bold text-white/50 leading-relaxed">
-            {t(
-              'هفته را از پایین انتخاب کنید تا کارهای روزانه همان هفته اینجا بیاید.',
-              'Choose a week below and its daily tasks will show here.'
-            )}
-          </p>
-          <button
-            type="button"
-            onClick={onOpen}
-            className="rounded-xl bg-[#1D4ED8] px-3 py-1.5 text-[11px] font-black text-white active:scale-95 transition"
-          >
-            {t('انتخاب هفته در کارها', 'Pick a week in Tasks')}
-          </button>
-        </div>
-      ) : total === 0 ? (
+      {total === 0 ? (
         <div className="flex-1 flex items-center justify-center text-center px-2">
           <p className="text-[11px] font-bold text-white/50 leading-relaxed">
             {t(
@@ -1192,36 +1205,84 @@ function TimerHalf({
   onToggle: () => void;
 }) {
   const t = (fa: string, en: string) => (isEn ? en : fa);
+  const ringR = 52;
+  const ringC = 2 * Math.PI * ringR;
+  const fraction = Math.max(0, Math.min(1, progress));
+  const accent = finished ? '#22C55E' : '#3B82F6';
+  const headAngle = ((-90 + (1 - fraction) * 360) * Math.PI) / 180;
   return (
-    <div className="flex-1 min-w-0 flex flex-col items-center justify-center gap-1 px-2 py-1">
+    <div className="flex-1 min-w-0 flex flex-col items-center justify-center gap-1.5 px-2 py-1">
       <button
         type="button"
         onClick={onOpen}
         aria-label={t(`${title} — باز کردن زمان`, `${title} — open Time`)}
-        className="w-full flex flex-col items-center gap-0.5 active:scale-[0.98] transition"
+        className="flex flex-col items-center gap-1 active:scale-[0.98] transition"
       >
         <span className="flex items-center gap-1.5">
           <Timer className="w-3.5 h-3.5 text-[#60A5FA]" aria-hidden="true" />
           <span className="text-[12px] font-black text-white">{title}</span>
         </span>
-        <span
-          dir="ltr"
-          className={`text-[26px] font-black tabular-nums leading-none ${
-            finished ? 'text-emerald-300' : 'text-white'
-          }`}
-        >
-          {clock}
+        {/* The pomodoro/timer progress circle, same design as the
+            in-app ring: thin arc on a faint track, quiet ticks, a dot
+            at the arc's head, the clock in the middle. */}
+        <span className="relative block w-[118px] h-[118px]">
+          <svg viewBox="0 0 120 120" className="block w-full h-full" aria-hidden="true">
+            <circle cx="60" cy="60" r="48" fill="#0A0D13" stroke="rgba(255,255,255,0.06)" />
+            {Array.from({ length: 12 }, (_, i) => {
+              const a = ((i * 30 - 90) * Math.PI) / 180;
+              return (
+                <line
+                  key={i}
+                  x1={60 + 40 * Math.cos(a)}
+                  y1={60 + 40 * Math.sin(a)}
+                  x2={60 + 44 * Math.cos(a)}
+                  y2={60 + 44 * Math.sin(a)}
+                  stroke="rgba(255,255,255,0.16)"
+                  strokeWidth="1.2"
+                  strokeLinecap="round"
+                />
+              );
+            })}
+            <circle cx="60" cy="60" r={ringR} fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="5" />
+            <circle
+              cx="60"
+              cy="60"
+              r={ringR}
+              fill="none"
+              stroke={accent}
+              strokeWidth="5"
+              strokeLinecap="round"
+              strokeDasharray={ringC}
+              strokeDashoffset={ringC * (1 - fraction)}
+              transform="rotate(-90 60 60)"
+              style={{ transition: 'stroke-dashoffset 0.3s linear' }}
+            />
+            {fraction > 0.001 && fraction < 0.999 && (
+              <circle
+                cx={60 + ringR * Math.cos(headAngle)}
+                cy={60 + ringR * Math.sin(headAngle)}
+                r="3.2"
+                fill="#FFFFFF"
+                stroke={accent}
+                strokeWidth="2"
+              />
+            )}
+          </svg>
+          <span className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 px-4 text-center">
+            <span
+              dir="ltr"
+              className={`text-[21px] font-black tabular-nums leading-none ${
+                finished ? 'text-emerald-300' : 'text-white'
+              }`}
+            >
+              {clock}
+            </span>
+            <span className="text-[9px] font-bold text-white/50 leading-tight">
+              {subtitle}
+            </span>
+          </span>
         </span>
-        <span className="text-[10px] font-bold text-white/50">{subtitle}</span>
       </button>
-      <div className="w-full max-w-[130px] h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
-        <div
-          className={`h-full rounded-full transition-all duration-300 ${
-            finished ? 'bg-emerald-400' : 'bg-[#1D4ED8]'
-          }`}
-          style={{ width: `${Math.round(Math.max(0, Math.min(1, progress)) * 100)}%` }}
-        />
-      </div>
       <button
         type="button"
         onClick={onToggle}
@@ -1277,8 +1338,8 @@ function TimerWidget({
       : t('آماده', 'Ready');
 
   return (
-    <div className="w-full max-w-[430px] aspect-[2/1] max-h-[196px] rounded-[26px] bg-gradient-to-b from-[#0D1526] to-[#0A0E17] border border-white/[0.12] shadow-[0_18px_40px_rgba(0,0,0,0.6)] px-3 py-2.5 flex items-stretch">
-      {view !== 'timer' && (
+    <div className="w-full max-w-[300px] rounded-[26px] bg-gradient-to-b from-[#0D1526] to-[#0A0E17] border border-white/[0.12] shadow-[0_18px_40px_rgba(0,0,0,0.6)] px-3 py-3 flex items-stretch">
+      {view === 'pomodoro' ? (
         <TimerHalf
           isEn={isEn}
           title={t('پومودورو', 'Pomodoro')}
@@ -1294,9 +1355,7 @@ function TimerWidget({
           onOpen={() => onOpenMode('pomodoro')}
           onToggle={onTogglePomodoro}
         />
-      )}
-      {view === 'both' && <div className="w-px bg-white/[0.09] my-2" />}
-      {view !== 'pomodoro' && (
+      ) : (
         <TimerHalf
           isEn={isEn}
           title={t('تایمر', 'Timer')}
@@ -1349,6 +1408,10 @@ export default function WidgetsPage({
   const t = (fa: string, en: string) => (isEn ? en : fa);
   const [config, setConfig] = useState<WidgetConfig>(loadWidgetConfig);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // Tasks widget: resting title-only until a week/month is picked in
+  // its settings (tapping the widget opens them).
+  const [tasksConfigured, setTasksConfigured] = useState(false);
+  const [tasksSettingsOpen, setTasksSettingsOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   // Week picker draft: applied to کارها as soon as both halves are set.
   const [draftMonth, setDraftMonth] = useState<number | null>(taskMonth);
@@ -1461,9 +1524,8 @@ export default function WidgetsPage({
                 setConfig((prev) => ({ ...prev, tradeView }))
               }
               options={[
-                { id: 'both', label: t('سشن‌ها و خبرها', 'Sessions & News') },
-                { id: 'sessions', label: t('فقط سشن‌ها', 'Sessions only') },
-                { id: 'news', label: t('فقط خبرها', 'News only') }
+                { id: 'sessions', label: t('زمان', 'Time') },
+                { id: 'news', label: t('خبر', 'News') }
               ]}
             />
             <Segmented
@@ -1482,8 +1544,8 @@ export default function WidgetsPage({
             />
             <p className="text-[11px] font-bold text-white/50 leading-relaxed">
               {t(
-                'ساعت‌ها به وقت تهران است. با زدن روی سشن‌ها، زمان ترید و با زدن روی تقویم اقتصادی، خبر ترید باز می‌شود.',
-                'Times are Tehran time. Tap the sessions for Trade Time, the calendar for Trade News.'
+                'هر ویجت ترید فقط یک نوع است: زمان یا خبر. ساعت‌ها به وقت تهران است و با زدن روی ویجت، همان بخش ترید باز می‌شود.',
+                'Each trade widget is exactly one type: Time or News. Times are Tehran time; tapping the widget opens that trade section.'
               )}
             </p>
           </div>
@@ -1561,8 +1623,8 @@ export default function WidgetsPage({
             </div>
             <p className="text-[11px] font-bold text-white/50 leading-relaxed">
               {t(
-                'هفته‌ای که اینجا یا در بخش کارها انتخاب شود، در هر دو جا یکی است و کارهای روزانه همان هفته در ویجت می‌آید؛ تیک هر کار هم از همین‌جا زده می‌شود.',
-                'The week chosen here or in Tasks is the same in both places, and that week’s daily tasks show on the widget; each task can be ticked right here.'
+                'روی ویجت بزنید تا تنظیماتش بیاید: انتخاب کنید کارهای روزانه برای کدام هفته و کدام ماه باشد؛ بعد از انتخاب، کارهای همان دوره خودکار در ویجت می‌آید و تیک هر کار از روی خود ویجت زده می‌شود.',
+                'Tap the widget for its settings: choose which week and month the daily tasks belong to; after choosing, that period’s tasks show automatically and each task can be ticked on the widget.'
               )}
             </p>
           </div>
@@ -1574,13 +1636,14 @@ export default function WidgetsPage({
           week={taskWeek}
           rangeLabel={taskRangeLabel}
           days={taskDays}
-          onOpen={() => onNavigate('tasks')}
+          configured={tasksConfigured}
+          onOpenSettings={() => setTasksSettingsOpen(true)}
           onToggleItem={onToggleTaskItem}
         />
       </WidgetBlock>
 
       <WidgetBlock
-        title={t('ویجت پومودورو و تایمر', 'Pomodoro & Timer Widget')}
+        title={t('ویجت زمان', 'Time Widget')}
         size="4×2"
         isEn={isEn}
         config={
@@ -1592,15 +1655,14 @@ export default function WidgetsPage({
                 setConfig((prev) => ({ ...prev, timerView }))
               }
               options={[
-                { id: 'both', label: t('هر دو', 'Both') },
-                { id: 'pomodoro', label: t('فقط پومودورو', 'Pomodoro only') },
-                { id: 'timer', label: t('فقط تایمر', 'Timer only') }
+                { id: 'pomodoro', label: t('پومودورو', 'Pomodoro') },
+                { id: 'timer', label: t('تایمر', 'Timer') }
               ]}
             />
             <p className="text-[11px] font-bold text-white/50 leading-relaxed">
               {t(
-                'وضعیت زندهٔ پومودورو و تایمر؛ شروع و توقف از روی خود ویجت، و با زدن روی هر نیمه بخش زمان باز می‌شود.',
-                'Live pomodoro and timer status; start and pause from the widget itself, tap either half to open Time.'
+                'هر ویجت زمان فقط یکی است: تایمر یا پومودورو (با دایرهٔ پومودورو). شروع و توقف از روی خود ویجت، و با زدن روی ویجت بخش زمان باز می‌شود.',
+                'Each time widget is exactly one: Timer or Pomodoro (with the pomodoro circle). Start and pause from the widget itself; tap it to open Time.'
               )}
             </p>
           </div>
@@ -1615,6 +1677,89 @@ export default function WidgetsPage({
           onToggleTimer={onToggleTimer}
         />
       </WidgetBlock>
+
+      {tasksSettingsOpen && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('تنظیمات ویجت کارهای روزانه', 'Daily Tasks widget settings')}
+          onClick={() => setTasksSettingsOpen(false)}
+        >
+          <div
+            className={`w-full max-w-md rounded-t-[30px] sm:rounded-[30px] p-5 space-y-4 ${card}`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-base font-black text-white">
+                {t(
+                  'کارهای روزانه برای کدام هفته و ماه باشد؟',
+                  'Which week and month are these daily tasks for?'
+                )}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setTasksSettingsOpen(false)}
+                aria-label={t('بستن', 'Close')}
+                className="w-9 h-9 rounded-xl bg-[#161B26] border border-white/[0.1] flex items-center justify-center text-white/70 hover:text-white shrink-0"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex gap-2">
+              <select
+                aria-label={t('ماه', 'Month')}
+                className={selectClass}
+                value={draftMonth ?? ''}
+                onChange={(e) =>
+                  applyWeekDraft(
+                    e.target.value ? Number(e.target.value) : null,
+                    draftWeek
+                  )
+                }
+              >
+                <option value="">{t('ماه', 'Month')}</option>
+                {(isEn ? JALALI_MONTHS_EN : JALALI_MONTHS_FA).map(
+                  (name, index) => (
+                    <option key={name} value={index + 1}>
+                      {name}
+                    </option>
+                  )
+                )}
+              </select>
+              <select
+                aria-label={t('هفته', 'Week')}
+                className={selectClass}
+                value={draftWeek ?? ''}
+                onChange={(e) =>
+                  applyWeekDraft(
+                    draftMonth,
+                    e.target.value ? Number(e.target.value) : null
+                  )
+                }
+              >
+                <option value="">{t('هفته', 'Week')}</option>
+                {(isEn ? WEEK_NAMES_EN : WEEK_NAMES_FA).map((name, index) => (
+                  <option key={name} value={index + 1}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              disabled={draftMonth === null || draftWeek === null}
+              onClick={() => {
+                setTasksConfigured(true);
+                setTasksSettingsOpen(false);
+              }}
+              className="w-full rounded-2xl bg-[#1D4ED8] px-4 py-3 text-sm font-black text-white disabled:opacity-40 active:scale-[0.99] transition"
+            >
+              {t('تایید', 'Confirm')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {pickerOpen && (
         <SectionPicker

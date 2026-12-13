@@ -1,89 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- RemoteViews-safe layout only: FrameLayout + ImageView + TextView.
+     The pomodoro/timer circle is a bitmap drawn by WidgetArt; the
+     play/pause button and the ✎ edit button (choose پومودورو or
+     تایمر) sit on top of it. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_timer_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:orientation="horizontal"
-    android:padding="12dp">
-    <LinearLayout
-        android:id="@+id/widget_timer_pomo_side"
-        android:layout_width="0dp"
+    android:layout_height="match_parent">
+    <ImageView
+        android:id="@+id/widget_timer_image"
+        android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:gravity="center_vertical"
-        android:orientation="vertical">
-        <TextView
-            android:id="@+id/widget_timer_pomo_label"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="پومودورو"
-            android:textColor="#60A5FA"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-        <TextView
-            android:id="@+id/widget_timer_pomo_clock"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="۲۵:۰۰"
-            android:textColor="#FFFFFF"
-            android:textSize="30sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+        android:scaleType="fitXY"
+        android:contentDescription="ویجت زمان" />
     <TextView
-        android:id="@+id/widget_timer_pomo_btn"
-        android:layout_width="46dp"
-        android:layout_height="46dp"
-        android:layout_gravity="center_vertical"
+        android:id="@+id/widget_timer_edit"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="top|start"
+        android:layout_margin="8dp"
+        android:background="@drawable/widget_edit_bg"
+        android:gravity="center"
+        android:text="✎"
+        android:textColor="#93C5FD"
+        android:textSize="15sp"
+        android:textStyle="bold" />
+    <TextView
+        android:id="@+id/widget_timer_btn"
+        android:layout_width="52dp"
+        android:layout_height="52dp"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="14dp"
         android:background="@drawable/widget_chip_bg"
         android:gravity="center"
         android:text="▶"
         android:textColor="#FFFFFF"
-        android:textSize="17sp" />
-    <!-- Divider as an empty TextView: a plain <View> is not a
-         RemoteViews-supported widget view and makes the launcher
-         fail inflation ("Can't load widget"). -->
-    <TextView
-        android:layout_width="1dp"
-        android:layout_height="match_parent"
-        android:layout_marginStart="12dp"
-        android:layout_marginEnd="12dp"
-        android:background="#26324D" />
-    <LinearLayout
-        android:id="@+id/widget_timer_normal_side"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:gravity="center_vertical"
-        android:orientation="vertical">
-        <TextView
-            android:id="@+id/widget_timer_normal_label"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="تایمر"
-            android:textColor="#60A5FA"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-        <TextView
-            android:id="@+id/widget_timer_normal_clock"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="۰۰:۰۰"
-            android:textColor="#FFFFFF"
-            android:textSize="30sp"
-            android:textStyle="bold" />
-    </LinearLayout>
-    <TextView
-        android:id="@+id/widget_timer_normal_btn"
-        android:layout_width="46dp"
-        android:layout_height="46dp"
-        android:layout_gravity="center_vertical"
-        android:background="@drawable/widget_chip_bg"
-        android:gravity="center"
-        android:text="▶"
-        android:textColor="#FFFFFF"
-        android:textSize="17sp" />
-</LinearLayout>
+        android:textSize="18sp"
+        android:textStyle="bold" />
+</FrameLayout>

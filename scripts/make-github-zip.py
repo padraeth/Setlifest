@@ -1113,7 +1113,7 @@ def standalone_package_json() -> bytes:
     )
     package = {
         "name": "setlifest",
-        "version": "1.1.5",
+        "version": "1.1.6",
         "private": True,
         "description": "Setlifest — Personal Life OS (habits, goals, roadmap, trade journal, library, finance, Jalali calendar, timer, calculator, in-app AI).",
         "type": "module",
@@ -1297,6 +1297,10 @@ REQUIRED = [
     "android/app/src/main/java/cv/setlifest/app/TradeWidget.java",
     "android/app/src/main/java/cv/setlifest/app/TasksWidget.java",
     "android/app/src/main/java/cv/setlifest/app/TimerWidget.java",
+    "android/app/src/main/java/cv/setlifest/app/WidgetArt.java",
+    "android/app/src/main/java/cv/setlifest/app/WidgetConfigActivity.java",
+    "android/app/src/main/java/cv/setlifest/app/WidgetRefreshReceiver.java",
+    "android/app/src/main/res/drawable/widget_edit_bg.xml",
     "android/app/src/main/res/layout/widget_shortcut.xml",
     "android/app/src/main/res/layout/widget_trade.xml",
     "android/app/src/main/res/layout/widget_tasks.xml",
@@ -1337,6 +1341,7 @@ REQUIRED = [
 ]
 
 FORBIDDEN_PARTS = [
+    "README",
     "node_modules/",
     "app.db",
     ".harness/",

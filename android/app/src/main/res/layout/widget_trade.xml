@@ -1,106 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- RemoteViews-safe layout only: LinearLayout + TextView, every
-     attribute inline. A plain <View> divider (or a style= reference)
-     is NOT in RemoteViews' supported view list, so the launcher
-     fails to inflate the whole widget and shows "Can't load
-     widget" - that is what broke this widget and the timer one,
-     while the tasks/shortcut widgets (LinearLayout/TextView only)
-     rendered. Keep it that way: no plain View, no style=, no vector
-     android:src in any widget layout. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- RemoteViews-safe layout only: FrameLayout + ImageView + TextView.
+     The design itself is a bitmap drawn by WidgetArt (session clock
+     or economic calendar, one type per widget); the ✎ button opens
+     the widget's edit/settings to choose زمان or خبر. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_trade_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:orientation="vertical"
-    android:padding="14dp">
-    <TextView
-        android:id="@+id/widget_trade_title"
+    android:layout_height="match_parent">
+    <ImageView
+        android:id="@+id/widget_trade_image"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="سشن‌های ترید"
-        android:textColor="#FFFFFF"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:contentDescription="ویجت ترید" />
+    <TextView
+        android:id="@+id/widget_trade_edit"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_gravity="top|start"
+        android:layout_margin="8dp"
+        android:background="@drawable/widget_edit_bg"
+        android:gravity="center"
+        android:text="✎"
+        android:textColor="#93C5FD"
         android:textSize="15sp"
         android:textStyle="bold" />
-    <TextView
-        android:id="@+id/widget_trade_session_1"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#9CA3AF"
-        android:textSize="13sp"
-        android:textStyle="bold" />
-    <TextView
-        android:id="@+id/widget_trade_session_2"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#9CA3AF"
-        android:textSize="13sp"
-        android:textStyle="bold" />
-    <TextView
-        android:id="@+id/widget_trade_session_3"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#9CA3AF"
-        android:textSize="13sp"
-        android:textStyle="bold" />
-    <TextView
-        android:id="@+id/widget_trade_session_4"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#9CA3AF"
-        android:textSize="13sp"
-        android:textStyle="bold" />
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="8dp"
-        android:background="#26324D" />
-    <TextView
-        android:id="@+id/widget_trade_news_title"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="خبر مهم بعدی"
-        android:textColor="#60A5FA"
-        android:textSize="12sp"
-        android:textStyle="bold" />
-    <TextView
-        android:id="@+id/widget_trade_news_1"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#E5E7EB"
-        android:textSize="12sp" />
-    <TextView
-        android:id="@+id/widget_trade_news_2"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#E5E7EB"
-        android:textSize="12sp" />
-    <TextView
-        android:id="@+id/widget_trade_news_3"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="#E5E7EB"
-        android:textSize="12sp" />
-</LinearLayout>
+</FrameLayout>
