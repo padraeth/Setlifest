@@ -179,7 +179,7 @@ const CalculatorBox = lazy(() => import('./CalculatorBox'));
 // pomodoro/timer) stay in the project code only (client/src/Widgets.tsx)
 // at the user's request — no widgets box on Home and no entry in
 // Settings. He will ask for them again later; re-mount WidgetsPage then.
-// The app logo (the user's black sphere with the blue-purple ring):
+// The app logo (the user's silver sparkle mark, transparent):
 // transparent version for the dark UI (login + header);
 // the original square file and a 1024px dark app-icon version sit
 // beside it in client/src/assets for the Android/GitHub packaging.
@@ -12720,7 +12720,7 @@ function SetlifestCore() {
           className={`w-full max-w-sm rounded-[32px] p-7 sm:p-8 ${ui.cardStrong}`}
         >
           <div className="flex flex-col items-center text-center mb-7">
-            {/* The app logo: black sphere with the blue-purple ring */}
+            {/* The app logo: silver sparkle mark */}
             <img
               src={setlifestLogo}
               alt={t('لوگوی Setlifest', 'Setlifest logo')}
@@ -27222,7 +27222,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.1.4</span>
+        <span dir="ltr">1.1.5</span>
       </p>
     </div>
   );

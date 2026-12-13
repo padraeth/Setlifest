@@ -41,7 +41,10 @@
         android:text="▶"
         android:textColor="#FFFFFF"
         android:textSize="17sp" />
-    <View
+    <!-- Divider as an empty TextView: a plain <View> is not a
+         RemoteViews-supported widget view and makes the launcher
+         fail inflation ("Can't load widget"). -->
+    <TextView
         android:layout_width="1dp"
         android:layout_height="match_parent"
         android:layout_marginStart="12dp"

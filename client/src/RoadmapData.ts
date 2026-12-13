@@ -186,6 +186,30 @@ export const ROADMAP_NODE_TYPES = [
   }
 ];
 
+// Icon names a node may carry. The actual icon components live in
+// RoadmapWorkspace.tsx (NODE_ICONS there); this data module only
+// validates the stored name, so it keeps the plain name list —
+// referencing the component map here crashed the whole app with
+// "NODE_ICONS is not defined" whenever saved roadmaps normalized.
+export const ROADMAP_NODE_ICON_NAMES = [
+  'ListTodo',
+  'Repeat',
+  'StickyNote',
+  'Target',
+  'Trophy',
+  'BookOpen',
+  'Zap',
+  'Heart',
+  'Code',
+  'Coffee',
+  'Star',
+  'Compass',
+  'Wallet',
+  'Dumbbell',
+  'Brain',
+  'Globe'
+];
+
 const NODE_TYPE_IDS = ROADMAP_NODE_TYPES.map((x) => x.id);
 export const roadmapTypeMeta = (type) =>
   ROADMAP_NODE_TYPES.find((x) => x.id === type) || ROADMAP_NODE_TYPES[1];
@@ -303,7 +327,7 @@ function normalizeNode(raw, index) {
     type,
     title: cleanText(raw.title, 200),
     description: cleanText(raw.description, 2000),
-    icon: NODE_ICONS[raw.icon] ? raw.icon : meta.icon,
+    icon: ROADMAP_NODE_ICON_NAMES.includes(raw.icon) ? raw.icon : meta.icon,
     color: isHexColor(raw.color) ? raw.color : meta.color,
     status: STATUS_IDS.includes(raw.status) ? raw.status : 'todo',
     progress: clamp(Math.round(Number(raw.progress) || 0), 0, 100),
