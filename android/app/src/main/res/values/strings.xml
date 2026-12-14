@@ -9,7 +9,5 @@
     <string name="widget_trade_name">ترید Setlifest</string>
     <string name="widget_trade_desc">زمان (سشن‌های من) یا خبر (تقویم اقتصادی) — هر ویجت فقط یکی (۵×۴)</string>
     <string name="widget_tasks_name">کارهای روزانه Setlifest</string>
-    <string name="widget_tasks_desc">کارهای روزانه روی پس‌زمینه شفق؛ هفته و ماه را خودتان انتخاب می‌کنید (۲×۲)</string>
-    <string name="widget_timer_name">زمان Setlifest</string>
-    <string name="widget_timer_desc">پومودورو (با دایره) یا تایمر — هر ویجت فقط یکی (۴×۲)</string>
+    <string name="widget_tasks_desc">کارهای هفته‌ای که در برنامه انتخاب کرده‌اید، روی پس‌زمینه شفق (۲×۲)</string>
 </resources>

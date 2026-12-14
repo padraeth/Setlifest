@@ -15,13 +15,13 @@ import org.json.JSONObject;
 
 /**
  * Shared storage for the home-screen widgets. The web app pushes a small
- * JSON snapshot (tasks of the selected week, timer/pomodoro state, next
- * economic-news events) through SetlifestNativePlugin; the widget
- * providers render from it, so they keep working while the app is
- * closed. Taps that change something (tick a task, play/pause a timer)
- * are queued as pending actions and applied by the web app the next
- * time it opens; the snapshot is also flipped optimistically so the
- * widget reacts instantly.
+ * JSON snapshot (tasks of the week selected in Daily Tasks, trade
+ * sessions, next economic-news events) through SetlifestNativePlugin;
+ * the widget providers render from it, so they keep working while the
+ * app is closed. Taps that change something (tick a task) are queued
+ * as pending actions and applied by the web app the next time it
+ * opens; the snapshot is also flipped optimistically so the widget
+ * reacts instantly.
  */
 public final class WidgetData {
 
@@ -93,21 +93,12 @@ public final class WidgetData {
     }
 
     // Per-widget configuration (chosen in WidgetConfigActivity when
-    // the widget is placed, or later through its edit button / tap):
+    // the trade widget is placed, or later through its ✎ button):
     //   trade_type_<id>   "sessions" (زمان) or "news" (خبر)
-    //   timer_type_<id>   "pomodoro" or "timer"
-    //   tasks_period_<id> "w<month>-<week>", "m<month>" or "daily";
-    //                     absent = not chosen yet (title-only aurora)
+    // The Daily Tasks widget has no configuration: it follows the
+    // week selected in the app (snapshot "selectedTaskPeriod").
     static String tradeTypeKey(int widgetId) {
         return "trade_type_" + widgetId;
-    }
-
-    static String timerTypeKey(int widgetId) {
-        return "timer_type_" + widgetId;
-    }
-
-    static String tasksPeriodKey(int widgetId) {
-        return "tasks_period_" + widgetId;
     }
 
     static String configValue(
@@ -206,7 +197,6 @@ public final class WidgetData {
             ShortcutWidget.class,
             TradeWidget.class,
             TasksWidget.class,
-            TimerWidget.class,
         };
         for (Class<?> provider : providers) {
             int[] ids = manager.getAppWidgetIds(
@@ -231,6 +221,9 @@ public final class WidgetData {
         Intent intent = new Intent(context, MainActivity.class);
         intent.setAction(Intent.ACTION_VIEW);
         intent.putExtra("section", section);
+        intent.setData(
+            android.net.Uri.parse("setlifest://section/" + section)
+        );
         intent.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK |
             Intent.FLAG_ACTIVITY_CLEAR_TOP |

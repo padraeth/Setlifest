@@ -1,33 +1,33 @@
 // ویجت‌ها (Widgets): the home-screen widget modules for the app build
 // (Android packaging / GitHub).
 //
-// INSTALLED AS REAL ANDROID WIDGETS (v1.1.0, 2026-12-12): the four
-// widgets below now exist as native home-screen widgets in
+// INSTALLED AS REAL ANDROID WIDGETS: the three widgets below exist
+// as native home-screen widgets in
 // android/app/src/main/java/cv/setlifest/app/ (ShortcutWidget,
-// TradeWidget, TasksWidget, TimerWidget), fed by the snapshot the
-// web app pushes through SetlifestNativePlugin. This file stays the
-// in-app live preview / configuration page and is still NOT MOUNTED
-// IN THE UI (no widgets section on Home, no entry in Settings);
-// re-mount WidgetsPage if the user asks for in-app configuration.
+// TradeWidget, TasksWidget), fed by the snapshot the web app pushes
+// through SetlifestNativePlugin. This file stays the in-app live
+// preview / configuration page and is still NOT MOUNTED IN THE UI
+// (no widgets section on Home, no entry in Settings); re-mount
+// WidgetsPage if the user asks for in-app configuration. (The old
+// 4×2 pomodoro/timer widget was deleted in v1.1.8 at the user's
+// request; the in-app Timer/Pomodoro sections are untouched.)
 //
 //   1×1  shortcut — the app icon; the first tap asks which section it
 //        belongs to (e.g. ماشین حساب), then it carries that section's
 //        name and icon and a tap opens the section directly.
 //   5×4  trade (۵ افقی × ۴ عمودی) — ONE type per widget, chosen in its edit/config:
 //        «زمان» («سشن‌های من» with the circular session clock, live
-//        countdown, session colours and the same background as the
-//        ترید > زمان box) OR «خبر» (the economic calendar, like
-//        ترید > خبر) — never both in one widget. Countdowns are
-//        never negative: on the weekend the زمان type shows the
+//        countdown and session colours) OR «خبر» (the economic
+//        calendar, like ترید > خبر) — never both in one widget.
+//        Deep-violet scheme, always Persian (even when the app
+//        language is English), Vazirmatn text. Countdowns are never
+//        negative: on the weekend the زمان type shows the
 //        market-closed state with the countdown to Monday's open.
-//   2×2  tasks — aurora (شفق) background with only «کارهای روزانه»
-//        centred; tapping opens its settings to pick which week or
-//        month, then that period's daily tasks show automatically,
-//        tickable in place.
-//   4×2  timer — ONE type per widget, chosen in its edit/config:
-//        «پومودورو» (with the pomodoro progress circle, like the
-//        in-app pomodoro) OR «تایمر» (normal timer). Play/pause on
-//        the widget; a tap opens زمان on that mode.
+//   2×2  tasks — aurora (شفق) background; empty state is only the
+//        two centred lines "Daily" / "Tasks". NO configuration: it
+//        automatically follows the week selected in the app's Daily
+//        Tasks section and shows that week's tasks, tickable in
+//        place; tapping opens the app at that week's Daily Tasks.
 //
 // Widget choices persist in localStorage (`setlifest_widgets_v1`, so
 // they ride along in the complete backup like every setlifest_* key).
@@ -51,10 +51,8 @@ import {
   ListTodo,
   Newspaper,
   NotebookPen,
-  Pause,
   Pencil,
   Plane,
-  Play,
   RefreshCw,
   Route,
   Settings,
@@ -120,12 +118,10 @@ export const WIDGET_SECTIONS: WidgetSection[] = [
 // ------------------------------------------------------------ config
 
 type TradeWidgetView = 'sessions' | 'news';
-type TimerWidgetView = 'pomodoro' | 'timer';
 
 type WidgetConfig = {
   shortcutSection: string | null; // 1×1 target; null = not chosen yet
   tradeView: TradeWidgetView;
-  timerView: TimerWidgetView;
 };
 
 const WIDGETS_KEY = 'setlifest_widgets_v1';
@@ -133,8 +129,7 @@ const WIDGETS_KEY = 'setlifest_widgets_v1';
 function loadWidgetConfig(): WidgetConfig {
   const fallback: WidgetConfig = {
     shortcutSection: null,
-    tradeView: 'sessions',
-    timerView: 'pomodoro'
+    tradeView: 'sessions'
   };
   try {
     const parsed = JSON.parse(
@@ -149,8 +144,7 @@ function loadWidgetConfig(): WidgetConfig {
           : null,
       // Older saves could hold 'both'; a trade widget is now exactly
       // one type, so 'both' becomes زمان.
-      tradeView: parsed.tradeView === 'news' ? 'news' : 'sessions',
-      timerView: parsed.timerView === 'timer' ? 'timer' : 'pomodoro'
+      tradeView: parsed.tradeView === 'news' ? 'news' : 'sessions'
     };
   } catch {
     return fallback;
@@ -178,18 +172,6 @@ function countdownHms(targetMs: number, nowMs: number, isEn: boolean): string {
 }
 
 // Timer clock: MM:SS, or H:MM:SS past an hour.
-function timerClock(totalSec: number, isEn: boolean): string {
-  const total = Math.max(0, Math.ceil(totalSec));
-  const hours = Math.floor(total / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
-  const seconds = total % 60;
-  return digits(
-    hours > 0
-      ? `${hours}:${pad2(minutes)}:${pad2(seconds)}`
-      : `${pad2(minutes)}:${pad2(seconds)}`,
-    isEn
-  );
-}
 
 function Segmented<T extends string>({
   value,
@@ -1191,215 +1173,6 @@ function TasksWidget({
   );
 }
 
-// ------------------------------------------------------------ 4×2 timer
-
-export type WidgetTimerInfo = {
-  pomoPhase: 'focus' | 'break' | 'longBreak';
-  pomoRound: number;
-  pomoRounds: number;
-  pomoRemainingSec: number;
-  pomoDurationSec: number;
-  pomoRunning: boolean;
-  pomoFinished: boolean;
-  timerRemainingSec: number;
-  timerDurationSec: number;
-  timerRunning: boolean;
-  timerFinished: boolean;
-};
-
-function TimerHalf({
-  isEn,
-  title,
-  subtitle,
-  clock,
-  progress,
-  running,
-  finished,
-  onOpen,
-  onToggle
-}: {
-  isEn: boolean;
-  title: string;
-  subtitle: string;
-  clock: string;
-  progress: number; // 0..1 remaining
-  running: boolean;
-  finished: boolean;
-  onOpen: () => void;
-  onToggle: () => void;
-}) {
-  const t = (fa: string, en: string) => (isEn ? en : fa);
-  const ringR = 52;
-  const ringC = 2 * Math.PI * ringR;
-  const fraction = Math.max(0, Math.min(1, progress));
-  const accent = finished ? '#22C55E' : '#3B82F6';
-  const headAngle = ((-90 + (1 - fraction) * 360) * Math.PI) / 180;
-  return (
-    <div className="flex-1 min-w-0 flex flex-col items-center justify-center gap-1.5 px-2 py-1">
-      <button
-        type="button"
-        onClick={onOpen}
-        aria-label={t(`${title} — باز کردن زمان`, `${title} — open Time`)}
-        className="flex flex-col items-center gap-1 active:scale-[0.98] transition"
-      >
-        <span className="flex items-center gap-1.5">
-          <Timer className="w-3.5 h-3.5 text-[#60A5FA]" aria-hidden="true" />
-          <span className="text-[12px] font-black text-white">{title}</span>
-        </span>
-        {/* The pomodoro/timer progress circle, same design as the
-            in-app ring: thin arc on a faint track, quiet ticks, a dot
-            at the arc's head, the clock in the middle. */}
-        <span className="relative block w-[118px] h-[118px]">
-          <svg viewBox="0 0 120 120" className="block w-full h-full" aria-hidden="true">
-            <circle cx="60" cy="60" r="48" fill="#0A0D13" stroke="rgba(255,255,255,0.06)" />
-            {Array.from({ length: 12 }, (_, i) => {
-              const a = ((i * 30 - 90) * Math.PI) / 180;
-              return (
-                <line
-                  key={i}
-                  x1={60 + 40 * Math.cos(a)}
-                  y1={60 + 40 * Math.sin(a)}
-                  x2={60 + 44 * Math.cos(a)}
-                  y2={60 + 44 * Math.sin(a)}
-                  stroke="rgba(255,255,255,0.16)"
-                  strokeWidth="1.2"
-                  strokeLinecap="round"
-                />
-              );
-            })}
-            <circle cx="60" cy="60" r={ringR} fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="5" />
-            <circle
-              cx="60"
-              cy="60"
-              r={ringR}
-              fill="none"
-              stroke={accent}
-              strokeWidth="5"
-              strokeLinecap="round"
-              strokeDasharray={ringC}
-              strokeDashoffset={ringC * (1 - fraction)}
-              transform="rotate(-90 60 60)"
-              style={{ transition: 'stroke-dashoffset 0.3s linear' }}
-            />
-            {fraction > 0.001 && fraction < 0.999 && (
-              <circle
-                cx={60 + ringR * Math.cos(headAngle)}
-                cy={60 + ringR * Math.sin(headAngle)}
-                r="3.2"
-                fill="#FFFFFF"
-                stroke={accent}
-                strokeWidth="2"
-              />
-            )}
-          </svg>
-          <span className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 px-4 text-center">
-            <span
-              dir="ltr"
-              className={`text-[21px] font-black tabular-nums leading-none ${
-                finished ? 'text-emerald-300' : 'text-white'
-              }`}
-            >
-              {clock}
-            </span>
-            <span className="text-[9px] font-bold text-white/50 leading-tight">
-              {subtitle}
-            </span>
-          </span>
-        </span>
-      </button>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-label={
-          running
-            ? t(`توقف ${title}`, `Pause ${title}`)
-            : t(`شروع ${title}`, `Start ${title}`)
-        }
-        className="mt-0.5 w-10 h-10 rounded-full bg-[#1D4ED8] border border-[#3B82F6]/60 shadow-lg shadow-[#1D4ED8]/35 flex items-center justify-center text-white active:scale-95 transition"
-      >
-        {running ? (
-          <Pause className="w-4.5 h-4.5" aria-hidden="true" />
-        ) : (
-          <Play className="w-4.5 h-4.5" aria-hidden="true" />
-        )}
-      </button>
-    </div>
-  );
-}
-
-function TimerWidget({
-  isEn,
-  info,
-  view,
-  onOpenMode,
-  onTogglePomodoro,
-  onToggleTimer
-}: {
-  isEn: boolean;
-  info: WidgetTimerInfo;
-  view: TimerWidgetView;
-  onOpenMode: (mode: 'pomodoro' | 'normal') => void;
-  onTogglePomodoro: () => void;
-  onToggleTimer: () => void;
-}) {
-  const t = (fa: string, en: string) => (isEn ? en : fa);
-  const phaseLabel =
-    info.pomoPhase === 'break'
-      ? t('استراحت کوتاه', 'Short break')
-      : info.pomoPhase === 'longBreak'
-        ? t('استراحت بلند', 'Long break')
-        : t('تمرکز', 'Focus');
-  const pomoSubtitle = info.pomoFinished
-    ? t('تمام شد', 'Finished')
-    : `${phaseLabel} · ${t('دور', 'Round')} ${digits(
-        `${info.pomoRound}/${info.pomoRounds}`,
-        isEn
-      )}${info.pomoRunning ? '' : ` · ${t('متوقف', 'Paused')}`}`;
-  const timerSubtitle = info.timerFinished
-    ? t('تمام شد', 'Finished')
-    : info.timerRunning
-      ? t('در حال اجرا', 'Running')
-      : t('آماده', 'Ready');
-
-  return (
-    <div className="w-full max-w-[300px] rounded-[26px] bg-gradient-to-b from-[#0D1526] to-[#0A0E17] border border-white/[0.12] shadow-[0_18px_40px_rgba(0,0,0,0.6)] px-3 py-3 flex items-stretch">
-      {view === 'pomodoro' ? (
-        <TimerHalf
-          isEn={isEn}
-          title={t('پومودورو', 'Pomodoro')}
-          subtitle={pomoSubtitle}
-          clock={timerClock(info.pomoRemainingSec, isEn)}
-          progress={
-            info.pomoDurationSec > 0
-              ? info.pomoRemainingSec / info.pomoDurationSec
-              : 0
-          }
-          running={info.pomoRunning}
-          finished={info.pomoFinished}
-          onOpen={() => onOpenMode('pomodoro')}
-          onToggle={onTogglePomodoro}
-        />
-      ) : (
-        <TimerHalf
-          isEn={isEn}
-          title={t('تایمر', 'Timer')}
-          subtitle={timerSubtitle}
-          clock={timerClock(info.timerRemainingSec, isEn)}
-          progress={
-            info.timerDurationSec > 0
-              ? info.timerRemainingSec / info.timerDurationSec
-              : 0
-          }
-          running={info.timerRunning}
-          finished={info.timerFinished}
-          onOpen={() => onOpenMode('normal')}
-          onToggle={onToggleTimer}
-        />
-      )}
-    </div>
-  );
-}
-
 // ------------------------------------------------------------ widgets page
 
 export default function WidgetsPage({
@@ -1410,11 +1183,7 @@ export default function WidgetsPage({
   taskRangeLabel,
   taskDays,
   onSelectTaskWeek,
-  onToggleTaskItem,
-  timerInfo,
-  onOpenTimerMode,
-  onTogglePomodoro,
-  onToggleTimer
+  onToggleTaskItem
 }: {
   isEn: boolean;
   onNavigate: (sectionId: string) => void;
@@ -1424,10 +1193,6 @@ export default function WidgetsPage({
   taskDays: WidgetTaskDay[];
   onSelectTaskWeek: (month: number | null, week: number | null) => void;
   onToggleTaskItem: (item: WidgetTaskItem) => void;
-  timerInfo: WidgetTimerInfo;
-  onOpenTimerMode: (mode: 'pomodoro' | 'normal') => void;
-  onTogglePomodoro: () => void;
-  onToggleTimer: () => void;
 }) {
   const t = (fa: string, en: string) => (isEn ? en : fa);
   const [config, setConfig] = useState<WidgetConfig>(loadWidgetConfig);
@@ -1648,42 +1413,6 @@ export default function WidgetsPage({
           configured={tasksConfigured}
           onOpenSettings={() => setTasksSettingsOpen(true)}
           onToggleItem={onToggleTaskItem}
-        />
-      </WidgetBlock>
-
-      <WidgetBlock
-        title={t('ویجت زمان', 'Time Widget')}
-        size="4×2"
-        isEn={isEn}
-        config={
-          <div className="space-y-2.5">
-            <Segmented
-              ariaLabel={t('نمایش ویجت تایمر', 'Timer widget view')}
-              value={config.timerView}
-              onChange={(timerView) =>
-                setConfig((prev) => ({ ...prev, timerView }))
-              }
-              options={[
-                { id: 'pomodoro', label: t('پومودورو', 'Pomodoro') },
-                { id: 'timer', label: t('تایمر', 'Timer') }
-              ]}
-            />
-            <p className="text-[11px] font-bold text-white/50 leading-relaxed">
-              {t(
-                'هر ویجت زمان فقط یکی است: تایمر یا پومودورو (با دایرهٔ پومودورو). شروع و توقف از روی خود ویجت، و با زدن روی ویجت بخش زمان باز می‌شود.',
-                'Each time widget is exactly one: Timer or Pomodoro (with the pomodoro circle). Start and pause from the widget itself; tap it to open Time.'
-              )}
-            </p>
-          </div>
-        }
-      >
-        <TimerWidget
-          isEn={isEn}
-          info={timerInfo}
-          view={config.timerView}
-          onOpenMode={onOpenTimerMode}
-          onTogglePomodoro={onTogglePomodoro}
-          onToggleTimer={onToggleTimer}
         />
       </WidgetBlock>
 

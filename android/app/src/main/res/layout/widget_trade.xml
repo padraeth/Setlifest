@@ -22,7 +22,7 @@
         android:background="@drawable/widget_edit_bg"
         android:gravity="center"
         android:text="✎"
-        android:textColor="#93C5FD"
+        android:textColor="#C4B5FD"
         android:textSize="15sp"
         android:textStyle="bold" />
 </FrameLayout>

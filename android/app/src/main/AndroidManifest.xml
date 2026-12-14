@@ -34,8 +34,8 @@
 
         </activity>
 
-        <!-- Home-screen widgets (1x1 shortcut, 5x3 trade — زمان or
-             خبر, 2x2 کارهای روزانه, 4x2 pomodoro or timer). -->
+        <!-- Home-screen widgets (1x1 shortcut, 5x4 trade — زمان or
+             خبر, 2x2 Daily Tasks). -->
         <activity
             android:name=".ShortcutConfigActivity"
             android:exported="true"
@@ -46,9 +46,9 @@
             </intent-filter>
         </activity>
 
-        <!-- Edit/settings for the trade (زمان/خبر), timer
-             (پومودورو/تایمر) and tasks (week/month) widgets: shown
-             on placement and from each widget's edit button/tap. -->
+        <!-- Edit/settings for the trade widget (زمان/خبر): shown on
+             placement and from its ✎ button. The Daily Tasks widget
+             has no settings; it follows the app's selected week. -->
         <activity
             android:name=".WidgetConfigActivity"
             android:exported="true"
@@ -111,21 +111,6 @@
                 android:resource="@xml/widget_tasks_info" />
         </receiver>
 
-        <receiver
-            android:name=".TimerWidget"
-            android:exported="true"
-            android:label="@string/widget_timer_name">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="cv.setlifest.app.WIDGET_TOGGLE_POMODORO" />
-                <action android:name="cv.setlifest.app.WIDGET_TOGGLE_TIMER" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_timer_info" />
-        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

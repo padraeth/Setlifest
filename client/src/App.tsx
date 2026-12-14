@@ -10382,9 +10382,11 @@ function SetlifestCore() {
 
   // ---- Home-screen widgets (Android app) ----
   const [widgetNewsTick, setWidgetNewsTick] = useState(0);
-  // Push a small snapshot (selected week's daily tasks, pomodoro +
-  // normal timer, next important news) to the native shell whenever
-  // it changes; the widgets render from it while the app is closed.
+  // Push a small snapshot (the Daily Tasks week currently selected
+  // in the app, trade sessions, next important news) to the native
+  // shell whenever it changes; the widgets render from it while the
+  // app is closed. The Daily Tasks widget follows the selected week
+  // automatically — selecting a week here re-points the widget.
   useEffect(() => {
     const native = nativePlugin();
     if (!native) return undefined;
@@ -10587,12 +10589,6 @@ function SetlifestCore() {
         } catch {
           tradeSessions = null;
         }
-        const phaseLabel =
-          timerState.pomoPhase === 'break'
-            ? t('استراحت کوتاه', 'Short break')
-            : timerState.pomoPhase === 'longBreak'
-            ? t('استراحت بلند', 'Long break')
-            : t('تمرکز', 'Focus');
         const snapshot = {
           isEn,
           updatedAt: Date.now(),
@@ -10607,27 +10603,12 @@ function SetlifestCore() {
             items: items.slice(0, 30)
           },
           taskPeriods,
+          // The week selected in Daily Tasks right now; the widget
+          // renders exactly this period and deep-links back to it.
+          selectedTaskPeriod: hasWeek
+            ? `w${taskWeekMonth}-${taskWeekNum}`
+            : 'daily',
           tradeSessions,
-          timer: {
-            pomo: {
-              phase: timerState.pomoPhase,
-              phaseLabel,
-              finished: Boolean(timerState.pomoFinished),
-              round: timerState.pomoRound,
-              rounds: timerState.pomoSettings?.rounds || 4,
-              running: Boolean(timerState.pomoRunning),
-              endAt: timerState.pomoEndAt || 0,
-              remainingSec: Math.round(pomoRemainingSec),
-              durationSec: timerState.pomoDurationSec
-            },
-            normal: {
-              finished: Boolean(timerState.finished),
-              running: Boolean(timerState.running),
-              endAt: timerState.endAt || 0,
-              remainingSec: Math.round(timerRemainingSec),
-              durationSec: timerState.durationSec
-            }
-          },
           news,
           newsFilters
         };
@@ -10640,7 +10621,7 @@ function SetlifestCore() {
     }, 500);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, timerState, taskWeekMonth, taskWeekNum, isEn, widgetNewsTick]);
+  }, [data, taskWeekMonth, taskWeekNum, isEn, widgetNewsTick]);
 
   // Changing the خبر filters (or a fresh calendar landing) inside the
   // app must reach the news widget at once, not on the next unrelated
@@ -10655,8 +10636,8 @@ function SetlifestCore() {
     };
   }, []);
 
-  // Widget taps queued while the app was closed (tick a task,
-  // play/pause a timer) plus the section a widget asked to open.
+  // Widget taps queued while the app was closed (tick a task)
+  // plus the section a widget asked to open.
   const applyWidgetPendingActions = async () => {
     const native = nativePlugin();
     if (!native) return;
@@ -10684,97 +10665,6 @@ function SetlifestCore() {
                 return { ...g, done: !g.done };
               })
             }));
-          } else if (action?.type === 'togglePomodoro') {
-            handleStartPausePomodoro();
-          } else if (action?.type === 'toggleTimer') {
-            handleStartPauseCountdown();
-          } else if (
-            action?.type === 'setTimer' ||
-            action?.type === 'setPomodoro'
-          ) {
-            const pomo = action.type === 'setPomodoro';
-            const endAt =
-              typeof action.endAt === 'number' && action.endAt > 0
-                ? action.endAt
-                : null;
-            const remainingSec = Math.max(
-              0,
-              Math.round(Number(action.remainingSec) || 0)
-            );
-            const durationSec = Math.max(
-              1,
-              Math.round(Number(action.durationSec) || 0) || remainingSec
-            );
-            const now = Date.now();
-            setTimerNow(now);
-            setTimerState((prev) => {
-              if (!pomo) {
-                if (action.running && endAt && endAt > now) {
-                  return {
-                    ...prev,
-                    durationSec: Math.max(prev.durationSec, durationSec),
-                    running: true,
-                    finished: false,
-                    remainingSec,
-                    endAt
-                  };
-                }
-                if (action.running) {
-                  // Ran to the end while the app was closed.
-                  return {
-                    ...prev,
-                    running: false,
-                    endAt: null,
-                    remainingSec: 0,
-                    finished: true
-                  };
-                }
-                return {
-                  ...prev,
-                  running: false,
-                  endAt: null,
-                  finished: false,
-                  remainingSec
-                };
-              }
-              if (action.running && endAt && endAt > now) {
-                return {
-                  ...prev,
-                  pomoRunning: true,
-                  pomoFinished: false,
-                  pomoRemainingSec: remainingSec,
-                  pomoEndAt: endAt
-                };
-              }
-              if (action.running) {
-                // The phase finished while the app was closed: log it
-                // once for the report, like a phase ending on load.
-                const alreadyLogged = prev.pomoHistory.some(
-                  (x) => x.id === `${prev.pomoPhase}:${endAt}`
-                );
-                return {
-                  ...prev,
-                  pomoHistory: alreadyLogged
-                    ? prev.pomoHistory
-                    : appendPomoSession(prev.pomoHistory, prev, endAt),
-                  pomoCompleted:
-                    !alreadyLogged && prev.pomoPhase === 'focus'
-                      ? prev.pomoCompleted + 1
-                      : prev.pomoCompleted,
-                  pomoRunning: false,
-                  pomoEndAt: null,
-                  pomoRemainingSec: 0,
-                  pomoFinished: true
-                };
-              }
-              return {
-                ...prev,
-                pomoRunning: false,
-                pomoEndAt: null,
-                pomoFinished: false,
-                pomoRemainingSec: remainingSec
-              };
-            });
           }
         }
       }
@@ -27532,7 +27422,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.1.7</span>
+        <span dir="ltr">1.1.8</span>
       </p>
     </div>
   );
