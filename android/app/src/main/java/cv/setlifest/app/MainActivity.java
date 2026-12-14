@@ -74,7 +74,17 @@ public class MainActivity extends BridgeActivity {
     private void handleIntent(Intent intent) {
         if (intent == null) return;
         Uri data = intent.getData();
-        if (data != null && "cv.setlifest.app".equals(data.getScheme())) {
+        String scheme = data != null ? data.getScheme() : null;
+        // Google sign-in returns: the legacy cv.setlifest.app://
+        // bounce, or the authorization-code return on the Android
+        // OAuth client's reversed-client-ID scheme
+        // (com.googleusercontent.apps.<id>:/oauth2redirect).
+        if (
+            data != null &&
+            ("cv.setlifest.app".equals(scheme) ||
+                (scheme != null &&
+                    scheme.startsWith("com.googleusercontent.apps.")))
+        ) {
             // Kept in prefs too: on a cold start the web app is not
             // listening yet, so it picks the return up when it mounts.
             WidgetData.prefs(this)

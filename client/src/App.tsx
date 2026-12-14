@@ -3081,9 +3081,31 @@ function HabitFormModal({
 // Google refuses the sign-in window.
 const GOOGLE_CLIENT_ID =
   '297105242817-3ngqrg99am0at9tpv51cscj6sgr992n6.apps.googleusercontent.com';
+// Android app only: the Android OAuth client (same Google Cloud
+// project, package cv.setlifest.app + the release signing SHA-1).
+// With it, the app signs in ONCE through the authorization-code +
+// PKCE flow with offline access and keeps a refresh token on this
+// device, so the connection renews itself silently forever — no
+// hourly reconnect tap. The web client above cannot do this: its
+// token exchange requires a client secret, which must never ship in
+// this public code. CONFIG: after creating the Android client in
+// Google Cloud Console, paste its client ID here AND put the same
+// ID into the reversed-scheme intent-filter in
+// android/app/src/main/AndroidManifest.xml
+// (com.googleusercontent.apps.<id-without-.apps.googleusercontent.com>).
+// While this is empty the app falls back to the old browser token
+// flow, whose token expires after ~1 hour.
+const GOOGLE_ANDROID_CLIENT_ID =
+  '297105242817-3ug0khkc2npu5r8md20ags0sq4rpcl9s.apps.googleusercontent.com';
 const GOOGLE_ACCOUNTS_KEY = 'setlifest_google_accounts_v1';
 const GOOGLE_CLIENT_ID_KEY = 'setlifest_google_client_id_v1';
 const GOOGLE_SESSION_KEY = 'setlifest_google_session_v1';
+// The Android refresh token ({ email, refreshToken }): device-local
+// only, excluded from every backup exactly like the access token.
+const GOOGLE_REFRESH_KEY = 'setlifest_google_refresh_v1';
+// One in-flight PKCE sign-in ({ verifier, state }); localStorage so
+// it survives the app process being killed while the browser is open.
+const GOOGLE_PKCE_KEY = 'setlifest_google_pkce_v1';
 // When this device's data last changed (ms epoch). Device-local sync
 // bookkeeping for last-write-wins; excluded from the backup like the
 // account list and the token.
@@ -3119,10 +3141,11 @@ function loadGoogleClientId() {
 
 // The access token is kept on this device (localStorage, excluded
 // from every backup) so closing and reopening the app or website
-// keeps the account connected and syncing until the token itself
-// expires (~1 hour, Google's limit for this sign-in type). Once it
-// expires the account stays listed as connected and one tap (or, on
-// the website, a silent refresh) reconnects it.
+// keeps the account connected and syncing. Access tokens live ~1
+// hour, but they renew silently — on the website through Google
+// Identity Services while the browser's Google session is alive, in
+// the Android app through the stored refresh token — so connecting
+// once is enough and the account simply stays connected.
 function loadGoogleSession() {
   for (const store of [localStorage, sessionStorage]) {
     try {
@@ -3141,6 +3164,81 @@ function loadGoogleSession() {
     }
   }
   return null;
+}
+
+function loadGoogleRefresh() {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(GOOGLE_REFRESH_KEY) || 'null'
+    );
+    if (
+      parsed &&
+      typeof parsed.email === 'string' &&
+      typeof parsed.refreshToken === 'string' &&
+      parsed.refreshToken
+    ) {
+      return parsed;
+    }
+  } catch {
+    /* no stored refresh token */
+  }
+  return null;
+}
+
+function saveGoogleRefresh(email, refreshToken) {
+  try {
+    localStorage.setItem(
+      GOOGLE_REFRESH_KEY,
+      JSON.stringify({ email, refreshToken })
+    );
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function clearGoogleRefresh() {
+  try {
+    localStorage.removeItem(GOOGLE_REFRESH_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+// PKCE helpers for the Android authorization-code flow.
+function googleBase64Url(bytes) {
+  let binary = '';
+  bytes.forEach((b) => {
+    binary += String.fromCharCode(b);
+  });
+  return btoa(binary)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+function googleRandomToken(byteCount = 32) {
+  const bytes = new Uint8Array(byteCount);
+  crypto.getRandomValues(bytes);
+  return googleBase64Url(bytes);
+}
+
+async function googlePkceChallenge(verifier) {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(verifier)
+  );
+  return googleBase64Url(new Uint8Array(digest));
+}
+
+// The redirect Google accepts for an Android OAuth client: the
+// client ID reversed, as a private-use scheme. AndroidManifest.xml
+// declares the matching intent-filter so the browser returns here.
+function googleAndroidRedirectUri() {
+  const id = GOOGLE_ANDROID_CLIENT_ID.replace(
+    /\.apps\.googleusercontent\.com$/,
+    ''
+  );
+  return `com.googleusercontent.apps.${id}:/oauth2redirect`;
 }
 
 function saveGoogleSession(session) {
@@ -3265,6 +3363,9 @@ const BACKUP_EXCLUDED_STORAGE_KEYS = [
   GOOGLE_ACCOUNTS_KEY,
   GOOGLE_CLIENT_ID_KEY,
   GOOGLE_SESSION_KEY,
+  GOOGLE_REFRESH_KEY,
+  GOOGLE_PKCE_KEY,
+  GOOGLE_OAUTH_STATE_KEY,
   GOOGLE_LOCAL_CHANGED_KEY
 ];
 // Refetchable caches: included in the payload, but a refresh of one
@@ -4660,6 +4761,12 @@ function SetlifestCore() {
   const [googleSession, setGoogleSession] = useState(() =>
     loadGoogleSession()
   );
+  // Which account holds a stored refresh token (Android): that
+  // account renews silently forever, so Settings shows it simply as
+  // connected, with no reconnect prompt.
+  const [googleRefreshEmail, setGoogleRefreshEmail] = useState(
+    () => loadGoogleRefresh()?.email || ''
+  );
   const [googleBusy, setGoogleBusy] = useState(''); // '' | 'connect' | 'save' | 'restore'
   const [googleMsg, setGoogleMsg] = useState('');
   const [googleError, setGoogleError] = useState('');
@@ -4680,7 +4787,8 @@ function SetlifestCore() {
     extraFingerprint: '',
     timer: null,
     lastCheckAt: 0,
-    silentRefreshTriedFor: ''
+    lastRenewTryAt: 0,
+    renewing: null
   });
   // AI assistant states (config + chat persist in their own localStorage keys)
   const [aiConfig, setAiConfig] = useState(() => loadAiConfig());
@@ -9480,9 +9588,9 @@ function SetlifestCore() {
       googleSyncRef.current.timer = null;
     }
     setGoogleAutoStatus('');
-    // The account itself stays listed as connected; only the expired
-    // token goes, so one tap (or a silent website refresh) resumes
-    // syncing with the same account.
+    // The account itself stays listed as connected and the refresh
+    // token (Android) is kept, so the next silent renewal resumes
+    // syncing with the same account without any tap.
     try {
       localStorage.removeItem(GOOGLE_SESSION_KEY);
     } catch {
@@ -9505,7 +9613,7 @@ function SetlifestCore() {
   const finishGoogleConnect = async (
     accessToken,
     expiresInSec,
-    { silent = false } = {}
+    { silent = false, refreshToken = '' } = {}
   ) => {
     const profileRes = await fetch(
       'https://openidconnect.googleapis.com/v1/userinfo',
@@ -9521,6 +9629,10 @@ function SetlifestCore() {
     };
     setGoogleSession(session);
     saveGoogleSession(session);
+    if (refreshToken) {
+      saveGoogleRefresh(profile.email, refreshToken);
+      setGoogleRefreshEmail(profile.email);
+    }
     const existing = loadGoogleAccounts();
     const others = existing.filter((a) => a.email !== profile.email);
     const previous = existing.find((a) => a.email === profile.email);
@@ -9553,12 +9665,52 @@ function SetlifestCore() {
   };
 
   // The Android app returns from the system-browser sign-in through
-  // the cv.setlifest.app://oauth2redirect deep link, token in the
-  // fragment (see client/public/oauth-callback.html).
+  // a deep link: with the Android OAuth client configured, Google
+  // returns an authorization code on the reversed-client-ID scheme
+  // and the app exchanges it (PKCE verifier, no secret) for an
+  // access token plus the refresh token that keeps it connected
+  // forever; the legacy fallback returns the access token itself in
+  // the fragment (see client/public/oauth-callback.html).
   const handleGoogleAuthReturn = async (url) => {
     try {
-      const hash = String(url || '').split('#')[1] || '';
-      const params = new URLSearchParams(hash);
+      const text = String(url || '');
+      const query = text.split('?')[1]?.split('#')[0] || '';
+      const hash = text.split('#')[1] || '';
+      const params = new URLSearchParams(query || hash);
+      if (params.get('error')) throw new Error(params.get('error'));
+      const code = params.get('code');
+      if (code) {
+        let pkce = null;
+        try {
+          pkce = JSON.parse(localStorage.getItem(GOOGLE_PKCE_KEY) || 'null');
+          localStorage.removeItem(GOOGLE_PKCE_KEY);
+        } catch {
+          /* ignore */
+        }
+        if (!pkce?.verifier || params.get('state') !== pkce.state) {
+          throw new Error('state-mismatch');
+        }
+        setGoogleBusy('connect');
+        const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: GOOGLE_ANDROID_CLIENT_ID,
+            code,
+            code_verifier: pkce.verifier,
+            grant_type: 'authorization_code',
+            redirect_uri: googleAndroidRedirectUri()
+          })
+        });
+        const tokens = await tokenRes.json().catch(() => ({}));
+        if (!tokenRes.ok || !tokens.access_token) {
+          throw new Error(tokens.error || 'token-exchange-failed');
+        }
+        await finishGoogleConnect(tokens.access_token, tokens.expires_in, {
+          refreshToken: tokens.refresh_token || ''
+        });
+        return;
+      }
       const accessToken = params.get('access_token');
       if (!accessToken) throw new Error('no-token');
       let expectedState = '';
@@ -9618,6 +9770,54 @@ function SetlifestCore() {
     setGoogleError('');
     setGoogleMsg('');
     const native = nativePlugin();
+    if (native && validGoogleClientId(GOOGLE_ANDROID_CLIENT_ID)) {
+      // One-time sign-in that stays connected: authorization code +
+      // PKCE + offline access, so Google issues a refresh token the
+      // app renews silently from then on (see renewGoogleSession).
+      try {
+        const verifier = googleRandomToken(32);
+        const state = googleRandomToken(16);
+        const challenge = await googlePkceChallenge(verifier);
+        try {
+          localStorage.setItem(
+            GOOGLE_PKCE_KEY,
+            JSON.stringify({ verifier, state })
+          );
+        } catch {
+          /* ignore */
+        }
+        const authUrl =
+          'https://accounts.google.com/o/oauth2/v2/auth' +
+          `?client_id=${encodeURIComponent(GOOGLE_ANDROID_CLIENT_ID)}` +
+          `&redirect_uri=${encodeURIComponent(googleAndroidRedirectUri())}` +
+          '&response_type=code' +
+          `&scope=${encodeURIComponent(GOOGLE_SCOPES)}` +
+          `&code_challenge=${encodeURIComponent(challenge)}` +
+          '&code_challenge_method=S256' +
+          '&access_type=offline' +
+          '&include_granted_scopes=true' +
+          '&prompt=consent' +
+          (hintEmail
+            ? `&login_hint=${encodeURIComponent(hintEmail)}`
+            : '') +
+          `&state=${encodeURIComponent(state)}`;
+        await native.openExternal({ url: authUrl });
+        setGoogleMsg(
+          t(
+            'پنجرهٔ ورود گوگل در مرورگر باز شد؛ حساب را انتخاب کنید و دسترسی را بدهید تا خودکار به برنامه برگردید. این اتصال فقط یک بار انجام می‌شود و بعد از آن همیشه وصل می‌ماند.',
+            'The Google sign-in opened in your browser; pick the account and allow access to return to the app automatically. This is a one-time connection — it stays connected after that.'
+          )
+        );
+      } catch {
+        setGoogleError(
+          t(
+            'مرورگر برای ورود گوگل باز نشد. دوباره تلاش کنید.',
+            'The browser could not open for Google sign-in. Try again.'
+          )
+        );
+      }
+      return;
+    }
     if (native) {
       const state = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
@@ -9688,51 +9888,95 @@ function SetlifestCore() {
     }
   };
 
-  // Website only: when the token has expired but the account is
-  // known, try to renew it without any tap (Google Identity Services
-  // with no prompt — it succeeds while the browser is still signed
-  // in to that Google account and consent stands). The Android app
-  // cannot do this silently (sign-in must go through the system
-  // browser), so there the account stays listed as connected and one
-  // tap on «وصل کردن دوباره» resumes syncing. A failed silent try
-  // changes nothing and is not retried until the next open.
-  const trySilentGoogleRefresh = async (email) => {
+  // Silent renewal — the reason connecting once is enough. When the
+  // ~1-hour access token expires (or is about to), a fresh one is
+  // fetched with no tap and no window: in the Android app from the
+  // stored refresh token, on the website through Google Identity
+  // Services with no prompt while the browser's Google session is
+  // alive and consent stands. Called on open, on return to the
+  // foreground, back online, shortly before expiry, and after a 401
+  // from Drive. A short cooldown stops retry storms; a network
+  // failure changes nothing and the next trigger tries again. Only a
+  // real revocation (invalid_grant: consent withdrawn, password
+  // changed, token revoked) drops the refresh token and lets
+  // Settings ask for one reconnect.
+  const renewGoogleSession = async (email, { force = false } = {}) => {
     const sync = googleSyncRef.current;
-    if (!email || nativePlugin()) return false;
-    if (sync.silentRefreshTriedFor === email) return false;
-    sync.silentRefreshTriedFor = email;
-    const clientId = (loadGoogleClientId() || googleClientId).trim();
-    if (!validGoogleClientId(clientId)) return false;
-    try {
-      const google = await loadGoogleIdentity();
-      const tokenResponse = await Promise.race([
-        new Promise((resolve, reject) => {
-          const client = google.accounts.oauth2.initTokenClient({
-            client_id: clientId,
-            scope: GOOGLE_SCOPES,
-            hint: email,
-            callback: (resp) =>
-              resp?.access_token
-                ? resolve(resp)
-                : reject(new Error(resp?.error || 'no-token')),
-            error_callback: (err) =>
-              reject(new Error(err?.type || 'sign-in-closed'))
+    if (!email) return false;
+    if (sync.renewing) return sync.renewing;
+    if (!force && Date.now() - sync.lastRenewTryAt < 20000) return false;
+    sync.lastRenewTryAt = Date.now();
+    const attempt = (async () => {
+      try {
+        if (nativePlugin()) {
+          const stored = loadGoogleRefresh();
+          if (!stored || stored.email !== email) return false;
+          const tokenRes = await fetch(
+            'https://oauth2.googleapis.com/token',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded'
+              },
+              body: new URLSearchParams({
+                client_id: GOOGLE_ANDROID_CLIENT_ID,
+                refresh_token: stored.refreshToken,
+                grant_type: 'refresh_token'
+              })
+            }
+          );
+          const tokens = await tokenRes.json().catch(() => ({}));
+          if (!tokenRes.ok || !tokens.access_token) {
+            if (tokens.error === 'invalid_grant') {
+              clearGoogleRefresh();
+              setGoogleRefreshEmail('');
+              clearGoogleSession();
+            }
+            return false;
+          }
+          await finishGoogleConnect(tokens.access_token, tokens.expires_in, {
+            silent: true,
+            // Google may rotate the refresh token; keep the newest.
+            refreshToken: tokens.refresh_token || stored.refreshToken
           });
-          client.requestAccessToken({ prompt: '' });
-        }),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('silent-timeout')), 10000)
-        )
-      ]);
-      await finishGoogleConnect(
-        tokenResponse.access_token,
-        tokenResponse.expires_in,
-        { silent: true }
-      );
-      return true;
-    } catch {
-      return false;
-    }
+          return true;
+        }
+        const clientId = (loadGoogleClientId() || googleClientId).trim();
+        if (!validGoogleClientId(clientId)) return false;
+        const google = await loadGoogleIdentity();
+        const tokenResponse = await Promise.race([
+          new Promise((resolve, reject) => {
+            const client = google.accounts.oauth2.initTokenClient({
+              client_id: clientId,
+              scope: GOOGLE_SCOPES,
+              hint: email,
+              callback: (resp) =>
+                resp?.access_token
+                  ? resolve(resp)
+                  : reject(new Error(resp?.error || 'no-token')),
+              error_callback: (err) =>
+                reject(new Error(err?.type || 'sign-in-closed'))
+            });
+            client.requestAccessToken({ prompt: '' });
+          }),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('silent-timeout')), 10000)
+          )
+        ]);
+        await finishGoogleConnect(
+          tokenResponse.access_token,
+          tokenResponse.expires_in,
+          { silent: true }
+        );
+        return true;
+      } catch {
+        return false;
+      } finally {
+        sync.renewing = null;
+      }
+    })();
+    sync.renewing = attempt;
+    return attempt;
   };
 
   const handleRemoveGoogleAccount = (email) => {
@@ -9741,6 +9985,10 @@ function SetlifestCore() {
       return;
     }
     persistGoogleAccounts(googleAccounts.filter((a) => a.email !== email));
+    if (loadGoogleRefresh()?.email === email) {
+      clearGoogleRefresh();
+      setGoogleRefreshEmail('');
+    }
     if (googleSession?.email === email) clearGoogleSession();
     setGoogleConfirmRemove(null);
     setGoogleMsg(
@@ -9751,7 +9999,7 @@ function SetlifestCore() {
     );
   };
 
-  const googleDriveRequest = async (url, options = {}) => {
+  const googleDriveRequest = async (url, options = {}, isRetry = false) => {
     const session = loadGoogleSession() || googleSessionRef.current;
     if (!session?.accessToken) throw new Error('not-connected');
     const { allowResumeIncomplete, ...fetchOptions } = options;
@@ -9763,6 +10011,14 @@ function SetlifestCore() {
       }
     });
     if (res.status === 401) {
+      // The token died early (revoked/rotated): renew silently and
+      // retry once before giving up — the user never sees this.
+      if (
+        !isRetry &&
+        (await renewGoogleSession(session.email, { force: true }))
+      ) {
+        return googleDriveRequest(url, options, true);
+      }
       clearGoogleSession();
       throw new Error('session-expired');
     }
@@ -9800,8 +10056,8 @@ function SetlifestCore() {
   const googleSyncErrorText = (err) =>
     err?.message === 'not-connected' || err?.message === 'session-expired'
       ? t(
-          'اتصال گوگل تمام شده است؛ اول حساب را دوباره وصل کنید.',
-          'The Google connection has expired; reconnect the account first.'
+          'اتصال گوگل نیاز به ورود دوباره دارد؛ یک بار روی «وصل کردن دوباره» بزنید تا دوباره همیشه وصل بماند.',
+          'Google needs a fresh sign-in; tap Reconnect once and it will stay connected again.'
         )
       : t(
           'ارتباط با گوگل درایو ناموفق بود؛ اینترنت را بررسی کنید و دوباره تلاش کنید.',
@@ -10069,6 +10325,38 @@ function SetlifestCore() {
         return;
       }
       const built = await buildFullBackupPayload();
+      // A fresh or wiped device (account known, but no real data
+      // here) must pull the Drive backup in, never push its empty
+      // state over it — connecting anywhere brings all the data up.
+      // The fingerprint check spares the case where the empty state
+      // is exactly what last synced (deleted on purpose, already up).
+      const localData = built.payload?.data || {};
+      const localLibrary = localData.library || {};
+      const listEmpty = (list) => !Array.isArray(list) || list.length === 0;
+      const localLooksEmpty =
+        !localData.profile?.avatar &&
+        listEmpty(localData.goals) &&
+        listEmpty(localData.tasks) &&
+        listEmpty(localData.goodHabits) &&
+        listEmpty(localData.badHabits) &&
+        listEmpty(localData.tradeJournal) &&
+        listEmpty(localData.financeSavings) &&
+        listEmpty(localData.financeGoals) &&
+        listEmpty(localLibrary.books) &&
+        listEmpty(localLibrary.courses) &&
+        listEmpty(localLibrary.challenges) &&
+        built.counts.photos === 0 &&
+        built.counts.voices === 0;
+      if (localLooksEmpty && built.fingerprint !== syncedFingerprint) {
+        await pullGoogleBackup(existing);
+        setGoogleMsg(
+          t(
+            'اطلاعات حساب گوگل شما دریافت شد؛ همه اطلاعات، عکس‌ها و ویس‌ها برگشتند و از این به بعد خودکار همگام می‌مانند.',
+            "Your Google account's data was pulled in; all data, photos and voice notes are back and stay in sync automatically from here on."
+          )
+        );
+        return;
+      }
       const localUnchanged =
         Boolean(syncedFingerprint) &&
         built.fingerprint === syncedFingerprint;
@@ -10199,58 +10487,66 @@ function SetlifestCore() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [googleSession?.email, isUnlocked]);
 
-  // On open with a known account but an expired token, the website
-  // renews the connection silently; in the app the account stays
-  // listed as connected and one tap reconnects it.
+  // On open with a known account but an expired token, the
+  // connection renews itself silently (refresh token in the app,
+  // Google Identity Services on the website) and sync resumes —
+  // connecting once is enough, on every surface.
   useEffect(() => {
     if (!isUnlocked || googleSession?.email) return;
     const account = loadGoogleAccounts()[0];
     if (account?.email) {
-      trySilentGoogleRefresh(account.email).catch(() => {});
+      renewGoogleSession(account.email).catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isUnlocked, googleSession?.email]);
 
-  // Before the token expires while the app/website stays open: the
-  // website renews it silently so sync never pauses; the app marks
-  // the session expired so Settings honestly shows the one-tap
-  // reconnect instead of pretending to sync.
+  // Before the token expires while the app/website stays open,
+  // renew it silently (both surfaces) so sync never pauses and the
+  // account simply stays connected. A failed try (offline, Google
+  // session asleep) retries a minute later and on the next return
+  // to the foreground; the session is only dropped by a real
+  // revocation inside renewGoogleSession.
   useEffect(() => {
     if (!googleSession?.email || !googleSession?.expiresAt) {
       return undefined;
     }
-    const delay = Math.max(
-      1000,
-      googleSession.expiresAt -
-        Date.now() -
-        (nativePlugin() ? 0 : 60000)
+    let cancelled = false;
+    let timerId = null;
+    const schedule = (delay) => {
+      timerId = window.setTimeout(async () => {
+        if (cancelled) return;
+        const renewed = await renewGoogleSession(googleSession.email, {
+          force: true
+        }).catch(() => false);
+        if (!cancelled && !renewed) schedule(60000);
+      }, delay);
+    };
+    schedule(
+      Math.max(1000, googleSession.expiresAt - Date.now() - 5 * 60000)
     );
-    const timerId = window.setTimeout(() => {
-      if (nativePlugin()) {
-        clearGoogleSession();
-      } else {
-        googleSyncRef.current.silentRefreshTriedFor = '';
-        trySilentGoogleRefresh(googleSession.email).catch(() => {});
-      }
-    }, delay);
-    return () => window.clearTimeout(timerId);
+    return () => {
+      cancelled = true;
+      if (timerId) window.clearTimeout(timerId);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [googleSession?.email, googleSession?.expiresAt]);
 
   // Returning to the foreground (or back online) re-checks Drive,
   // at most once a minute, so the other surface's changes pull in.
   useEffect(() => {
-    const recheck = () => {
+    const recheck = async () => {
       const sync = googleSyncRef.current;
-      if (
-        !loadGoogleSession()?.accessToken ||
-        sync.checking ||
-        sync.inFlight ||
-        sync.blocked ||
-        Date.now() - sync.lastCheckAt < 60000
-      ) {
+      if (sync.checking || sync.inFlight || sync.blocked) return;
+      if (!loadGoogleSession()?.accessToken) {
+        // Token expired while away: renew silently first, then the
+        // fresh session's own effect runs the sync check.
+        const account = loadGoogleAccounts()[0];
+        if (account?.email) {
+          await renewGoogleSession(account.email).catch(() => {});
+        }
         return;
       }
+      if (Date.now() - sync.lastCheckAt < 60000) return;
       checkGoogleAutoSync().catch(() => {});
     };
     const onVisible = () => {
@@ -27428,7 +27724,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.1.9</span>
+        <span dir="ltr">1.2.0</span>
       </p>
     </div>
   );
@@ -28074,8 +28370,8 @@ function SetlifestCore() {
           </div>
           <p className="text-xs text-white/55 leading-relaxed">
             {t(
-              'برنامه و سایت یکی هستند: با وصل کردن یک حساب گوگل در هر دو، همه اطلاعات (عادت‌ها، هدف‌ها، کارها، تقویم، کتابخانه، مالی، ژورنال ترید و معاملات، تایمر و تنظیمات همه بخش‌ها)، همه عکس‌ها و همه ویس‌ها و فایل‌های صوتی در گوگل درایو همان حساب نگه داشته می‌شود و تغییرات خودکار بین برنامه و سایت منتقل می‌شود؛ هر تغییری در یکی بدهید، در دیگری هم می‌آید. اتصال گوگل در برنامه و سایت جداگانه انجام می‌شود (هر کدام یک بار)، ولی بعد از آن هر دو همیشه همگام‌اند. فقط رمز ورود برنامه در گوگل ذخیره نمی‌شود.',
-              'The app and the website are one: connect the same Google account in both, and everything — all data (habits, goals, tasks, calendar, library, finance, trade journal and trades, timer and every section’s settings), every photo and every voice note and audio file — is kept in that account’s Google Drive and moves between the app and the website automatically; a change in one appears in the other. Google is connected once in the app and once on the website, and after that both stay in sync. Only your app login password is never stored in Google.'
+              'برنامه و سایت یکی هستند: با وصل کردن یک حساب گوگل در هر دو، همه اطلاعات (عادت‌ها، هدف‌ها، کارها، تقویم، کتابخانه، مالی، ژورنال ترید و معاملات، تایمر و تنظیمات همه بخش‌ها)، همه عکس‌ها و همه ویس‌ها و فایل‌های صوتی در گوگل درایو همان حساب نگه داشته می‌شود و تغییرات خودکار بین برنامه و سایت منتقل می‌شود؛ هر تغییری در یکی بدهید، در دیگری هم می‌آید. اتصال گوگل در برنامه و سایت جداگانه انجام می‌شود (هر کدام فقط یک بار) و بعد از آن همیشه وصل می‌ماند و نیازی به وصل کردن دوباره نیست؛ هر دو همیشه همگام‌اند. فقط رمز ورود برنامه در گوگل ذخیره نمی‌شود.',
+              'The app and the website are one: connect the same Google account in both, and everything — all data (habits, goals, tasks, calendar, library, finance, trade journal and trades, timer and every section’s settings), every photo and every voice note and audio file — is kept in that account’s Google Drive and moves between the app and the website automatically; a change in one appears in the other. Google is connected once in the app and once on the website, stays connected after that with no reconnecting, and both stay in sync. Only your app login password is never stored in Google.'
             )}
           </p>
 
@@ -28097,8 +28393,13 @@ function SetlifestCore() {
             <span>
               {googleBusy === 'connect'
                 ? t('در حال اتصال به گوگل...', 'Connecting to Google...')
-                : !googleSession && googleAccounts.length > 0
+                : googleAccounts.length > 0 &&
+                  !googleSession &&
+                  nativePlugin() &&
+                  googleRefreshEmail !== googleAccounts[0]?.email
                 ? t('وصل کردن دوباره حساب', 'Reconnect account')
+                : googleAccounts.length > 0
+                ? t('افزودن حساب گوگل دیگر', 'Add another Google account')
                 : t('وصل کردن حساب گوگل', 'Connect Google account')}
             </span>
           </button>
@@ -28122,6 +28423,14 @@ function SetlifestCore() {
             </h3>
             {googleAccounts.map((account) => {
               const isLive = googleSession?.email === account.email;
+              // Connected means connected: the account only asks for
+              // a reconnect when silent renewal is impossible (the
+              // app before its one-time refresh-token sign-in, or a
+              // real revocation). Otherwise it just stays connected.
+              const needsReconnect =
+                !isLive &&
+                Boolean(nativePlugin()) &&
+                googleRefreshEmail !== account.email;
               return (
                 <div
                   key={account.email}
@@ -28154,7 +28463,7 @@ function SetlifestCore() {
                         {account.email}
                       </p>
                       <p className="text-[11px] font-bold mt-0.5">
-                        {isLive ? (
+                        {!needsReconnect ? (
                           <span className="text-emerald-400">
                             {t(
                               '● متصل — همگام‌سازی خودکار روشن است',
@@ -28164,8 +28473,8 @@ function SetlifestCore() {
                         ) : (
                           <span className="text-amber-400">
                             {t(
-                              '● حساب وصل است — برای ادامهٔ همگام‌سازی یک ضربه دوباره وصل شوید',
-                              '● Account connected — tap once to reconnect and resume syncing'
+                              '● یک بار دیگر وصل شوید تا از این به بعد همیشه وصل بماند',
+                              '● Reconnect once so it stays connected from then on'
                             )}
                           </span>
                         )}
@@ -28190,7 +28499,7 @@ function SetlifestCore() {
                             : ''}
                         </p>
                       )}
-                      {isLive && googleAutoStatus && (
+                      {!needsReconnect && googleAutoStatus && (
                         <p className="text-[11px] font-bold text-[#60A5FA] mt-0.5 leading-relaxed">
                           {googleAutoStatus === 'checking'
                             ? t(
@@ -28221,7 +28530,7 @@ function SetlifestCore() {
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-2.5">
-                    {!isLive && (
+                    {needsReconnect && (
                       <button
                         type="button"
                         onClick={() =>
@@ -28241,7 +28550,7 @@ function SetlifestCore() {
                       }
                       aria-label={`${t('حذف حساب', 'Remove account')} ${account.email}`}
                       className={`py-2.5 px-3 rounded-xl bg-red-500/10 border border-red-500/25 text-red-400 text-xs font-bold hover:bg-red-500/20 transition ${
-                        isLive ? 'col-span-2' : ''
+                        needsReconnect ? '' : 'col-span-2'
                       }`}
                     >
                       {googleConfirmRemove === account.email

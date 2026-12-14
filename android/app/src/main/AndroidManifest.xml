@@ -32,6 +32,23 @@
                 <data android:scheme="cv.setlifest.app" />
             </intent-filter>
 
+            <!-- Google sign-in return (authorization code + PKCE):
+                 Google redirects to the Android OAuth client's
+                 reversed-client-ID scheme. CONFIG: after creating
+                 the Android client in Google Cloud Console, replace
+                 the scheme below with
+                 com.googleusercontent.apps.<client-id-without-.apps.googleusercontent.com>
+                 and paste the same client ID into
+                 GOOGLE_ANDROID_CLIENT_ID in client/src/App.tsx.
+                 Until then this filter simply never matches and the
+                 legacy browser token flow above is used. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.googleusercontent.apps.297105242817-3ug0khkc2npu5r8md20ags0sq4rpcl9s" />
+            </intent-filter>
+
         </activity>
 
         <!-- Home-screen widgets (1x1 shortcut, 5x4 trade — زمان or
