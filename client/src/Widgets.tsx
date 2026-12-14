@@ -69,8 +69,7 @@ import { api } from './api';
 import {
   formatZoneClock,
   getTradeSessionsSnapshot,
-  localizeDigits,
-  minutesInZone
+  localizeDigits
 } from './TradeTime';
 import logoUrl from './assets/setlifest-logo.png';
 
@@ -553,134 +552,6 @@ function eventDayLabel(at: Date, now: Date, isEn: boolean): string {
   ).format(at);
 }
 
-// The circular 24-hour session clock: one coloured arc per session
-// (Tehran hours), a hand for now, and the live countdown in the
-// centre — to the active session's close or the next session's start.
-function SessionClock({
-  isEn,
-  now,
-  snapshot
-}: {
-  isEn: boolean;
-  now: Date;
-  snapshot: ReturnType<typeof getTradeSessionsSnapshot>;
-}) {
-  const t = (fa: string, en: string) => (isEn ? en : fa);
-  const R = 52;
-  const C = 2 * Math.PI * R;
-  const nowMinutes = minutesInZone(now, 'Asia/Tehran');
-  const handAngle = (nowMinutes / 1440) * Math.PI * 2 - Math.PI / 2;
-  const reopenAt = snapshot.reopenAt;
-  const primary = snapshot.primary;
-  const centre = reopenAt
-    ? {
-        clock: countdownHms(reopenAt.getTime(), now.getTime(), isEn),
-        label: t('تا باز شدن بازار', 'until market opens')
-      }
-    : primary
-      ? {
-          clock: countdownHms(primary.target.getTime(), now.getTime(), isEn),
-          label: primary.open
-            ? t(
-                `تا پایان ${primary.fa}`,
-                `until ${primary.en} closes`
-              )
-            : t(
-                `تا شروع ${primary.fa}`,
-                `until ${primary.en} opens`
-              )
-        }
-      : { clock: '', label: '' };
-
-  return (
-    <div className="relative w-[104px] h-[104px] shrink-0">
-      <svg viewBox="0 0 120 120" className="w-full h-full" aria-hidden="true">
-        <circle
-          cx="60"
-          cy="60"
-          r={R}
-          fill="none"
-          stroke="rgba(255,255,255,0.07)"
-          strokeWidth="7"
-        />
-        {Array.from({ length: 24 }, (_, hour) => {
-          const angle = (hour / 24) * Math.PI * 2 - Math.PI / 2;
-          const inner = hour % 6 === 0 ? R - 9 : R - 6;
-          return (
-            <line
-              key={hour}
-              x1={60 + inner * Math.cos(angle)}
-              y1={60 + inner * Math.sin(angle)}
-              x2={60 + (R - 4) * Math.cos(angle)}
-              y2={60 + (R - 4) * Math.sin(angle)}
-              stroke="rgba(255,255,255,0.28)"
-              strokeWidth="1.2"
-            />
-          );
-        })}
-        {snapshot.sessions.map((session) => {
-          const startMin = minutesInZone(session.start, 'Asia/Tehran');
-          const durationMin = Math.min(
-            1439,
-            Math.max(10, (session.end.getTime() - session.start.getTime()) / 60000)
-          );
-          const length = (durationMin / 1440) * C;
-          return (
-            <circle
-              key={session.id}
-              cx="60"
-              cy="60"
-              r={R}
-              fill="none"
-              stroke={session.color}
-              strokeWidth="7"
-              strokeLinecap="round"
-              strokeDasharray={`${Math.max(2, length - 3)} ${C}`}
-              strokeDashoffset={-(startMin / 1440) * C}
-              transform="rotate(-90 60 60)"
-              opacity={reopenAt || session.finished ? 0.22 : session.open ? 1 : 0.75}
-            />
-          );
-        })}
-        <line
-          x1="60"
-          y1="60"
-          x2={60 + (R - 12) * Math.cos(handAngle)}
-          y2={60 + (R - 12) * Math.sin(handAngle)}
-          stroke="#FFFFFF"
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-        <circle
-          cx={60 + (R - 12) * Math.cos(handAngle)}
-          cy={60 + (R - 12) * Math.sin(handAngle)}
-          r="3"
-          fill="#2DD4BF"
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center px-3 text-center">
-        {centre.clock ? (
-          <>
-            <span
-              dir="ltr"
-              className="text-[13px] font-black text-[#2DD4BF] tabular-nums leading-none"
-            >
-              {centre.clock}
-            </span>
-            <span className="mt-1 text-[9px] font-bold text-white/55 leading-tight">
-              {centre.label}
-            </span>
-          </>
-        ) : (
-          <span className="text-[10px] font-bold text-white/45">
-            {t('سشنی انتخاب نشده', 'No sessions selected')}
-          </span>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function TradeWidget({
   isEn,
   now,
@@ -751,22 +622,20 @@ function TradeWidget({
   const nextEvent = shown[0] ?? null;
   // The following rows sit under one day label (e.g. فردا), so they
   // are the next events of that same Tehran day.
-  const followingFirst = shown[1] ?? null;
-  const following = followingFirst?.at
-    ? shown
-        .slice(1)
-        .filter(
-          (event) =>
-            event.at &&
-            tehranDayKey(new Date(event.at)) ===
-              tehranDayKey(new Date(followingFirst.at ?? ''))
-        )
-        .slice(0, 2)
-    : [];
-  const followingDay =
-    following[0]?.at != null
-      ? eventDayLabel(new Date(following[0].at), now, isEn)
-      : '';
+  // The following rows are grouped by Tehran day under divider
+  // lines with day labels (فردا, چهارشنبه ۲۵ آذر, …), exactly
+  // like the in-app خبر section and the home-screen widget.
+  const followingGroups: { label: string; events: typeof shown }[] = [];
+  for (const event of shown.slice(1, 9)) {
+    if (!event.at) continue;
+    const label = eventDayLabel(new Date(event.at), now, isEn);
+    const group = followingGroups[followingGroups.length - 1];
+    if (group && group.label === label) {
+      group.events.push(event);
+    } else {
+      followingGroups.push({ label, events: [event] });
+    }
+  }
 
   const sessionsPart = (
     <button
@@ -801,49 +670,93 @@ function TradeWidget({
           </span>
         </span>
       ) : null}
-      <span className="mt-2.5 flex items-center gap-3">
-        <span className="flex-1 min-w-0 space-y-1.5">
-          {snapshot.sessions.length === 0 ? (
-            <span className="block text-[11px] font-bold text-white/45">
-              {t(
-                'سشنی انتخاب نشده است؛ از زمان ترید انتخاب کنید.',
-                'No sessions selected; pick them in Trade Time.'
-              )}
-            </span>
-          ) : (
-            snapshot.sessions.map((session) => (
+      <span className="mt-2.5 block space-y-1.5">
+        {snapshot.sessions.length === 0 ? (
+          <span className="block text-[11px] font-bold text-white/45">
+            {t(
+              'سشنی انتخاب نشده است؛ از زمان ترید انتخاب کنید.',
+              'No sessions selected; pick them in Trade Time.'
+            )}
+          </span>
+        ) : (
+          snapshot.sessions.map((session) => {
+            const dim = Boolean(snapshot.reopenAt) || session.finished;
+            const span = Math.max(
+              1,
+              session.end.getTime() - session.start.getTime()
+            );
+            const doneFrac = session.finished
+              ? 1
+              : session.open && !snapshot.reopenAt
+                ? Math.max(
+                    0,
+                    Math.min(
+                      1,
+                      (now.getTime() - session.start.getTime()) / span
+                    )
+                  )
+                : 0;
+            const countdown = countdownHms(
+              session.target.getTime(),
+              now.getTime(),
+              isEn
+            ).slice(0, 5);
+            return (
               <span
                 key={session.id}
-                className={`flex items-center justify-between gap-2 ${
-                  snapshot.reopenAt || session.finished ? 'opacity-40' : ''
+                className={`block rounded-2xl border border-white/[0.08] bg-white/[0.04] px-3 py-2 ${
+                  dim ? 'opacity-45' : ''
                 }`}
               >
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: session.color }}
-                    aria-hidden="true"
-                  />
-                  <span className="text-[12px] font-black text-white truncate">
-                    {isEn ? session.en : session.fa}
-                  </span>
-                  {session.open && !snapshot.reopenAt && (
-                    <span className="rounded-full bg-emerald-400/15 border border-emerald-300/35 px-1.5 py-px text-[9px] font-black text-emerald-300 shrink-0">
-                      {t('باز است', 'Open')}
+                <span className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: session.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="text-[13px] font-black text-white truncate">
+                      {isEn ? session.en : session.fa}
                     </span>
-                  )}
-                </span>
-                <span className="text-[10px] font-bold text-white/50 whitespace-nowrap">
-                  {t('شروع', 'Opens')}{' '}
-                  <span dir="ltr" className="tabular-nums">
-                    {formatZoneClock(session.start, 'Asia/Tehran', isEn)}
+                    {session.open && !snapshot.reopenAt && (
+                      <span className="rounded-full bg-emerald-400/15 border border-emerald-300/35 px-1.5 py-px text-[9px] font-black text-emerald-300 shrink-0">
+                        {t('باز است', 'Open')}
+                      </span>
+                    )}
                   </span>
+                  <span
+                    className="text-[11px] font-black whitespace-nowrap"
+                    style={{ color: session.color }}
+                  >
+                    {session.finished && !snapshot.reopenAt
+                      ? t('تمام‌شده', 'Finished')
+                      : `${
+                          session.open && !snapshot.reopenAt
+                            ? t('پایان', 'Ends')
+                            : t('شروع', 'Opens')
+                        } ${countdown}`}
+                  </span>
+                </span>
+                <span className="mt-0.5 block text-[10px] font-bold text-white/45">
+                  <span dir="ltr" className="tabular-nums">
+                    {formatZoneClock(session.start, 'Asia/Tehran', isEn)}–
+                    {formatZoneClock(session.end, 'Asia/Tehran', isEn)}
+                  </span>
+                </span>
+                {/* Progress bar: fills as the session's time passes. */}
+                <span className="mt-1.5 block h-[5px] rounded-full bg-white/[0.09] overflow-hidden">
+                  <span
+                    className="block h-full rounded-full transition-[width] duration-500"
+                    style={{
+                      width: `${doneFrac * 100}%`,
+                      backgroundColor: session.color
+                    }}
+                  />
                 </span>
               </span>
-            ))
-          )}
-        </span>
-        <SessionClock isEn={isEn} now={now} snapshot={snapshot} />
+            );
+          })
+        )}
       </span>
     </button>
   );
@@ -919,6 +832,11 @@ function TradeWidget({
                   </span>
                 </span>
                 <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] font-black text-white/70">
+                  {nextEvent.at && (
+                    <span>
+                      {eventDayLabel(new Date(nextEvent.at), now, isEn)}
+                    </span>
+                  )}
                   <span dir="ltr" className="tabular-nums">
                     {nextEvent.at
                       ? formatZoneClock(new Date(nextEvent.at), 'Asia/Tehran', isEn)
@@ -939,12 +857,15 @@ function TradeWidget({
                 </span>
               </span>
             </span>
-            {following.length > 0 && (
-              <span className="mt-2.5 block border-t border-white/[0.08] pt-2">
+            {followingGroups.map((group) => (
+              <span
+                key={group.label}
+                className="mt-2.5 block border-t border-white/[0.08] pt-2"
+              >
                 <span className="block text-[11px] font-black text-[#2DD4BF]">
-                  {followingDay}
+                  {group.label}
                 </span>
-                {following.map((event) => (
+                {group.events.map((event) => (
                   <span
                     key={event.id}
                     className="mt-1 flex items-center gap-2"
@@ -968,10 +889,16 @@ function TradeWidget({
                         ? formatZoneClock(new Date(event.at), 'Asia/Tehran', isEn)
                         : ''}
                     </span>
+                    <span
+                      dir="ltr"
+                      className="w-12 text-left text-[11px] font-bold text-white/60 tabular-nums shrink-0"
+                    >
+                      {event.forecast || event.previous || ''}
+                    </span>
                   </span>
                 ))}
               </span>
-            )}
+            ))}
           </>
         )}
       </button>

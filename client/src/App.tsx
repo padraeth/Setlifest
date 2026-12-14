@@ -16506,6 +16506,12 @@ function SetlifestCore() {
               stroke="rgba(255,255,255,0.07)"
               strokeWidth="7"
             />
+            {/* The filled arc starts exactly at the head dot
+                (angle -90 + (1-fraction)*360, moving clockwise down
+                the right side) and runs clockwise back to the top,
+                so the ring drains from the right side downward in
+                step with the dot. A negative dashoffset shifts the
+                dash start forward along the path to the dot. */}
             <circle
               cx="100"
               cy="100"
@@ -16515,7 +16521,7 @@ function SetlifestCore() {
               strokeWidth="7"
               strokeLinecap="round"
               strokeDasharray={ringC}
-              strokeDashoffset={ringC * (1 - fraction)}
+              strokeDashoffset={-ringC * (1 - fraction)}
               transform="rotate(-90 100 100)"
               style={{ transition: 'stroke-dashoffset 0.3s linear, stroke 0.4s ease' }}
             />
@@ -27422,7 +27428,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.1.8</span>
+        <span dir="ltr">1.1.9</span>
       </p>
     </div>
   );

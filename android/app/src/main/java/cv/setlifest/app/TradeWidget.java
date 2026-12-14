@@ -11,9 +11,9 @@ import org.json.JSONObject;
 /**
  * Trade widget — exactly ONE type per widget, chosen in its
  * edit/settings (WidgetConfigActivity, also the ✎ button):
- *  - «زمان» (sessions): «سشن‌های من» with the circular session
- *    clock, session colours, start times and the live countdown,
- *    exactly like the ترید > زمان box. On the weekend it shows the
+ *  - «زمان» (sessions): «سشن‌های من» session rows with colours,
+ *    Tehran time ranges, live countdowns and a progress bar per
+ *    session that fills as its time passes. On the weekend it shows the
  *    market-closed state with the countdown to Monday's open —
  *    countdowns are never negative.
  *  - «خبر» (news): the تقویم اقتصادی card with the next important
