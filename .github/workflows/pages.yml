@@ -1,0 +1,64 @@
+name: Deploy website to GitHub Pages
+
+# Publishes the built web app (client/dist) to GitHub Pages, served at
+# https://setlifest.cv (custom domain in the repo-root CNAME file). Runs on
+# every push to main and can be re-run manually from the Actions tab. It also
+# runs every four hours so the data-refresh schedule keeps going: the deploy
+# itself also pings the Worker's /api/refresh (the last step of the build job).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Every 4 hours (UTC) — drives the Worker's market-data refresh.
+    - cron: "17 */4 * * *"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --no-cache
+
+      - name: Build the web app
+        run: bun run build
+
+      - name: Refresh market data on the Worker
+        if: github.event_name == 'schedule'
+        run: curl -fsS "https://setlifest.cv/api/refresh" || true
+
+      - name: Set up GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the built site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: client/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
