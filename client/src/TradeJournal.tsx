@@ -35,6 +35,11 @@ TradeJournalEntry,
 TradeStatus
 } from './TradeData';
 import { CurrencyFlag } from './TradeSection';
+import {
+  isChecklistEnterKey,
+  isChecklistEnterInput,
+  isEmptyItemBackspace
+} from './checklistKeys';
 
 // ژورنال ترید: a full statistics dashboard over the user's own journal
 // entries (dashboard + trades tabs), in the layout of the reference app
@@ -4660,6 +4665,43 @@ export default function TradeJournal({
     ariaLabel: string;
   }) => {
     const items = checklistTemplateFor(group);
+    // Focus another item input of this editor (or the add input when
+    // itemId is null) with the caret at the end.
+    const focusChecklistInput = (itemId: string | null) => {
+      const el = document.querySelector<HTMLInputElement>(
+        itemId
+          ? `[data-checklist-edit="${group}:${itemId}"]`
+          : `[data-checklist-add="${group}"]`
+      );
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        try {
+          el.setSelectionRange(len, len);
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+    // Enter/next: straight to the next item (no trailing space needed);
+    // blurring this input commits the rename. On the last item, land
+    // on the add input below.
+    const checklistEnter = (itemIndex: number) => {
+      const next = items[itemIndex + 1];
+      focusChecklistInput(next ? next.id : null);
+    };
+    // Backspace on an emptied item: delete it, land on the item above.
+    const checklistBackspaceEmpty = (
+      item: SetupChecklistItem,
+      itemIndex: number
+    ) => {
+      const prev = items[itemIndex - 1];
+      const next = items[itemIndex + 1];
+      deleteFormChecklistItem({ ...item, group });
+      requestAnimationFrame(() =>
+        focusChecklistInput(prev ? prev.id : next ? next.id : null)
+      );
+    };
     return (
       <div className="space-y-2.5">
         <p className="flex items-center gap-2 text-xs font-black text-white/70">
@@ -4678,11 +4720,13 @@ export default function TradeJournal({
           </p>
         ) : (
           <div className="space-y-2">
-            {items.map((item) => (
+            {items.map((item, itemIndex) => (
               <div key={item.id} className="flex items-center gap-2">
                 <input
                   key={`${item.id}-${item.text}`}
                   defaultValue={item.text}
+                  data-checklist-edit={`${group}:${item.id}`}
+                  enterKeyHint="next"
                   aria-label={t(
                     `متن چک‌لیست ${item.text}`,
                     `Checklist item ${item.text}`
@@ -4695,9 +4739,24 @@ export default function TradeJournal({
                     }
                   }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (isChecklistEnterKey(e.key)) {
                       e.preventDefault();
-                      e.currentTarget.blur();
+                      checklistEnter(itemIndex);
+                    } else if (
+                      !e.nativeEvent.isComposing &&
+                      isEmptyItemBackspace(e.key, undefined, e.currentTarget)
+                    ) {
+                      e.preventDefault();
+                      checklistBackspaceEmpty(item, itemIndex);
+                    }
+                  }}
+                  onBeforeInput={(e) => {
+                    if (isChecklistEnterInput(e.nativeEvent.inputType)) {
+                      e.preventDefault();
+                      checklistEnter(itemIndex);
+                    } else if (isEmptyItemBackspace(undefined, e.nativeEvent.inputType, e.currentTarget)) {
+                      e.preventDefault();
+                      checklistBackspaceEmpty(item, itemIndex);
                     }
                   }}
                   className={`flex-1 min-w-0 rounded-2xl px-4 py-3 text-sm font-bold ${inputCls}`}
@@ -4722,6 +4781,7 @@ export default function TradeJournal({
         <div className="flex items-center gap-2">
           <input
             value={value}
+            data-checklist-add={group}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {

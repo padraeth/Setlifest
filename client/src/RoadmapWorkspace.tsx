@@ -85,6 +85,11 @@ roadmapWorkspaceProgress,
 normalizeRoadmapWorkspace,
 makeRoadmapNode
 } from './RoadmapData';
+import {
+  isChecklistEnterKey,
+  isChecklistEnterInput,
+  isEmptyItemBackspace
+} from './checklistKeys';
 
 const NODE_ICONS = {
   ListTodo,
@@ -1921,6 +1926,51 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
       [next[index], next[target]] = [next[target], next[index]];
       setSubtasks(next);
     };
+    // Focus a subtask input (or the new-subtask input when id is null)
+    // with the caret at the end, after the list re-renders.
+    const focusSubtaskInput = (id) => {
+      requestAnimationFrame(() => {
+        const el = document.querySelector(
+          id
+            ? `[data-subtask-input="${id}"]`
+            : '[data-subtask-new="true"]'
+        );
+        if (el) {
+          el.focus();
+          const len = el.value.length;
+          try {
+            el.setSelectionRange(len, len);
+          } catch {
+            /* ignore */
+          }
+        }
+      });
+    };
+    // Enter/next: straight to the next subtask (no trailing space
+    // needed); on the last one, a fresh empty subtask below if this
+    // one has text, otherwise the new-subtask input.
+    const subtaskEnter = (sub, subIndex) => {
+      const next = node.subtasks[subIndex + 1];
+      if (next) {
+        focusSubtaskInput(next.id);
+      } else if ((sub.title || '').trim()) {
+        const newId = newRoadmapNodeId('sub');
+        setSubtasks([
+          ...node.subtasks,
+          { id: newId, title: '', done: false }
+        ]);
+        focusSubtaskInput(newId);
+      } else {
+        focusSubtaskInput(null);
+      }
+    };
+    // Backspace on an emptied subtask: delete it, land on the one above.
+    const subtaskBackspaceEmpty = (sub, subIndex) => {
+      const prev = node.subtasks[subIndex - 1];
+      const next = node.subtasks[subIndex + 1];
+      setSubtasks(node.subtasks.filter((s) => s.id !== sub.id));
+      focusSubtaskInput(prev ? prev.id : next ? next.id : null);
+    };
     return (
       <div
         data-ui="true"
@@ -2465,6 +2515,8 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                     type="text"
                     value={sub.title}
                     maxLength={300}
+                    data-subtask-input={sub.id}
+                    enterKeyHint="next"
                     aria-label={t('عنوان زیرکار', 'Subtask title')}
                     onChange={(e) =>
                       setSubtasks(
@@ -2475,6 +2527,27 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                         )
                       )
                     }
+                    onKeyDown={(e) => {
+                      if (isChecklistEnterKey(e.key)) {
+                        e.preventDefault();
+                        subtaskEnter(sub, subIndex);
+                      } else if (
+                        !e.nativeEvent.isComposing &&
+                        isEmptyItemBackspace(e.key, undefined, e.currentTarget)
+                      ) {
+                        e.preventDefault();
+                        subtaskBackspaceEmpty(sub, subIndex);
+                      }
+                    }}
+                    onBeforeInput={(e) => {
+                      if (isChecklistEnterInput(e.nativeEvent.inputType)) {
+                        e.preventDefault();
+                        subtaskEnter(sub, subIndex);
+                      } else if (isEmptyItemBackspace(undefined, e.nativeEvent.inputType, e.currentTarget)) {
+                        e.preventDefault();
+                        subtaskBackspaceEmpty(sub, subIndex);
+                      }
+                    }}
                     className="flex-1 min-w-0 rounded-lg px-2.5 py-2 text-sm font-bold outline-none"
                     style={{
                       ...inputStyle,
@@ -2535,6 +2608,7 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                 <input
                   type="text"
                   value={newSubtask}
+                  data-subtask-new="true"
                   onChange={(e) => setNewSubtask(e.target.value)}
                   placeholder={t('زیرکار جدید...', 'New subtask...')}
                   aria-label={t('زیرکار جدید', 'New subtask')}

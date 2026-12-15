@@ -186,6 +186,11 @@ const CalculatorBox = lazy(() => import('./CalculatorBox'));
 import setlifestLogo from './assets/setlifest-logo.png';
 import { installStorageMirror, restoreStorageMirror } from './storageMirror';
 import { normalizeTradeJournal } from './TradeData';
+import {
+  isChecklistEnterKey,
+  isChecklistEnterInput,
+  isEmptyItemBackspace
+} from './checklistKeys';
 const TradeSection = lazy(() => import('./TradeSection'));
 // Input limits for the server calls (mirrors server/src/core.ts).
 const FIELDS = {
@@ -14870,8 +14875,9 @@ function SetlifestCore() {
   );
 
   // ----- Inline editable title (click the text, type; Enter = next block) -----
-  // list: sibling items; keyOf(item) -> edit key; createNext() -> new item id
-  const blockFocusHandlers = (list, current, keyOf, createNext) => {
+  // list: sibling items; keyOf(item) -> edit key; createNext() -> new item id;
+  // deleteCurrent() -> remove this item (Backspace on an empty item).
+  const blockFocusHandlers = (list, current, keyOf, createNext, deleteCurrent) => {
     const idx = list.findIndex((x) => x.id === current.id);
     const editable = (x) => x.blockType !== 'divider';
     return {
@@ -14891,7 +14897,23 @@ function SetlifestCore() {
           dir > 0 ? list.slice(idx + 1) : list.slice(0, idx).reverse();
         const target = rest.find(editable);
         if (target) setEditingKey(keyOf(target));
-      }
+      },
+      // Backspace once more on an item whose text is already deleted:
+      // remove the whole item and land on the item above (caret at its
+      // end, via the editingKey focus effect). A toggle block is never
+      // deleted this way — it can hold sub-items; its trash button is
+      // the deliberate path.
+      onBackspaceEmpty:
+        deleteCurrent && current.blockType !== 'toggle'
+          ? () => {
+              const prev = list.slice(0, idx).reverse().find(editable);
+              const next = list.slice(idx + 1).find(editable);
+              deleteCurrent();
+              if (prev) setEditingKey(keyOf(prev));
+              else if (next) setEditingKey(keyOf(next));
+              else setEditingKey(null);
+            }
+          : undefined
     };
   };
 
@@ -14904,7 +14926,8 @@ function SetlifestCore() {
     placeholder,
     onChange,
     onEnter,
-    onMoveFocus
+    onMoveFocus,
+    onBackspaceEmpty
   }) => {
     const colorStyle = color ? { color } : undefined;
     const textDir =
@@ -14915,16 +14938,30 @@ function SetlifestCore() {
           type="text"
           dir={textDir}
           data-edit-key={editKey}
+          enterKeyHint={onMoveFocus ? 'next' : 'done'}
           value={value || ''}
           onChange={(e) => onChange(e.target.value)}
           onBlur={() =>
             setEditingKey((prev) => (prev === editKey ? null : prev))
           }
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === 'Enter') {
+            // Enter/next moves to the next item even mid-composition:
+            // Android keyboards hold the typed word in composition
+            // until a space commits it, and the old isComposing guard
+            // swallowed that first Enter, forcing a trailing space.
+            // The composing text is already saved via onChange.
+            if (isChecklistEnterKey(e.key)) {
               e.preventDefault();
               onEnter?.();
+              return;
+            }
+            if (e.nativeEvent.isComposing) return;
+            if (
+              onBackspaceEmpty &&
+              isEmptyItemBackspace(e.key, undefined, e.currentTarget)
+            ) {
+              e.preventDefault();
+              onBackspaceEmpty();
             } else if (e.key === 'ArrowDown') {
               e.preventDefault();
               onMoveFocus?.(1);
@@ -14933,6 +14970,26 @@ function SetlifestCore() {
               onMoveFocus?.(-1);
             } else if (e.key === 'Escape') {
               setEditingKey(null);
+            }
+          }}
+          onBeforeInput={(e) => {
+            // Fallbacks for Android keyboards that swallow the keydown
+            // (Enter while composing, Backspace as keyCode 229). A
+            // handled keydown is preventDefault-ed above, which stops
+            // beforeinput from firing, so these never double-fire.
+            if (isChecklistEnterInput(e.nativeEvent.inputType)) {
+              e.preventDefault();
+              onEnter?.();
+            } else if (
+              onBackspaceEmpty &&
+              isEmptyItemBackspace(
+                undefined,
+                e.nativeEvent.inputType,
+                e.currentTarget
+              )
+            ) {
+              e.preventDefault();
+              onBackspaceEmpty();
             }
           }}
           placeholder={placeholder}
@@ -15005,7 +15062,8 @@ function SetlifestCore() {
                 item,
                 (x) => `goal:${x.id}`,
                 () =>
-                  insertGoalBlock(cat.id, item.id, 'checklist', '', item.textColor || null)
+                  insertGoalBlock(cat.id, item.id, 'checklist', '', item.textColor || null),
+                () => handleDeleteGoal(item.id)
               );
               const dragCfg = {
                 listKey: cat.id,
@@ -15104,7 +15162,8 @@ function SetlifestCore() {
                                     'checklist',
                                     '',
                                     sub.textColor || null
-                                  )
+                                  ),
+                                () => handleDeleteSubItem(item.id, sub.id)
                               );
                               const subDragCfg = {
                                 listKey: `sub:${item.id}`,
@@ -16350,7 +16409,8 @@ function SetlifestCore() {
                 sectionTasks,
                 task,
                 (x) => `task:${x.id}`,
-                () => insertTaskAfter(task, task.textColor || null)
+                () => insertTaskAfter(task, task.textColor || null),
+                () => handleDeleteTask(task.id)
               );
               const dragCfg = {
                 listKey: `task:${taskSection}`,
@@ -19889,7 +19949,9 @@ function SetlifestCore() {
                     part,
                     (x) => `course-part:${x.id}`,
                     () =>
-                      insertCoursePartAfter(course.id, chapter.id, part.id)
+                      insertCoursePartAfter(course.id, chapter.id, part.id),
+                    () =>
+                      handleDeleteCoursePart(course.id, chapter.id, part.id)
                   );
                   return (
                     <div key={part.id} className="space-y-2">
@@ -20907,7 +20969,21 @@ function SetlifestCore() {
                           onChange: (v) =>
                             handleUpdateLibraryTitle(group.id, item.id, v),
                           onEnter: () => moveFocus(1),
-                          onMoveFocus: moveFocus
+                          onMoveFocus: moveFocus,
+                          onBackspaceEmpty: () => {
+                            const prev = items[itemIndex - 1];
+                            const next = items[itemIndex + 1];
+                            handleDeleteLibraryItem(group.id, item.id);
+                            if (prev)
+                              setEditingKey(
+                                `library:${group.id}:${prev.id}`
+                              );
+                            else if (next)
+                              setEditingKey(
+                                `library:${group.id}:${next.id}`
+                              );
+                            else setEditingKey(null);
+                          }
                         })}
                         <button
                           type="button"
@@ -21217,7 +21293,8 @@ function SetlifestCore() {
                       groupItems,
                       item,
                       (x) => `library:shopping:${x.id}`,
-                      () => insertLibraryItemAfter('shopping', item)
+                      () => insertLibraryItemAfter('shopping', item),
+                      () => handleDeleteLibraryItem('shopping', item.id)
                     );
                     const dragCfg = {
                       listKey: `library:shopping:${group.id}`,
@@ -21594,7 +21671,8 @@ function SetlifestCore() {
                   items,
                   item,
                   (x) => `library:${cat}:${x.id}`,
-                  () => insertLibraryItemAfter(cat, item)
+                  () => insertLibraryItemAfter(cat, item),
+                  () => handleDeleteLibraryItem(cat, item.id)
                 );
                 return (
                   <li
@@ -27529,7 +27607,8 @@ function SetlifestCore() {
                 item,
                 (x) => `library:${cat}:${x.id}`,
                 () =>
-                  insertLibraryItemAfter(cat, item, item.textColor || null)
+                  insertLibraryItemAfter(cat, item, item.textColor || null),
+                () => handleDeleteLibraryItem(cat, item.id)
               );
               const dragCfg = {
                 listKey: `library:${cat}`,
@@ -27724,7 +27803,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.2.0</span>
+        <span dir="ltr">1.2.1</span>
       </p>
     </div>
   );
