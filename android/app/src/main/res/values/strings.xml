@@ -10,4 +10,6 @@
     <string name="widget_trade_desc">زمان (سشن‌های من) یا خبر (تقویم اقتصادی) — هر ویجت فقط یکی (۵×۴)</string>
     <string name="widget_tasks_name">کارهای روزانه Setlifest</string>
     <string name="widget_tasks_desc">کارهای هفته‌ای که در برنامه انتخاب کرده‌اید، روی پس‌زمینه شفق (۲×۲)</string>
+    <string name="widget_habits_name">عادت‌های خوب Setlifest</string>
+    <string name="widget_habits_desc">همه عادت‌های خوب هفته جاری، از شنبه تا جمعه با تاریخ شمسی — تیک هر روز از روی خود ویجت</string>
 </resources>

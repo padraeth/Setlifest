@@ -1,10 +1,10 @@
 // ویجت‌ها (Widgets): the home-screen widget modules for the app build
 // (Android packaging / GitHub).
 //
-// INSTALLED AS REAL ANDROID WIDGETS: the three widgets below exist
+// INSTALLED AS REAL ANDROID WIDGETS: the four widgets below exist
 // as native home-screen widgets in
 // android/app/src/main/java/cv/setlifest/app/ (ShortcutWidget,
-// TradeWidget, TasksWidget), fed by the snapshot the web app pushes
+// TradeWidget, TasksWidget, HabitsWidget), fed by the snapshot the web app pushes
 // through SetlifestNativePlugin. This file stays the in-app live
 // preview / configuration page and is still NOT MOUNTED IN THE UI
 // (no widgets section on Home, no entry in Settings); re-mount
@@ -28,6 +28,13 @@
 //        automatically follows the week selected in the app's Daily
 //        Tasks section and shows that week's tasks, tickable in
 //        place; tapping opens the app at that week's Daily Tasks.
+//   4×3  habits — عادت‌های خوب exactly like the reference design:
+//        dark charcoal card, Jalali week range, Saturday leftmost
+//        → Friday rightmost, every good habit with its emoji and
+//        full name, 7 day circles in the habit colour (done =
+//        filled + white check, consecutive done days joined by a
+//        line). Resizable both ways; rows shrink as habits are
+//        added, none is dropped. A circle tap ticks that day.
 //
 // Widget choices persist in localStorage (`setlifest_widgets_v1`, so
 // they ride along in the complete backup like every setlifest_* key).
@@ -740,7 +747,15 @@ function TradeWidget({
                 <span className="mt-0.5 block text-[10px] font-bold text-white/45">
                   <span dir="ltr" className="tabular-nums">
                     {formatZoneClock(session.start, 'Asia/Tehran', isEn)}–
-                    {formatZoneClock(session.end, 'Asia/Tehran', isEn)}
+                    {formatZoneClock(session.end, 'Asia/Tehran', isEn)} (
+                    {formatZoneClock(
+                      session.start,
+                      'America/New_York',
+                      isEn
+                    )}
+                    –
+                    {formatZoneClock(session.end, 'America/New_York', isEn)}
+                    )
                   </span>
                 </span>
                 {/* Progress bar: fills as the session's time passes. */}
@@ -1100,6 +1115,208 @@ function TasksWidget({
   );
 }
 
+// ------------------------------------------------------------ habits
+
+export type WidgetHabit = {
+  id: string;
+  name: string;
+  icon?: string;
+  logs?: Record<string, boolean>;
+};
+
+// Emoji twin of each habit icon + per-habit colours — mirrors
+// HABIT_EMOJI / HABIT_WIDGET_COLORS in App.tsx (the snapshot the
+// native widget draws from).
+const HABIT_EMOJI: Record<string, string> = {
+  Flame: '🔥', Dumbbell: '🏋️', BookOpen: '📖', Droplets: '💧',
+  Brain: '🧠', Heart: '❤️', Sun: '☀️', Moon: '🌙', Coffee: '☕',
+  Apple: '🍎', Bike: '🚲', Footprints: '👣', Music: '🎵',
+  PenTool: '🖊️', Code: '🧑‍💻', Laptop: '💻', Smartphone: '📱',
+  Bed: '🛏️', AlarmClock: '⏰', Timer: '⏱️', Zap: '⚡', Star: '⭐',
+  Trophy: '🏆', Target: '🎯', Shield: '🛡️', Wallet: '👛',
+  Briefcase: '💼', Smile: '😊', Leaf: '🍃', Compass: '🧭'
+};
+const HABIT_COLORS = [
+  '#FB923C', '#38BDF8', '#4ADE80', '#A78BFA', '#F472B6',
+  '#2DD4BF', '#FACC15', '#F87171', '#60A5FA', '#34D399'
+];
+const HABIT_DAY_LETTERS = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
+
+function habitWeekDates(now: Date): Date[] {
+  const sinceSaturday = (now.getDay() + 1) % 7;
+  const saturday = new Date(now);
+  saturday.setDate(now.getDate() - sinceSaturday);
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(saturday);
+    d.setDate(saturday.getDate() + i);
+    return d;
+  });
+}
+
+function habitDateKey(d: Date): string {
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function jalaliDayMonth(d: Date): { day: number; month: number } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US-u-ca-persian-nu-latn', {
+      month: 'numeric',
+      day: 'numeric'
+    }).formatToParts(d);
+    return {
+      day: Number(parts.find((p) => p.type === 'day')?.value) || 1,
+      month: Number(parts.find((p) => p.type === 'month')?.value) || 1
+    };
+  } catch {
+    return { day: d.getDate(), month: 1 };
+  }
+}
+
+// عادت‌های خوب, exactly like the reference: dark charcoal card,
+// Jalali week range top-left, Saturday leftmost → Friday rightmost,
+// every good habit with emoji + full name, done circles filled in
+// the habit colour with a white check and joined by a line.
+function HabitsWidget({
+  habits,
+  now,
+  onOpen,
+  onToggleDay
+}: {
+  habits: WidgetHabit[];
+  now: Date;
+  onOpen: () => void;
+  onToggleDay?: (habitId: string, dateKey: string) => void;
+}) {
+  const days = habitWeekDates(now);
+  const todayKey = habitDateKey(now);
+  const first = jalaliDayMonth(days[0] as Date);
+  const last = jalaliDayMonth(days[6] as Date);
+  const rangeLabel = digits(
+    first.month === last.month
+      ? `${first.day} – ${last.day} ${JALALI_MONTHS_FA[first.month - 1]}`
+      : `${first.day} ${JALALI_MONTHS_FA[first.month - 1]} – ${last.day} ${JALALI_MONTHS_FA[last.month - 1]}`,
+    false
+  );
+
+  return (
+    <div
+      dir="ltr"
+      className="w-full max-w-[400px] rounded-[26px] border border-white/[0.12] shadow-[0_18px_40px_rgba(0,0,0,0.6)] px-[18px] pt-3 pb-3"
+      style={{
+        background: 'linear-gradient(180deg, #2A2A2E 0%, #1C1C1F 100%)'
+      }}
+    >
+      <div className="flex items-center" style={{ height: 34 }}>
+        <button
+          type="button"
+          onClick={onOpen}
+          className="text-left shrink-0 active:scale-[0.99] transition"
+          style={{ width: '41.666%' }}
+        >
+          <span className="text-[15px] font-bold text-white/85">
+            {rangeLabel}
+          </span>
+        </button>
+        {days.map((day, col) => (
+          <span
+            key={habitDateKey(day)}
+            className={`flex-1 text-center text-[12px] ${
+              habitDateKey(day) === todayKey
+                ? 'font-black text-white'
+                : 'font-bold text-white/45'
+            }`}
+          >
+            {HABIT_DAY_LETTERS[col]}
+          </span>
+        ))}
+      </div>
+
+      {habits.length === 0 ? (
+        <button
+          type="button"
+          onClick={onOpen}
+          className="w-full py-8 text-center text-[13px] font-bold text-white/60"
+        >
+          عادت خوبی ثبت نشده
+        </button>
+      ) : (
+        habits.map((habit, index) => {
+          const color = HABIT_COLORS[index % HABIT_COLORS.length];
+          const done = days.map(
+            (day) => habit.logs?.[habitDateKey(day)] === true
+          );
+          return (
+            <div key={habit.id} className="flex items-center min-h-[44px]">
+              <button
+                type="button"
+                onClick={onOpen}
+                className="flex items-center gap-2.5 min-w-0 text-left active:scale-[0.99] transition"
+                style={{ width: '41.666%' }}
+              >
+                <span
+                  className="w-9 h-9 rounded-[10px] flex items-center justify-center text-[17px] shrink-0"
+                  style={{ background: `${color}38` }}
+                >
+                  {HABIT_EMOJI[habit.icon || ''] || '⭐'}
+                </span>
+                <span
+                  dir="auto"
+                  className="flex-1 min-w-0 text-[13.5px] font-bold text-white/90 leading-snug"
+                >
+                  {habit.name}
+                </span>
+              </button>
+              {days.map((day, col) => {
+                const key = habitDateKey(day);
+                const isDone = done[col];
+                const joinLeft = isDone && col > 0 && done[col - 1];
+                const joinRight = isDone && col < 6 && done[col + 1];
+                return (
+                  <span key={key} className="flex-1 relative flex justify-center">
+                    {joinLeft && (
+                      <span
+                        className="absolute top-1/2 -translate-y-1/2 left-0 w-1/2 h-[5px]"
+                        style={{ background: color }}
+                      />
+                    )}
+                    {joinRight && (
+                      <span
+                        className="absolute top-1/2 -translate-y-1/2 right-0 w-1/2 h-[5px]"
+                        style={{ background: color }}
+                      />
+                    )}
+                    <button
+                      type="button"
+                      aria-pressed={isDone}
+                      aria-label={`${habit.name} — ${key}`}
+                      onClick={() =>
+                        onToggleDay
+                          ? onToggleDay(habit.id, key)
+                          : onOpen()
+                      }
+                      className="relative z-10 w-[26px] h-[26px] rounded-full flex items-center justify-center active:scale-95 transition"
+                      style={{
+                        background: isDone ? color : `${color}38`
+                      }}
+                    >
+                      {isDone && (
+                        <Check
+                          className="w-4 h-4 text-white stroke-[3.5]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
 // ------------------------------------------------------------ widgets page
 
 export default function WidgetsPage({
@@ -1110,7 +1327,9 @@ export default function WidgetsPage({
   taskRangeLabel,
   taskDays,
   onSelectTaskWeek,
-  onToggleTaskItem
+  onToggleTaskItem,
+  habits,
+  onToggleHabitDay
 }: {
   isEn: boolean;
   onNavigate: (sectionId: string) => void;
@@ -1120,6 +1339,8 @@ export default function WidgetsPage({
   taskDays: WidgetTaskDay[];
   onSelectTaskWeek: (month: number | null, week: number | null) => void;
   onToggleTaskItem: (item: WidgetTaskItem) => void;
+  habits?: WidgetHabit[];
+  onToggleHabitDay?: (habitId: string, dateKey: string) => void;
 }) {
   const t = (fa: string, en: string) => (isEn ? en : fa);
   const [config, setConfig] = useState<WidgetConfig>(loadWidgetConfig);
@@ -1340,6 +1561,27 @@ export default function WidgetsPage({
           configured={tasksConfigured}
           onOpenSettings={() => setTasksSettingsOpen(true)}
           onToggleItem={onToggleTaskItem}
+        />
+      </WidgetBlock>
+
+      <WidgetBlock
+        title={t('ویجت عادت‌های خوب', 'Good Habits Widget')}
+        size="4×3"
+        isEn={isEn}
+        config={
+          <p className="text-[11px] font-bold text-white/50 leading-relaxed">
+            {t(
+              'همهٔ عادت‌های خوب با ایموجی و اسم کامل، هفتهٔ جاری از شنبه تا جمعه با تاریخ شمسی. اندازه‌اش آزاد است؛ هرچه عادت اضافه کنید همین‌جا می‌آید و ردیف‌ها کوچک‌تر می‌شوند. تیک هر روز از روی خود ویجت زده می‌شود.',
+              'Every good habit with its emoji and full name, current week Saturday to Friday with Jalali dates. Freely resizable; however many habits you add, they all appear and the rows shrink. Each day ticks on the widget itself.'
+            )}
+          </p>
+        }
+      >
+        <HabitsWidget
+          habits={habits || []}
+          now={now}
+          onOpen={() => onNavigate('good-habits')}
+          onToggleDay={onToggleHabitDay}
         />
       </WidgetBlock>
 

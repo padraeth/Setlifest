@@ -194,8 +194,15 @@ final class WidgetArt {
      * violet=true  -> deep-violet trade scheme: dark plum base with
      *                 violet/fuchsia glows and a whisper of emerald.
      *                 Deliberately NOT the old light blue.
+     * neutral=true -> plain dark-charcoal card (good-habits widget,
+     *                 matching its reference design).
      */
-    private static void background(Board board, boolean aurora, boolean violet) {
+    private static void background(
+        Board board,
+        boolean aurora,
+        boolean violet,
+        boolean neutral
+    ) {
         float w = board.w;
         float h = board.h;
         Path clip = new Path();
@@ -216,8 +223,12 @@ final class WidgetArt {
                 0,
                 w * 0.35f,
                 h,
-                Color.parseColor(violet ? "#1B0F38" : "#0A1220"),
-                Color.parseColor(violet ? "#0A0618" : "#070B14"),
+                Color.parseColor(
+                    violet ? "#1B0F38" : neutral ? "#2A2A2E" : "#0A1220"
+                ),
+                Color.parseColor(
+                    violet ? "#0A0618" : neutral ? "#1C1C1F" : "#070B14"
+                ),
                 Shader.TileMode.CLAMP
             )
         );
@@ -232,6 +243,10 @@ final class WidgetArt {
             ribbon(board, h * 0.30f, "#8B5CF6", 30);
             ribbon(board, h * 0.44f, "#D946EF", 16);
             ribbon(board, h * 0.20f, "#A78BFA", 22);
+        } else if (neutral) {
+            // Plain charcoal, like the reference: only a whisper of
+            // light at the top so the card does not look flat.
+            glow(board, w * 0.5f, -h * 0.35f, w * 0.85f, "#FFFFFF", 14);
         } else {
             // Northern-lights glows: teal/green up top, blue/violet below.
             glow(board, w * 0.88f, -h * 0.12f, w * 0.75f, "#2DD4BF", 92);
@@ -571,7 +586,7 @@ final class WidgetArt {
         // language is English — never read the language setting here.
         boolean isEn = false;
         Board board = new Board(context, widthDp, heightDp);
-        background(board, false, true);
+        background(board, false, true, false);
         float w = board.w;
         float h = board.h;
         Instant now = Instant.now();
@@ -731,11 +746,23 @@ final class WidgetArt {
                 }
             }
 
-            String range = WidgetData.digits(
+            // Tehran range with the New York hours in parentheses
+            // beside it, e.g. «۱۰:۳۰–۱۳:۳۰ (۰۲:۰۰–۰۵:۰۰)». Both come
+            // from the same window instants (the session is anchored
+            // in New York time), so DST is already accounted for.
+            // The LTR isolate keeps the two ranges in order under
+            // the bidi algorithm.
+            String tehranRange = WidgetData.digits(
                 s.start.atZone(TEHRAN).format(HH_MM) + "–" +
                     s.end.atZone(TEHRAN).format(HH_MM),
                 false
             );
+            String range = "\u2066" + tehranRange + " (" +
+                WidgetData.digits(
+                    s.start.atZone(NEW_YORK).format(HH_MM) + "–" +
+                        s.end.atZone(NEW_YORK).format(HH_MM),
+                    false
+                ) + ")\u2069";
             String clock = clockHm(
                 s.target.toEpochMilli() - now.toEpochMilli(), false
             );
@@ -754,17 +781,30 @@ final class WidgetArt {
                     true
                 );
                 board.right(countLabel, listRight - 14, secondBaseline, countPaint);
-                // Tehran range left, quiet.
+                // Tehran range (New York in parentheses) left, quiet.
+                // It is longer now, so step the size down before ever
+                // truncating a number; on a very narrow widget the
+                // parentheses drop and the Tehran range stays whole.
+                float countW = board.measure(countLabel, countPaint);
+                float rangeAvail =
+                    listRight - 14 - countW - listLeft - 18;
                 Paint rangePaint = board.text(
                     12, alpha(Color.WHITE, dim ? 110 : 175), false
                 );
-                float countW = board.measure(countLabel, countPaint);
+                String shownRange = range;
+                if (board.measure(shownRange, rangePaint) > rangeAvail) {
+                    rangePaint = board.text(
+                        11, alpha(Color.WHITE, dim ? 110 : 175), false
+                    );
+                }
+                if (board.measure(shownRange, rangePaint) > rangeAvail) {
+                    shownRange = "\u2066" + tehranRange + "\u2069";
+                    rangePaint = board.text(
+                        12, alpha(Color.WHITE, dim ? 110 : 175), false
+                    );
+                }
                 board.left(
-                    board.fit(
-                        range,
-                        listRight - 14 - countW - listLeft - 18,
-                        rangePaint
-                    ),
+                    board.fit(shownRange, rangeAvail, rangePaint),
                     listLeft + 10,
                     secondBaseline,
                     rangePaint
@@ -914,7 +954,7 @@ final class WidgetArt {
         // language is English — never read the language setting here.
         boolean isEn = false;
         Board board = new Board(context, widthDp, heightDp);
-        background(board, false, true);
+        background(board, false, true, false);
         float w = board.w;
         float h = board.h;
         long nowMs = System.currentTimeMillis();
@@ -1333,7 +1373,7 @@ final class WidgetArt {
     ) {
         boolean isEn = WidgetData.isEn(data);
         Board board = new Board(context, widthDp, heightDp);
-        background(board, true, false);
+        background(board, true, false, false);
         float w = board.w;
         float h = board.h;
 
@@ -1484,5 +1524,338 @@ final class WidgetArt {
             }
         }
         return board.bitmap;
+    }
+
+    // ------------------------------------------------------------ habits
+
+    /**
+     * Geometry the tap overlay in widget_habits.xml lines up with:
+     * a fixed header strip, then the rows split the remaining height
+     * equally (however many habits there are — the rows simply get
+     * shorter, no habit is ever dropped). Horizontally the name
+     * block takes 5/12 of the inner width and each of the 7 day
+     * columns 1/12, Saturday leftmost → Friday rightmost, exactly
+     * like the reference design.
+     */
+    static final int HABITS_HEADER_DP = 46;
+    static final int HABITS_PAD_X_DP = 18;
+    static final int HABITS_PAD_BOTTOM_DP = 12;
+    /** Rows that carry per-circle tap targets in the layout. */
+    static final int HABITS_MAX_TAP_ROWS = 20;
+
+    private static final String[] HABIT_DAY_LETTERS = {
+        "ش", "ی", "د", "س", "چ", "پ", "ج"
+    };
+
+    /** Current week's dates, Saturday first (device-local, like the app). */
+    static LocalDate[] habitsWeekDates() {
+        LocalDate today = LocalDate.now();
+        // DayOfWeek: Mon=1 .. Sat=6, Sun=7.
+        int sinceSaturday = (today.getDayOfWeek().getValue() % 7 + 1) % 7;
+        LocalDate saturday = today.minusDays(sinceSaturday);
+        LocalDate[] days = new LocalDate[7];
+        for (int i = 0; i < 7; i++) days[i] = saturday.plusDays(i);
+        return days;
+    }
+
+    static String habitsDateKey(LocalDate day) {
+        return String.format(
+            java.util.Locale.US,
+            "%04d-%02d-%02d",
+            day.getYear(),
+            day.getMonthValue(),
+            day.getDayOfMonth()
+        );
+    }
+
+    /** «۲۱ – ۲۷ آذر» / «۲۸ آذر – ۴ دی» for the Saturday→Friday week. */
+    private static String habitsWeekLabel(LocalDate[] days) {
+        int[] first = toJalaali(
+            days[0].getYear(),
+            days[0].getMonthValue(),
+            days[0].getDayOfMonth()
+        );
+        int[] last = toJalaali(
+            days[6].getYear(),
+            days[6].getMonthValue(),
+            days[6].getDayOfMonth()
+        );
+        String label = first[1] == last[1]
+            ? first[2] + " – " + last[2] + " " + JALALI_MONTHS_FA[first[1] - 1]
+            : first[2] + " " + JALALI_MONTHS_FA[first[1] - 1] +
+                " – " + last[2] + " " + JALALI_MONTHS_FA[last[1] - 1];
+        return WidgetData.digits(label, false);
+    }
+
+    /**
+     * Good-habits widget, drawn exactly like the reference: dark
+     * charcoal card, Jalali week range top-left, Persian weekday
+     * letters over the columns, one row per good habit (emoji in a
+     * tinted chip + full name), 7 day circles Saturday→Friday left
+     * to right. A done day is a filled circle in the habit colour
+     * with a white check; consecutive done days are joined by a
+     * line; a not-done day is a dim tinted circle. Always Persian.
+     * Every good habit in the snapshot is drawn — rows shrink as
+     * habits are added, nothing is capped.
+     */
+    static Bitmap habits(
+        Context context,
+        JSONObject data,
+        int widthDp,
+        int heightDp
+    ) {
+        Board board = new Board(context, widthDp, heightDp);
+        background(board, false, false, true);
+        float w = board.w;
+        float h = board.h;
+        float padX = HABITS_PAD_X_DP;
+        float innerW = w - padX * 2;
+        float nameW = innerW * 5f / 12f;
+        float cellW = innerW / 12f;
+        float daysLeft = padX + nameW;
+
+        LocalDate[] days = habitsWeekDates();
+        LocalDate today = LocalDate.now();
+        int todayCol = -1;
+        for (int i = 0; i < 7; i++) {
+            if (days[i].equals(today)) todayCol = i;
+        }
+
+        JSONObject habits = data.optJSONObject("habits");
+        JSONArray items = habits == null
+            ? null
+            : habits.optJSONArray("items");
+        int count = items == null ? 0 : items.length();
+
+        // Header: Jalali week range on the left, weekday letters
+        // centred over their columns (today's letter in white).
+        Paint range = board.text(16.5f, alpha(Color.WHITE, 215), false);
+        board.left(
+            board.fit(habitsWeekLabel(days), nameW + cellW, range),
+            padX,
+            31,
+            range
+        );
+        for (int col = 0; col < 7; col++) {
+            boolean isToday = col == todayCol;
+            Paint letter = board.text(
+                13,
+                isToday ? Color.WHITE : alpha(Color.WHITE, 140),
+                isToday
+            );
+            board.centre(
+                HABIT_DAY_LETTERS[col],
+                daysLeft + cellW * (col + 0.5f),
+                31,
+                letter
+            );
+        }
+
+        float rowsTop = HABITS_HEADER_DP;
+        float rowsH = Math.max(0, h - rowsTop - HABITS_PAD_BOTTOM_DP);
+
+        if (count == 0) {
+            Paint empty = board.text(14, alpha(Color.WHITE, 170), true);
+            board.centre(
+                "عادت خوبی ثبت نشده",
+                w / 2,
+                rowsTop + rowsH / 2 + 5,
+                empty
+            );
+            return board.bitmap;
+        }
+
+        float rowH = rowsH / count;
+
+        // Subtle band behind today's column.
+        if (todayCol >= 0) {
+            Paint band = board.paint;
+            band.reset();
+            band.setAntiAlias(true);
+            band.setColor(alpha(Color.WHITE, 13));
+            float bandLeft = daysLeft + cellW * todayCol + 1.5f;
+            board.roundRect(
+                bandLeft,
+                rowsTop - 8,
+                bandLeft + cellW - 3,
+                h - HABITS_PAD_BOTTOM_DP + 4,
+                10,
+                band
+            );
+        }
+
+        for (int row = 0; row < count; row++) {
+            JSONObject item = items.optJSONObject(row);
+            if (item == null) continue;
+            float cy = rowsTop + rowH * (row + 0.5f);
+            int color;
+            try {
+                color = Color.parseColor(item.optString("color", "#38BDF8"));
+            } catch (IllegalArgumentException e) {
+                color = Color.parseColor("#38BDF8");
+            }
+            JSONObject logs = item.optJSONObject("logs");
+            boolean[] done = new boolean[7];
+            for (int col = 0; col < 7; col++) {
+                done[col] = logs != null &&
+                    logs.optBoolean(habitsDateKey(days[col]));
+            }
+
+            // Emoji chip, tinted with the habit colour. It shrinks
+            // with the row (and never eats the name block), so even
+            // a very tall habit list stays inside its rows.
+            float chip = Math.min(
+                Math.max(rowH * 0.68f, 8),
+                Math.min(36, nameW * 0.34f)
+            );
+            Paint chipPaint = board.paint;
+            chipPaint.reset();
+            chipPaint.setAntiAlias(true);
+            chipPaint.setColor(alpha(color, 52));
+            board.roundRect(
+                padX,
+                cy - chip / 2,
+                padX + chip,
+                cy + chip / 2,
+                chip * 0.3f,
+                chipPaint
+            );
+            String emoji = item.optString("emoji", "⭐");
+            Paint emojiPaint = board.paint;
+            emojiPaint.reset();
+            emojiPaint.setAntiAlias(true);
+            emojiPaint.setTypeface(Typeface.DEFAULT);
+            emojiPaint.setTextSize(chip * 0.56f);
+            board.centre(emoji, padX + chip / 2, cy + chip * 0.2f, emojiPaint);
+
+            // Full habit name: shrink to fit, then wrap — never cut.
+            float nameLeft = padX + chip + 10;
+            float nameAvail = Math.max(24, daysLeft - nameLeft - 6);
+            drawHabitName(
+                board,
+                item.optString("name"),
+                nameLeft,
+                cy,
+                nameAvail,
+                rowH
+            );
+
+            float radius = Math.max(
+                1.8f,
+                Math.min(Math.min(cellW, rowH) * 0.37f, 17f)
+            );
+
+            // Connector lines between consecutive done days first,
+            // so the circles cover the line ends.
+            Paint line = board.paint;
+            line.reset();
+            line.setAntiAlias(true);
+            line.setStrokeCap(Paint.Cap.ROUND);
+            line.setStrokeWidth(Math.max(2f, radius * 0.34f));
+            line.setColor(alpha(color, 215));
+            for (int col = 0; col < 6; col++) {
+                if (done[col] && done[col + 1]) {
+                    board.canvas.drawLine(
+                        daysLeft + cellW * (col + 0.5f),
+                        cy,
+                        daysLeft + cellW * (col + 1.5f),
+                        cy,
+                        line
+                    );
+                }
+            }
+
+            for (int col = 0; col < 7; col++) {
+                float cx = daysLeft + cellW * (col + 0.5f);
+                Paint circle = board.paint;
+                circle.reset();
+                circle.setAntiAlias(true);
+                if (done[col]) {
+                    circle.setColor(color);
+                    board.canvas.drawCircle(cx, cy, radius, circle);
+                    circle.setStyle(Paint.Style.STROKE);
+                    circle.setStrokeWidth(Math.max(1.6f, radius * 0.3f));
+                    circle.setStrokeCap(Paint.Cap.ROUND);
+                    circle.setStrokeJoin(Paint.Join.ROUND);
+                    circle.setColor(Color.WHITE);
+                    Path check = new Path();
+                    check.moveTo(cx - radius * 0.42f, cy + radius * 0.02f);
+                    check.lineTo(cx - radius * 0.12f, cy + radius * 0.34f);
+                    check.lineTo(cx + radius * 0.45f, cy - radius * 0.36f);
+                    board.canvas.drawPath(check, circle);
+                    circle.setStyle(Paint.Style.FILL);
+                } else {
+                    boolean future = days[col].isAfter(today);
+                    circle.setColor(alpha(color, future ? 34 : 54));
+                    board.canvas.drawCircle(cx, cy, radius, circle);
+                }
+            }
+        }
+        return board.bitmap;
+    }
+
+    /**
+     * Habit name in full: one line at the largest size that fits
+     * the row and the name block; if it still does not fit at the
+     * minimum size, wrap onto as many lines as the row height
+     * allows (shrinking further before ever truncating).
+     */
+    private static void drawHabitName(
+        Board board,
+        String name,
+        float left,
+        float cy,
+        float availW,
+        float rowH
+    ) {
+        if (name == null || name.isEmpty()) return;
+        float size = Math.min(Math.max(rowH * 0.36f, 6f), 17f);
+        Paint text = board.text(size, alpha(Color.WHITE, 235), false);
+        while (size > 6f && board.measure(name, text) > availW) {
+            size -= 0.5f;
+            text = board.text(size, alpha(Color.WHITE, 235), false);
+        }
+        if (board.measure(name, text) <= availW) {
+            board.left(name, left, cy + size * 0.36f, text);
+            return;
+        }
+        // Wrap by words; if the lines would overflow the row,
+        // shrink until they fit inside it.
+        List<String> lines = wrapWords(board, name, availW, text);
+        while (
+            size > 5f && lines.size() * size * 1.22f > rowH - 1
+        ) {
+            size -= 0.5f;
+            text = board.text(size, alpha(Color.WHITE, 235), false);
+            lines = wrapWords(board, name, availW, text);
+        }
+        float lineH = size * 1.22f;
+        float firstBaseline =
+            cy - (lines.size() - 1) * lineH / 2 + size * 0.36f;
+        for (int i = 0; i < lines.size(); i++) {
+            board.left(lines.get(i), left, firstBaseline + i * lineH, text);
+        }
+    }
+
+    private static List<String> wrapWords(
+        Board board,
+        String name,
+        float availW,
+        Paint text
+    ) {
+        List<String> lines = new ArrayList<>();
+        String current = "";
+        for (String word : name.trim().split("\\s+")) {
+            String candidate = current.isEmpty() ? word : current + " " + word;
+            if (current.isEmpty() || board.measure(candidate, text) <= availW) {
+                current = candidate;
+            } else {
+                lines.add(current);
+                current = word;
+            }
+        }
+        if (!current.isEmpty()) lines.add(current);
+        if (lines.isEmpty()) lines.add(name);
+        return lines;
     }
 }

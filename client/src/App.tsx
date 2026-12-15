@@ -365,6 +365,54 @@ const ICON_MAP = HABIT_ICONS.reduce((acc, item) => {
   return acc;
 }, {});
 
+// Emoji twin of each habit icon + the per-habit colour palette, used
+// by the good-habits home-screen widget (the native side draws the
+// emoji in a tinted chip and the day circles in the habit colour).
+const HABIT_EMOJI = {
+  Flame: '🔥',
+  Dumbbell: '🏋️',
+  BookOpen: '📖',
+  Droplets: '💧',
+  Brain: '🧠',
+  Heart: '❤️',
+  Sun: '☀️',
+  Moon: '🌙',
+  Coffee: '☕',
+  Apple: '🍎',
+  Bike: '🚲',
+  Footprints: '👣',
+  Music: '🎵',
+  PenTool: '🖊️',
+  Code: '🧑‍💻',
+  Laptop: '💻',
+  Smartphone: '📱',
+  Bed: '🛏️',
+  AlarmClock: '⏰',
+  Timer: '⏱️',
+  Zap: '⚡',
+  Star: '⭐',
+  Trophy: '🏆',
+  Target: '🎯',
+  Shield: '🛡️',
+  Wallet: '👛',
+  Briefcase: '💼',
+  Smile: '😊',
+  Leaf: '🍃',
+  Compass: '🧭'
+};
+const HABIT_WIDGET_COLORS = [
+  '#FB923C',
+  '#38BDF8',
+  '#4ADE80',
+  '#A78BFA',
+  '#F472B6',
+  '#2DD4BF',
+  '#FACC15',
+  '#F87171',
+  '#60A5FA',
+  '#34D399'
+];
+
 function HabitIcon({ name, className = 'w-6 h-6' }) {
   const IconComp = ICON_MAP[name] || Star;
   return <IconComp className={`${className} text-white`} />;
@@ -10890,6 +10938,35 @@ function SetlifestCore() {
         } catch {
           tradeSessions = null;
         }
+        // Good habits for the habits widget: EVERY good habit, with
+        // its emoji, colour and done-days around the current week
+        // (Saturday→Friday, like the weekly review). The log window
+        // spans last week through next week so the widget rolls into
+        // a new week correctly even if the app stays closed over the
+        // weekend; the native side picks the current week's days.
+        const habitWeek = getCurrentWeekDateKeys('fa');
+        const habitWindowStart = addDaysToKey(habitWeek[0].key, -7);
+        const habitWindowEnd = addDaysToKey(habitWeek[0].key, 13);
+        const habits = {
+          weekStart: habitWeek[0].key,
+          days: habitWeek.map((d) => d.key),
+          items: (data.goodHabits || []).map((h, index) => ({
+            id: h.id,
+            name: h.name || '',
+            icon: h.icon || 'Star',
+            emoji: HABIT_EMOJI[h.icon] || '⭐',
+            color:
+              HABIT_WIDGET_COLORS[index % HABIT_WIDGET_COLORS.length],
+            logs: Object.fromEntries(
+              Object.entries(h.logs || {}).filter(
+                ([key, value]) =>
+                  value === true &&
+                  key >= habitWindowStart &&
+                  key <= habitWindowEnd
+              )
+            )
+          }))
+        };
         const snapshot = {
           isEn,
           updatedAt: Date.now(),
@@ -10910,6 +10987,7 @@ function SetlifestCore() {
             ? `w${taskWeekMonth}-${taskWeekNum}`
             : 'daily',
           tradeSessions,
+          habits,
           news,
           newsFilters
         };
@@ -10964,6 +11042,27 @@ function SetlifestCore() {
                   };
                 }
                 return { ...g, done: !g.done };
+              })
+            }));
+          }
+          if (
+            action?.type === 'toggleHabitDay' &&
+            action.habitId &&
+            isDateKey(action.dateKey)
+          ) {
+            // Same flip as toggleGoodHabitDay, for a day ticked on
+            // the habits widget while the app was closed.
+            setData((prev) => ({
+              ...prev,
+              goodHabits: (prev.goodHabits || []).map((h) => {
+                if (h.id !== action.habitId) return h;
+                const nextLogs = { ...(h.logs || {}) };
+                if (nextLogs[action.dateKey]) {
+                  delete nextLogs[action.dateKey];
+                } else {
+                  nextLogs[action.dateKey] = true;
+                }
+                return { ...h, logs: nextLogs };
               })
             }));
           }
@@ -27803,7 +27902,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.2.1</span>
+        <span dir="ltr">1.2.2</span>
       </p>
     </div>
   );

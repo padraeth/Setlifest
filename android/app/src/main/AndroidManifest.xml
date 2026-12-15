@@ -128,6 +128,21 @@
                 android:resource="@xml/widget_tasks_info" />
         </receiver>
 
+        <receiver
+            android:name=".HabitsWidget"
+            android:exported="true"
+            android:label="@string/widget_habits_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="cv.setlifest.app.WIDGET_TOGGLE_HABIT" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_habits_info" />
+        </receiver>
+
 
         <provider
             android:name="androidx.core.content.FileProvider"

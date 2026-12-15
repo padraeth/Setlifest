@@ -1303,9 +1303,14 @@ export default function TradeTime({ isEn }: { isEn: boolean }) {
                   state.finished ? 'opacity-45 saturate-[0.55]' : ''
                 }
               >
-                {/* Name and countdown on one line; the countdown is wide
-                    enough and never wraps, so it always reads whole. */}
-                <div className="flex items-center gap-2.5">
+                {/* Name and countdown on one line. The badge and the
+                    countdown never shrink, so the countdown always
+                    reads whole inside the card; the name is the one
+                    flexible piece (min-w-0 + truncate) and gives up
+                    space first on the longest row (London Close +
+                    Finished) instead of pushing the countdown past
+                    the card edge. */}
+                <div className="flex items-center gap-2">
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-full"
                     style={{
@@ -1314,7 +1319,7 @@ export default function TradeTime({ isEn }: { isEn: boolean }) {
                     }}
                     aria-hidden="true"
                   />
-                  <span className="whitespace-nowrap text-[15px] font-extrabold text-white/90">
+                  <span className="min-w-0 truncate text-[15px] font-extrabold text-white/90">
                     {t(state.session.fa, state.session.en)}
                   </span>
                   {state.finished && (
@@ -1323,7 +1328,7 @@ export default function TradeTime({ isEn }: { isEn: boolean }) {
                     </span>
                   )}
                   <span className="min-w-0 flex-1" />
-                  <span className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
+                  <span className="flex shrink-0 items-baseline gap-1.5 whitespace-nowrap">
                     <span className="text-[11px] font-bold text-white/40">
                       {state.open
                         ? t('بسته می‌شود', 'Closes')
@@ -1331,7 +1336,7 @@ export default function TradeTime({ isEn }: { isEn: boolean }) {
                     </span>
                     <span
                       dir="ltr"
-                      className="min-w-[64px] whitespace-nowrap text-end text-[15px] font-extrabold tabular-nums"
+                      className="min-w-[54px] whitespace-nowrap text-end text-[15px] font-extrabold tabular-nums"
                       style={{
                         color: state.open
                           ? state.session.color
@@ -1345,7 +1350,7 @@ export default function TradeTime({ isEn }: { isEn: boolean }) {
                 {/* The start–end box sits under the name in the same
                     fixed column and width for every session, whatever
                     the name's length. */}
-                <div className="mt-2 ps-[20px]">
+                <div className="mt-2 flex items-center gap-2 ps-[20px]">
                   <TimeRange
                     start={state.start}
                     end={state.end}
