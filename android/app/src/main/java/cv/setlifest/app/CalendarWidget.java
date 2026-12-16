@@ -8,12 +8,14 @@ import android.widget.RemoteViews;
 
 /**
  * «تقویم» (calendar/clock) widget, 5×2 for the top of the home
- * screen: big Tehran clock in the centre, Jalali date on the
- * right, Gregorian date on the left, on the violet→teal aurora
- * card (WidgetArt.calendar). It needs no snapshot data — time and
- * dates are computed natively in Asia/Tehran and the shared
- * per-minute refresh keeps the clock current and rolls both
- * dates over at midnight. Tapping opens the app at the calendar section (ابزار → تقویم).
+ * screen: big clock in the centre, Jalali date on the right,
+ * Gregorian date on the left, on the violet→teal aurora card
+ * (WidgetArt.calendar). It needs no snapshot data — time and
+ * dates are computed natively in the device's own timezone,
+ * exactly matching the phone clock, and the shared per-minute
+ * exact-alarm refresh keeps it current and rolls both dates over
+ * at midnight. Tapping opens the app at the calendar section
+ * (ابزار → تقویم).
  */
 public class CalendarWidget extends AppWidgetProvider {
 
@@ -25,6 +27,12 @@ public class CalendarWidget extends AppWidgetProvider {
     ) {
         WidgetData.scheduleMinuteRefresh(context);
         for (int id : widgetIds) updateOne(context, manager, id);
+    }
+
+    @Override
+    public void onEnabled(Context context) {
+        // First placement: start the minute chain right away.
+        WidgetData.scheduleMinuteRefresh(context);
     }
 
     @Override

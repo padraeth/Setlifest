@@ -1958,16 +1958,16 @@ final class WidgetArt {
 
     /**
      * تقویم (calendar/clock) widget, 5×2 for the top of the home
-     * screen, exactly like the approved preview: big Tehran clock
-     * in the centre («TEHRAN» under it), Jalali date on the right
-     * (Persian weekday in soft fuchsia, «۲۵ آذر ۱۴۰۵», «تاریخ شمسی»
-     * under), Gregorian date on the left (English weekday in soft
-     * cyan, «16 Dec 2026», «GREGORIAN» under). Always Asia/Tehran,
-     * redrawn every minute by the shared refresh, so the clock and
-     * both dates roll over correctly at midnight. Every size is
-     * derived from the placed width/height and shrunk until it
-     * measures inside its block — nothing clips or overlaps at
-     * 5×2 or when resized.
+     * screen: big clock in the centre, Jalali date on the right
+     * (Persian weekday in soft fuchsia, «۲۵ آذر ۱۴۰۵»), Gregorian
+     * date on the left (English weekday in soft cyan,
+     * «16 Dec 2026») — no labels under any of them. The time is
+     * the device's own local time (ZoneId.systemDefault), exactly
+     * what the phone's status bar shows; the shared per-minute
+     * exact-alarm refresh redraws it so the clock and both dates
+     * roll over correctly. Every size is derived from the placed
+     * width/height and shrunk until it measures inside its block —
+     * nothing clips or overlaps at 5×2 or when resized.
      */
     static Bitmap calendar(Context context, int widthDp, int heightDp) {
         Board board = new Board(context, widthDp, heightDp);
@@ -1976,7 +1976,7 @@ final class WidgetArt {
         float h = board.h;
         float cy = h / 2;
 
-        ZonedDateTime now = Instant.now().atZone(TEHRAN);
+        ZonedDateTime now = Instant.now().atZone(ZoneId.systemDefault());
         LocalDate today = now.toLocalDate();
         String clock = HH_MM.format(now);
         int[] jalali = toJalaali(
@@ -2032,20 +2032,12 @@ final class WidgetArt {
             faWeekday,
             enWeekday
         );
-        float labelSize = Math.max(7.5f, Math.min(10f, dateSize * 0.56f));
-        // «GREGORIAN» is letterspaced; keep its spaced width inside
-        // the side block too.
-        while (labelSize > 6f) {
-            Paint probe = board.text(labelSize, Color.WHITE, false);
-            float spaced = board.measure("GREGORIAN", probe) +
-                0.32f * labelSize * "GREGORIAN".length();
-            if (spaced <= sideAvail) break;
-            labelSize -= 0.5f;
-        }
 
-        float weekdayBaseline = cy - dateSize * 0.98f;
-        float dateBaseline = cy + dateSize * 0.38f;
-        float labelBaseline = dateBaseline + labelSize * 1.9f;
+        // Weekday + date block, vertically centred (no label line).
+        float lineGap = dateSize * 0.55f;
+        float blockH = weekdaySize * 0.75f + lineGap + dateSize * 0.75f;
+        float weekdayBaseline = cy - blockH / 2 + weekdaySize * 0.75f;
+        float dateBaseline = weekdayBaseline + lineGap + dateSize * 0.75f;
 
         // Left: Gregorian.
         board.left(
@@ -2064,13 +2056,6 @@ final class WidgetArt {
             dateBaseline,
             board.text(dateSize, Color.WHITE, true)
         );
-        Paint gregorianLabel = board.text(
-            labelSize,
-            alpha(Color.WHITE, 140),
-            false
-        );
-        gregorianLabel.setLetterSpacing(0.32f);
-        board.left("GREGORIAN", padX, labelBaseline, gregorianLabel);
 
         // Right: Jalali.
         board.right(
@@ -2089,18 +2074,9 @@ final class WidgetArt {
             dateBaseline,
             board.text(dateSize, Color.WHITE, true)
         );
-        board.right(
-            "تاریخ شمسی",
-            w - padX,
-            labelBaseline,
-            board.text(labelSize, alpha(Color.WHITE, 140), false)
-        );
 
-        // Centre: Tehran clock.
-        // Centre the clock + TEHRAN label block vertically.
-        float clockBaseline = cy -
-            (clockSize * 0.75f + labelSize * 2.2f) / 2 +
-            clockSize * 0.75f;
+        // Centre: device clock, vertically centred on its cap height.
+        float clockBaseline = cy + clockSize * 0.36f;
         clockPaint.setShadowLayer(
             16,
             0,
@@ -2109,20 +2085,6 @@ final class WidgetArt {
         );
         board.centre(clock, w / 2, clockBaseline, clockPaint);
         clockPaint.clearShadowLayer();
-        Paint tehranLabel = board.text(
-            labelSize,
-            alpha(Color.WHITE, 155),
-            false
-        );
-        tehranLabel.setLetterSpacing(0.32f);
-        // Letter spacing trails after the last glyph; nudge left by
-        // half a space so «TEHRAN» sits optically centred.
-        board.centre(
-            "TEHRAN",
-            w / 2 - 0.16f * labelSize,
-            clockBaseline + labelSize * 1.9f,
-            tehranLabel
-        );
         return board.bitmap;
     }
 }

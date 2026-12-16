@@ -31,6 +31,14 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // Re-arm the widgets' minute chain and redraw them with the
+        // current device time every time the app comes forward.
+        WidgetData.refreshAll(this);
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);

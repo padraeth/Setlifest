@@ -156,9 +156,22 @@ public final class WidgetData {
 
     /**
      * Redraw the widgets every minute so countdowns and clocks stay
-     * live (the system update period alone is 30 minutes). Inexact,
-     * so no exact-alarm permission is needed; each refresh schedules
-     * the next one just after the minute boundary.
+     * live (the system update period alone is 30 minutes). Each
+     * refresh schedules the next one just after the minute boundary.
+     *
+     * This must be an EXACT alarm: the previous inexact
+     * setAndAllowWhileIdle alarm was batched and throttled by the
+     * system (Doze quota, MIUI battery management), so on Hosein's
+     * Xiaomi the calendar widget lagged the phone clock by ~12
+     * minutes. USE_EXACT_ALARM (manifest) makes
+     * canScheduleExactAlarms() true on Android 12+ without a user
+     * settings trip — this app has a clock widget, so exact minute
+     * ticks are its core function. If exact alarms are ever denied,
+     * fall back to the inexact allow-while-idle alarm rather than
+     * not scheduling at all. RTC_WAKEUP so the tick fires even
+     * with the screen off; the chain re-arms on every refresh, on
+     * boot/package-replace/time-set/timezone-change/user-present
+     * (WidgetRefreshReceiver), on widget update and on app open.
      */
     static void scheduleMinuteRefresh(Context context) {
         try {
@@ -178,9 +191,23 @@ public final class WidgetData {
                 PendingIntent.FLAG_IMMUTABLE
             );
             long now = System.currentTimeMillis();
-            long nextMinute = (now / 60000 + 1) * 60000 + 800;
+            long nextMinute = (now / 60000 + 1) * 60000 + 250;
+            boolean exact = android.os.Build.VERSION.SDK_INT < 31 ||
+                alarms.canScheduleExactAlarms();
+            if (exact) {
+                try {
+                    alarms.setExactAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        nextMinute,
+                        pending
+                    );
+                    return;
+                } catch (SecurityException denied) {
+                    // fall through to the inexact alarm below
+                }
+            }
             alarms.setAndAllowWhileIdle(
-                AlarmManager.RTC,
+                AlarmManager.RTC_WAKEUP,
                 nextMinute,
                 pending
             );

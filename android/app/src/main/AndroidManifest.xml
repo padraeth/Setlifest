@@ -76,12 +76,20 @@
             </intent-filter>
         </activity>
 
-        <!-- Minute tick that keeps widget countdowns/clocks live. -->
+        <!-- Minute tick that keeps widget countdowns/clocks live.
+             Exported so the system broadcasts below reach it; the
+             worst a spoofed refresh can do is redraw the widgets. -->
         <receiver
             android:name=".WidgetRefreshReceiver"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="cv.setlifest.app.WIDGET_REFRESH" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.USER_PRESENT" />
             </intent-filter>
         </receiver>
 
@@ -175,4 +183,9 @@
     <!-- Lets the widgets redraw themselves after a reboot instead of
          showing the launcher's "Can't load widget" placeholder. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Exact minute ticks for the clock/countdown widgets: the
+         inexact alarm was batched/throttled and the calendar widget
+         lagged the phone clock by minutes. Granted automatically;
+         no user settings trip. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
 </manifest>

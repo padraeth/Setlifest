@@ -24,7 +24,6 @@ Trash2,
 Edit3,
 ChevronRight,
 ChevronDown,
-GripVertical,
 Eye,
 EyeOff,
 Lock,
@@ -2506,6 +2505,15 @@ function GlobalStyles() {
         background: #1E293B;
         border-radius: 999px;
       }
+      /* Checklist rows: hold 1s to drag. No callout/text selection
+         while holding; selection returns while editing the text. */
+      [data-long-press-row] {
+        -webkit-touch-callout: none;
+      }
+      [data-long-press-row]:not(:focus-within) {
+        user-select: none;
+        -webkit-user-select: none;
+      }
       input[type='color'].setlifest-color {
         -webkit-appearance: none;
         appearance: none;
@@ -4924,6 +4932,8 @@ function SetlifestCore() {
   const [dropSuppressId, setDropSuppressId] = useState(null); // row that just dropped (no transform transition for a frame)
   const dragRef = useRef(null);
   const dividerHoldRef = useRef(null);
+  const longPressRef = useRef(null); // pending/active 1s hold-to-drag on a checklist row
+  const suppressClickUntilRef = useRef(0); // swallow the click that ends a long-press drag
   const [dividerArmedId, setDividerArmedId] = useState(null);
 
   // Language Helper
@@ -14798,29 +14808,136 @@ function SetlifestCore() {
 
   const dragRowClass = (listKey, id) =>
     dragState && dragState.listKey === listKey && dragState.id === id
-      ? 'shadow-[0_18px_40px_rgba(0,0,0,0.65)]'
+      ? 'shadow-[0_18px_40px_rgba(0,0,0,0.65)] ring-2 ring-[#3B82F6]/70 rounded-2xl'
       : '';
 
-  const renderDragHandle = (cfg) => (
-    <button
-      type="button"
-      onPointerDown={(e) => startDrag(e, cfg)}
-      onPointerMove={moveDrag}
-      onPointerUp={(e) => endDrag(e, true)}
-      onPointerCancel={(e) => endDrag(e, false)}
-      onContextMenu={(e) => e.preventDefault()}
-      onKeyDown={(e) => {
+  // No drag handle any more (Hosein, 2026-12-16): press and hold a
+  // checklist row for 1 second and it lifts for dragging up/down.
+  // A short tap still edits the text / ticks the checkbox: the hold
+  // only starts on the row background or the title text (not on the
+  // checkbox, trash, clock or colour buttons, and not while typing
+  // in the edit input), moving >10px before the second is up
+  // cancels it (that's a scroll), and the click that ends a drag is
+  // swallowed so the row does not drop into edit mode on release.
+  const longPressDragProps = (cfg) => {
+    const cancelHold = (hold) => {
+      if (hold?.timer) clearTimeout(hold.timer);
+      if (hold?.unblockScroll) hold.unblockScroll();
+      if (longPressRef.current === hold) longPressRef.current = null;
+    };
+    return {
+      'data-long-press-row': 'true',
+      tabIndex: 0,
+      role: 'group',
+      'aria-label': t(
+        'یک ثانیه نگه دارید و بکشید برای جابه‌جایی',
+        'Hold for 1 second and drag to reorder'
+      ),
+      onPointerDown: (e) => {
+        if (e.button !== undefined && e.button > 0) return;
+        if (dragRef.current || longPressRef.current) return;
+        const target = e.target;
+        if (target.closest('input, textarea, select, a')) return;
+        const interactive = target.closest('button');
+        if (interactive && !target.closest('[data-checklist-title]'))
+          return;
+        const el = e.currentTarget;
+        const hold = {
+          cfg,
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          lastY: e.clientY,
+          activated: false,
+          timer: null,
+          unblockScroll: null
+        };
+        hold.timer = setTimeout(() => {
+          if (!el.isConnected) {
+            cancelHold(hold);
+            return;
+          }
+          hold.activated = true;
+          try {
+            navigator.vibrate?.(30);
+          } catch {
+            /* ignore */
+          }
+          // The finger has been still for a second, so no scroll
+          // has started; block touchmove from here so dragging the
+          // row does not scroll the page instead.
+          const block = (ev) => ev.preventDefault();
+          window.addEventListener('touchmove', block, {
+            passive: false
+          });
+          hold.unblockScroll = () =>
+            window.removeEventListener('touchmove', block);
+          try {
+            el.setPointerCapture(hold.pointerId);
+          } catch {
+            /* ignore */
+          }
+          startDrag(
+            {
+              button: 0,
+              clientY: hold.lastY,
+              pointerId: hold.pointerId,
+              preventDefault: () => {},
+              currentTarget: el
+            },
+            cfg
+          );
+        }, 1000);
+        longPressRef.current = hold;
+      },
+      onPointerMove: (e) => {
+        const hold = longPressRef.current;
+        if (!hold || e.pointerId !== hold.pointerId) return;
+        hold.lastY = e.clientY;
+        if (!hold.activated) {
+          if (
+            Math.abs(e.clientY - hold.startY) > 10 ||
+            Math.abs(e.clientX - hold.startX) > 10
+          )
+            cancelHold(hold);
+          return;
+        }
+        moveDrag(e);
+      },
+      onPointerUp: (e) => {
+        const hold = longPressRef.current;
+        if (!hold || e.pointerId !== hold.pointerId) return;
+        if (hold.activated) {
+          endDrag(e, true);
+          suppressClickUntilRef.current = Date.now() + 500;
+        }
+        cancelHold(hold);
+      },
+      onPointerCancel: (e) => {
+        const hold = longPressRef.current;
+        if (!hold || e.pointerId !== hold.pointerId) return;
+        if (hold.activated) {
+          endDrag(e, false);
+          suppressClickUntilRef.current = Date.now() + 500;
+        }
+        cancelHold(hold);
+      },
+      onClickCapture: (e) => {
+        if (Date.now() < suppressClickUntilRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      },
+      onContextMenu: (e) => e.preventDefault(),
+      onKeyDown: (e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
           e.preventDefault();
           cfg.onCommit(cfg.id, cfg.index + (e.key === 'ArrowUp' ? -1 : 1));
         }
-      }}
-      className="p-1.5 rounded-lg text-white/40 hover:text-white cursor-grab active:cursor-grabbing touch-none select-none shrink-0"
-      aria-label={t('نگه دارید و بکشید برای جابه‌جایی', 'Hold and drag to reorder')}
-    >
-      <GripVertical className="w-4 h-4 pointer-events-none" />
-    </button>
-  );
+      }
+    };
+  };
 
   // Divider in goals/tasks: one bold flat line, no icons at all. Hold
   // it briefly, then drag up/down to move it.
@@ -14868,7 +14985,7 @@ function SetlifestCore() {
               },
               cfg
             );
-          }, 900);
+          }, 1000);
           dividerHoldRef.current = hold;
         }}
         onPointerMove={(e) => {
@@ -14920,31 +15037,43 @@ function SetlifestCore() {
   };
 
   // ----- Font color button + palette -----
-  const renderColorButton = (key, color) => (
-    <button
-      type="button"
-      onClick={() => {
-        setTimeMenuGoalId(null);
-        setColorMenuKey(colorMenuKey === key ? null : key);
-      }}
-      className="px-1.5 py-1 rounded-lg text-white/70 hover:text-white shrink-0"
-      aria-label={t('تغییر رنگ فونت', 'Change font color')}
-    >
-      <span
-        className="block text-[12px] font-black leading-none pb-[3px]"
-        style={{ borderBottom: `3px solid ${color || '#FFFFFF'}` }}
+  // The colour option appears ONLY while Hosein is editing the
+  // item's text (he tapped the text); hidden on the resting row.
+  // pointerdown is preventDefault-ed so tapping it does not blur
+  // the edit input (which would end editing and unmount it).
+  const renderColorButton = (key, color) => {
+    if (editingKey !== key) return null;
+    return (
+      <button
+        type="button"
+        onPointerDown={(e) => e.preventDefault()}
+        onClick={() => {
+          setTimeMenuGoalId(null);
+          setColorMenuKey(colorMenuKey === key ? null : key);
+        }}
+        className="px-1.5 py-1 rounded-lg text-white/70 hover:text-white shrink-0"
+        aria-label={t('تغییر رنگ فونت', 'Change font color')}
       >
-        A
-      </span>
-    </button>
-  );
+        <span
+          className="block text-[12px] font-black leading-none pb-[3px]"
+          style={{ borderBottom: `3px solid ${color || '#FFFFFF'}` }}
+        >
+          A
+        </span>
+      </button>
+    );
+  };
 
-  const renderColorMenu = (color, onPick) => (
-    <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#0E1118] border border-white/[0.1] p-2.5">
+  const renderColorMenu = (color, onPick, key) => (
+    <div
+      data-color-menu="true"
+      className="flex flex-wrap items-center gap-2 rounded-2xl bg-[#0E1118] border border-white/[0.1] p-2.5"
+    >
       {TEXT_COLORS.map((c) => (
         <button
           key={c.id}
           type="button"
+          onPointerDown={(e) => e.preventDefault()}
           onClick={() => {
             onPick(c.value);
             setColorMenuKey(null);
@@ -14965,7 +15094,16 @@ function SetlifestCore() {
       <input
         type="color"
         value={color || '#ffffff'}
-        onChange={(e) => onPick(e.target.value)}
+        onChange={(e) => {
+          onPick(e.target.value);
+          if (key) {
+            // Back to editing the text after picking a custom colour.
+            setColorMenuKey(null);
+            document
+              .querySelector(`[data-edit-key="${key}"]`)
+              ?.focus();
+          }
+        }}
         className="setlifest-color w-7 h-7 rounded-full border border-dashed border-white/35 hover:border-white/70 cursor-pointer shrink-0"
         aria-label={t('رنگ دلخواه', 'Custom color')}
         title={t('رنگ دلخواه', 'Custom color')}
@@ -15040,9 +15178,13 @@ function SetlifestCore() {
           enterKeyHint={onMoveFocus ? 'next' : 'done'}
           value={value || ''}
           onChange={(e) => onChange(e.target.value)}
-          onBlur={() =>
-            setEditingKey((prev) => (prev === editKey ? null : prev))
-          }
+          onBlur={(e) => {
+            // Moving into the colour menu (custom colour picker)
+            // keeps editing alive so the colour option stays.
+            if (e.relatedTarget?.closest?.('[data-color-menu]')) return;
+            setColorMenuKey((prev) => (prev === editKey ? null : prev));
+            setEditingKey((prev) => (prev === editKey ? null : prev));
+          }}
           onKeyDown={(e) => {
             // Enter/next moves to the next item even mid-composition:
             // Android keyboards hold the typed word in composition
@@ -15104,6 +15246,7 @@ function SetlifestCore() {
       <button
         type="button"
         dir={textDir}
+        data-checklist-title="true"
         onClick={() => setEditingKey(editKey)}
         aria-label={t('ویرایش متن', 'Edit text')}
         className={`flex-1 min-w-0 font-bold break-words cursor-text text-start ${className} ${
@@ -15182,8 +15325,10 @@ function SetlifestCore() {
                     renderDividerLine(dragCfg, item.textColor)
                   ) : isToggle ? (
                     <div className="rounded-2xl bg-[#161B26] border border-white/[0.06] px-2.5 py-2.5 space-y-2">
-                      <div className="flex items-center gap-1">
-                        {renderDragHandle(dragCfg)}
+                      <div
+                        className="flex items-center gap-1 outline-none"
+                        {...longPressDragProps(dragCfg)}
+                      >
                         <button
                           type="button"
                           onClick={() =>
@@ -15225,9 +15370,12 @@ function SetlifestCore() {
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      {colorMenuKey === editKey &&
-                        renderColorMenu(item.textColor, (c) =>
-                          handleSetGoalTextColor(item.id, c)
+                      {editingKey === editKey &&
+                    colorMenuKey === editKey &&
+                        renderColorMenu(
+                          item.textColor,
+                          (c) => handleSetGoalTextColor(item.id, c),
+                          editKey
                         )}
 
                       {isExpanded && (
@@ -15281,8 +15429,10 @@ function SetlifestCore() {
                                   {sub.blockType === 'divider' ? (
                                     renderDividerLine(subDragCfg, sub.textColor)
                                   ) : (
-                                    <div className="flex items-center gap-1 rounded-xl bg-[#0E1118] border border-white/[0.06] px-2 py-2">
-                                      {renderDragHandle(subDragCfg)}
+                                    <div
+                                      className="flex items-center gap-1 rounded-xl bg-[#0E1118] border border-white/[0.06] px-2 py-2 outline-none"
+                                      {...longPressDragProps(subDragCfg)}
+                                    >
                                       <button
                                         type="button"
                                         onClick={() => handleToggleSubItem(item.id, sub.id)}
@@ -15321,9 +15471,17 @@ function SetlifestCore() {
                                       </button>
                                     </div>
                                   )}
-                                  {colorMenuKey === subEditKey &&
-                                    renderColorMenu(sub.textColor, (c) =>
-                                      handleSetSubItemTextColor(item.id, sub.id, c)
+                                  {editingKey === subEditKey &&
+                                    colorMenuKey === subEditKey &&
+                                    renderColorMenu(
+                                      sub.textColor,
+                                      (c) =>
+                                        handleSetSubItemTextColor(
+                                          item.id,
+                                          sub.id,
+                                          c
+                                        ),
+                                      subEditKey
                                     )}
                                 </div>
                               );
@@ -15420,8 +15578,10 @@ function SetlifestCore() {
                     </div>
                   ) : (
                     <>
-                      <div className="flex items-center gap-1 rounded-2xl bg-[#161B26] border border-white/[0.06] px-2 py-2.5">
-                        {renderDragHandle(dragCfg)}
+                      <div
+                        className="flex items-center gap-1 rounded-2xl bg-[#161B26] border border-white/[0.06] px-2 py-2.5 outline-none"
+                        {...longPressDragProps(dragCfg)}
+                      >
                         {isDailyTaskBox &&
                           (() => {
                             const tag = TIME_TAGS.find((x) => x.id === item.timeTag);
@@ -15434,15 +15594,20 @@ function SetlifestCore() {
                                     timeMenuGoalId === item.id ? null : item.id
                                   );
                                 }}
-                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border transition ${
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border overflow-hidden transition ${
                                   tag
-                                    ? 'bg-[#0E1118] border-white/[0.14] text-[15px] leading-none'
+                                    ? 'bg-[#0E1118] border-white/[0.14]'
                                     : 'bg-[#0E1118] border-white/[0.1] text-white/60 hover:text-white'
                                 }`}
                                 aria-label={t('زمان انجام کار', 'Time estimate')}
                               >
                                 {tag ? (
-                                  <span aria-hidden="true">{tag.emoji}</span>
+                                  <span
+                                    aria-hidden="true"
+                                    className="block text-[30px] leading-none scale-110"
+                                  >
+                                    {tag.emoji}
+                                  </span>
                                 ) : (
                                   <Clock className="w-4 h-4" />
                                 )}
@@ -15485,9 +15650,12 @@ function SetlifestCore() {
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      {colorMenuKey === editKey &&
-                        renderColorMenu(item.textColor, (c) =>
-                          handleSetGoalTextColor(item.id, c)
+                      {editingKey === editKey &&
+                    colorMenuKey === editKey &&
+                        renderColorMenu(
+                          item.textColor,
+                          (c) => handleSetGoalTextColor(item.id, c),
+                          editKey
                         )}
                       {isDailyTaskBox && timeMenuGoalId === item.id && (
                         <div className="grid grid-cols-2 gap-2 rounded-2xl bg-[#0E1118] border border-white/[0.1] p-2">
@@ -15508,7 +15676,10 @@ function SetlifestCore() {
                                   : 'bg-[#161B26] border-white/[0.08] hover:border-white/25'
                               }`}
                             >
-                              <span className="text-[15px] leading-none" aria-hidden="true">
+                              <span
+                                className="block text-[26px] leading-none"
+                                aria-hidden="true"
+                              >
                                 {opt.emoji}
                               </span>
                               <span dir="ltr" className="text-[11px] font-black">
@@ -16528,9 +16699,9 @@ function SetlifestCore() {
                     renderDividerLine(dragCfg, task.textColor)
                   ) : (
                     <div
-                      className={`rounded-2xl px-3 py-3 flex items-center gap-1 ${ui.card}`}
+                      className={`rounded-2xl px-3 py-3 flex items-center gap-1 outline-none ${ui.card}`}
+                      {...longPressDragProps(dragCfg)}
                     >
-                      {renderDragHandle(dragCfg)}
                       <button
                         type="button"
                         onClick={() => handleToggleTask(task.id)}
@@ -16568,9 +16739,12 @@ function SetlifestCore() {
                       </button>
                     </div>
                   )}
-                  {colorMenuKey === editKey &&
-                    renderColorMenu(task.textColor, (c) =>
-                      handleSetTaskTextColor(task.id, c)
+                  {editingKey === editKey &&
+                    colorMenuKey === editKey &&
+                    renderColorMenu(
+                      task.textColor,
+                      (c) => handleSetTaskTextColor(task.id, c),
+                      editKey
                     )}
                 </div>
               );
@@ -21028,12 +21202,12 @@ function SetlifestCore() {
                           item.id,
                           itemIndex
                         )}
-                        className={`rounded-2xl px-3 py-3 bg-[#161B26] border border-white/[0.09] flex items-center gap-2 ${dragRowClass(
+                        className={`rounded-2xl px-3 py-3 bg-[#161B26] border border-white/[0.09] flex items-center gap-2 outline-none ${dragRowClass(
                           `library:${group.id}`,
                           item.id
                         )}`}
+                        {...longPressDragProps(dragCfg)}
                       >
-                        {renderDragHandle(dragCfg)}
                         <button
                           type="button"
                           onClick={() =>
@@ -21411,12 +21585,12 @@ function SetlifestCore() {
                           item.id,
                           itemIndex
                         )}
-                        className={`rounded-2xl px-3 py-3 bg-[#161B26] border border-white/[0.09] flex items-center gap-2 ${dragRowClass(
+                        className={`rounded-2xl px-3 py-3 bg-[#161B26] border border-white/[0.09] flex items-center gap-2 outline-none ${dragRowClass(
                           `library:shopping:${group.id}`,
                           item.id
                         )}`}
+                        {...longPressDragProps(dragCfg)}
                       >
-                        {renderDragHandle(dragCfg)}
                         <button
                           type="button"
                           onClick={() =>
@@ -27728,11 +27902,12 @@ function SetlifestCore() {
                 >
                   {item.blockType === 'divider' ? (
                     <div
-                      className={`rounded-2xl px-3 py-2 flex items-center gap-1 ${ui.card}`}
+                      className={`rounded-2xl px-3 py-2 flex items-center gap-1 outline-none ${ui.card}`}
+                      {...longPressDragProps(dragCfg)}
                     >
-                      {renderDragHandle(dragCfg)}
                       <div
-                        className="flex-1 h-[2px] rounded-full"
+                        className="flex-1 h-[2px] rounded-full cursor-pointer"
+                        onClick={() => setEditingKey(editKey)}
                         style={{
                           backgroundColor:
                             item.textColor || 'rgba(255,255,255,0.22)'
@@ -27751,9 +27926,9 @@ function SetlifestCore() {
                     </div>
                   ) : (
                     <div
-                      className={`rounded-2xl px-3 py-3 flex items-center gap-1 ${ui.card}`}
+                      className={`rounded-2xl px-3 py-3 flex items-center gap-1 outline-none ${ui.card}`}
+                      {...longPressDragProps(dragCfg)}
                     >
-                      {renderDragHandle(dragCfg)}
                       <button
                         type="button"
                         onClick={() => handleToggleLibraryItem(cat, item.id)}
@@ -27792,9 +27967,12 @@ function SetlifestCore() {
                       </button>
                     </div>
                   )}
-                  {colorMenuKey === editKey &&
-                    renderColorMenu(item.textColor, (c) =>
-                      handleSetLibraryTextColor(cat, item.id, c)
+                  {editingKey === editKey &&
+                    colorMenuKey === editKey &&
+                    renderColorMenu(
+                      item.textColor,
+                      (c) => handleSetLibraryTextColor(cat, item.id, c),
+                      editKey
                     )}
                 </div>
               );
@@ -27902,7 +28080,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.2.4</span>
+        <span dir="ltr">1.2.5</span>
       </p>
     </div>
   );

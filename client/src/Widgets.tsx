@@ -36,10 +36,10 @@
 //        line). Resizable both ways; rows shrink as habits are
 //        added, none is dropped. A circle tap ticks that day.
 //   5×2  calendar — تقویم for the top of the home screen: big
-//        Tehran clock in the centre («TEHRAN» under it), Jalali
-//        date on the right, Gregorian date on the left, on the
-//        violet→teal aurora card. Always Asia/Tehran, redrawn
-//        every minute; tapping opens the app at home.
+//        clock in the centre, Jalali date on the right, Gregorian
+//        date on the left, on the violet→teal aurora card. Device
+//        local time, redrawn every minute; tapping opens the
+//        calendar section.
 //
 // Widget choices persist in localStorage (`setlifest_widgets_v1`, so
 // they ride along in the complete backup like every setlifest_* key).
@@ -1336,16 +1336,16 @@ const MONTHS_EN = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
 ];
 
-// Tehran wall-clock parts for the calendar widget preview (the
-// native widget always shows Asia/Tehran, whatever the device zone).
-function tehranParts(now: Date): {
+// Device-local wall-clock parts for the calendar widget preview
+// (the native widget shows the phone's own time, exactly like the
+// status bar — no forced timezone).
+function localParts(now: Date): {
   clock: string;
   weekday: number;
   gregorian: { day: number; month: number; year: number };
   jalali: { day: number; month: number; year: number };
 } {
   const greg = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'Asia/Tehran',
     hour: '2-digit',
     minute: '2-digit',
     hourCycle: 'h23',
@@ -1362,7 +1362,6 @@ function tehranParts(now: Date): {
   let jalali = { day: 1, month: 1, year: 1405 };
   try {
     const parts = new Intl.DateTimeFormat('en-US-u-ca-persian-nu-latn', {
-      timeZone: 'Asia/Tehran',
       day: 'numeric',
       month: 'numeric',
       year: 'numeric'
@@ -1385,9 +1384,9 @@ function tehranParts(now: Date): {
   };
 }
 
-// تقویم, exactly like the approved preview: violet→teal aurora
-// card, big Tehran clock in the centre, Jalali date on the right,
-// Gregorian date on the left.
+// تقویم: violet→teal aurora card, big device clock in the
+// centre, Jalali date on the right, Gregorian date on the left,
+// no labels under any of them.
 function CalendarWidget({
   now,
   onOpen
@@ -1395,7 +1394,7 @@ function CalendarWidget({
   now: Date;
   onOpen: () => void;
 }) {
-  const parts = tehranParts(now);
+  const parts = localParts(now);
   const faDate = digits(
     `${parts.jalali.day} ${JALALI_MONTHS_FA[parts.jalali.month - 1]} ${parts.jalali.year}`,
     false
@@ -1429,9 +1428,6 @@ function CalendarWidget({
           <span className="block text-[16px] font-bold mt-[3px] whitespace-nowrap">
             {enDate}
           </span>
-          <span className="block text-[11px] text-white/55 mt-[2px] tracking-[1.5px]">
-            GREGORIAN
-          </span>
         </span>
         <span className="shrink-0 text-center px-1.5">
           <span
@@ -1440,9 +1436,6 @@ function CalendarWidget({
           >
             {parts.clock}
           </span>
-          <span className="block text-[11px] text-white/60 mt-1.5 tracking-[2px]">
-            TEHRAN
-          </span>
         </span>
         <span dir="rtl" className="flex-1 min-w-0 text-right">
           <span className="block text-[13px] font-semibold text-[#F0ABFC]">
@@ -1450,9 +1443,6 @@ function CalendarWidget({
           </span>
           <span className="block text-[16px] font-bold mt-[3px] whitespace-nowrap">
             {faDate}
-          </span>
-          <span className="block text-[11px] text-white/55 mt-[2px]">
-            تاریخ شمسی
           </span>
         </span>
       </span>
@@ -1735,7 +1725,7 @@ export default function WidgetsPage({
         config={
           <p className="text-[11px] font-bold text-white/50 leading-relaxed">
             {t(
-              'برای بالای صفحه: ساعت تهران وسط، تاریخ شمسی سمت راست و تاریخ میلادی سمت چپ. هر دقیقه خودش به‌روز می‌شود و با زدن روی آن برنامه باز می‌شود.',
+              'برای بالای صفحه: ساعت وسط، تاریخ شمسی سمت راست و تاریخ میلادی سمت چپ. هر دقیقه خودش به‌روز می‌شود و با زدن روی آن برنامه باز می‌شود.',
               'For the top of the home screen: Tehran clock in the centre, Jalali date on the right, Gregorian date on the left. It updates every minute; tapping opens the app.'
             )}
           </p>
