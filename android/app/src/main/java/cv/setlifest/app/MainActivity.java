@@ -31,7 +31,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onResume() {
+    public void onResume() {
         super.onResume();
         // Re-arm the widgets' minute chain and redraw them with the
         // current device time every time the app comes forward.
