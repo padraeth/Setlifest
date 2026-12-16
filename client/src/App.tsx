@@ -3660,14 +3660,15 @@ const AI_PROVIDERS = [
     labelEn: 'SambaNova',
     protocol: 'openai',
     baseUrl: 'https://api.sambanova.ai/v1',
-    modelPlaceholder: 'Meta-Llama-3.3-70B-Instruct',
+    modelPlaceholder: 'gpt-oss-120b',
     models: [
-      'Meta-Llama-3.3-70B-Instruct',
-      'Meta-Llama-3.1-405B-Instruct',
-      'DeepSeek-V3-0324',
-      'Qwen3-32B'
+      'gpt-oss-120b',
+      'gemma-4-31B-it',
+      'GLM-5.3',
+      'MiniMax-M2.7',
+      'Qwen3.5-397B-A17B'
     ],
-    defaultModel: 'Meta-Llama-3.3-70B-Instruct'
+    defaultModel: 'gpt-oss-120b'
   },
   {
     id: 'custom',
@@ -3945,14 +3946,24 @@ async function callAiApiAttempt(
   userText,
   isEn,
   attachments = [],
-  onChunk = null
+  onChunk = null,
+  opts = {}
 ) {
   const tt = (fa, en) => (isEn ? en : fa);
   const base = (cfg.baseUrl || '').trim().replace(/\/+$/, '');
   const model = (cfg.model || '').trim();
   const apiKey = (cfg.apiKey || '').trim();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 90000);
+  // Per-attempt timeout: a hung model must fail fast so the fallback
+  // chain can move on (the old fixed 90s x up to 8 tries looked like
+  // the test button did nothing for minutes). While streaming, each
+  // received chunk re-arms the timer, so only a stall aborts.
+  const timeoutMs = opts.timeoutMs || 45000;
+  let timer = setTimeout(() => controller.abort(), timeoutMs);
+  const rearmTimer = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => controller.abort(), timeoutMs);
+  };
   const streaming = typeof onChunk === 'function';
   let url;
   let headers = { 'Content-Type': 'application/json' };
@@ -4126,6 +4137,7 @@ async function callAiApiAttempt(
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        rearmTimer();
         buffer += decoder.decode(value, { stream: true });
         let newline = buffer.indexOf('\n');
         while (newline !== -1) {
@@ -4189,9 +4201,14 @@ async function callAiApiAttempt(
     return text;
   } catch (err) {
     if (err && err.name === 'AbortError') {
-      throw new Error(
-        tt('پاسخ هوش مصنوعی بیش از حد طول کشید.', 'The AI took too long to respond.')
+      const timeoutError = new Error(
+        tt(
+          `مدل ${model} در ${Math.round(timeoutMs / 1000)} ثانیه پاسخ نداد.`,
+          `Model ${model} did not answer within ${Math.round(timeoutMs / 1000)}s.`
+        )
       );
+      timeoutError.status = 408; // retryable: fall through to next model
+      throw timeoutError;
     }
     if (err instanceof TypeError) {
       throw new Error(
@@ -4226,10 +4243,14 @@ async function callAiApi(
   userText,
   isEn,
   attachments = [],
-  onChunk = null
+  onChunk = null,
+  opts = {}
 ) {
   if (cfg.protocol !== 'gemini') {
-    return callAiApiAttempt(cfg, systemPrompt, history, userText, isEn, attachments, onChunk);
+    opts.onProgress?.((cfg.model || '').trim(), 0);
+    const text = await callAiApiAttempt(cfg, systemPrompt, history, userText, isEn, attachments, onChunk, opts);
+    opts.onModelUsed?.((cfg.model || '').trim());
+    return text;
   }
   const tt = (fa, en) => (isEn ? en : fa);
   const selected = (cfg.model || '').trim();
@@ -4237,10 +4258,13 @@ async function callAiApi(
     (m, i, all) => m && all.indexOf(m) === i
   );
   let lastError = null;
+  const deadline = Date.now() + (opts.deadlineMs || 150000);
   for (const model of chain) {
     // Two tries per model: the first 503/429 is often a seconds-long
     // spike, so one short pause and retry before moving on.
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() > deadline && lastError) break;
+      opts.onProgress?.(model, attempt);
       let streamed = false;
       const chunkGuard = onChunk
         ? (text) => {
@@ -4249,20 +4273,23 @@ async function callAiApi(
           }
         : null;
       try {
-        return await callAiApiAttempt(
+        const text = await callAiApiAttempt(
           { ...cfg, model },
           systemPrompt,
           history,
           userText,
           isEn,
           attachments,
-          chunkGuard
+          chunkGuard,
+          opts
         );
+        opts.onModelUsed?.(model);
+        return text;
       } catch (err) {
         lastError = err;
         const status = err && err.status;
         const retryable =
-          status === 503 || status === 429 || status === 500 || status === 404;
+          status === 503 || status === 429 || status === 500 || status === 404 || status === 408;
         // Never retry/fall back after partial text streamed (the user
         // is already reading it) or on auth/bad-request errors.
         if (!retryable || streamed) throw err;
@@ -4969,6 +4996,7 @@ function SetlifestCore() {
   const [aiSettingsMsg, setAiSettingsMsg] = useState('');
   const [aiSettingsError, setAiSettingsError] = useState('');
   const [aiTesting, setAiTesting] = useState(false);
+  const [aiTestProgress, setAiTestProgress] = useState('');
   const [aiConfirmRemove, setAiConfirmRemove] = useState(false);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -9666,8 +9694,22 @@ function SetlifestCore() {
     setAiTesting(true);
     setAiSettingsError('');
     setAiSettingsMsg('');
+    setAiTestProgress(t('در حال تست…', 'Testing…'));
+    let answeredModel = cfg.model;
     try {
-      await callAiApi(cfg, 'Reply with the single word: OK', [], 'ping', isEn);
+      await callAiApi(cfg, 'Reply with the single word: OK', [], 'ping', isEn, [], null, {
+        timeoutMs: 15000,
+        deadlineMs: 75000,
+        onProgress: (model, attempt) =>
+          setAiTestProgress(
+            attempt === 0
+              ? t(`در حال تست مدل ${model}…`, `Testing model ${model}…`)
+              : t(`مدل ${model} شلوغ بود، دوباره تلاش می‌کنم…`, `Model ${model} was busy, retrying…`)
+          ),
+        onModelUsed: (model) => {
+          answeredModel = model;
+        }
+      });
       const saved = loadAiConfig();
       const isSaved =
         saved &&
@@ -9676,12 +9718,12 @@ function SetlifestCore() {
         saved.apiKey === cfg.apiKey &&
         saved.model === cfg.model;
       setAiSettingsMsg(
-        isSaved
-          ? t('اتصال به هوش مصنوعی برقرار است.', 'The AI connection works.')
+        (isSaved
+          ? t('✅ اتصال به هوش مصنوعی برقرار است.', '✅ The AI connection works.')
           : t(
-              'اتصال برقرار است؛ برای ثبت نهایی، «ذخیره» را بزنید.',
-              'Connection works; press Save to register it.'
-            )
+              '✅ اتصال برقرار است؛ برای ثبت نهایی، «ذخیره» را بزنید.',
+              '✅ Connection works; press Save to register it.'
+            )) + t(` (مدل پاسخ‌دهنده: ${answeredModel})`, ` (answered by ${answeredModel})`)
       );
     } catch (err) {
       setAiSettingsError(
@@ -9690,6 +9732,7 @@ function SetlifestCore() {
       );
     } finally {
       setAiTesting(false);
+      setAiTestProgress('');
     }
   };
 
@@ -13292,7 +13335,8 @@ function SetlifestCore() {
           if (now - lastStreamPaint < 60) return;
           lastStreamPaint = now;
           setAiStreamText(extractPartialAiReply(rawSoFar));
-        }
+        },
+        { timeoutMs: 30000, deadlineMs: 150000 }
       );
       const { reply, operations } = parseAiEnvelope(rawReply);
       let applied = [];
@@ -28277,7 +28321,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.2.6</span>
+        <span dir="ltr">1.2.7</span>
       </p>
     </div>
   );
@@ -28855,9 +28899,14 @@ function SetlifestCore() {
               disabled={aiTesting}
               className="py-3.5 px-3 rounded-2xl bg-[#161B26] border border-white/[0.12] hover:border-white/25 text-white text-xs font-black transition disabled:opacity-50"
             >
-              {aiTesting
-                ? t('در حال تست...', 'Testing...')
-                : t('تست اتصال', 'Test connection')}
+              <span className="flex items-center justify-center gap-2">
+                {aiTesting && (
+                  <span className="w-3.5 h-3.5 rounded-full border-2 border-white/25 border-t-white animate-spin shrink-0" />
+                )}
+                {aiTesting
+                  ? t('در حال تست…', 'Testing…')
+                  : t('تست اتصال', 'Test connection')}
+              </span>
             </button>
             <button
               type="submit"
@@ -28866,6 +28915,12 @@ function SetlifestCore() {
               {t('ذخیره و ثبت', 'Save & register')}
             </button>
           </div>
+          {aiTesting && aiTestProgress && (
+            <div className="rounded-2xl bg-[#1D4ED8]/10 border border-[#3B82F6]/35 px-4 py-2.5 text-xs font-bold text-[#93C5FD] leading-relaxed flex items-center gap-2">
+              <span className="w-3.5 h-3.5 rounded-full border-2 border-[#3B82F6]/30 border-t-[#93C5FD] animate-spin shrink-0" />
+              <span dir="auto">{aiTestProgress}</span>
+            </div>
+          )}
         </form>
 
         {aiRegistered && (
