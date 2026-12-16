@@ -1,0 +1,91 @@
+name: Build Android APK
+
+# Builds a signed release APK of the Capacitor Android app and
+# publishes it to the GitHub release for the version below. Runs on
+# every push to main (build check + artifact) and can also be started
+# manually from the Actions tab — only a manual run publishes the APK
+# to the release. Signing uses the keystore committed to this repo as
+# keystore.b64 (base64) together with the KEYSTORE_PASSWORD /
+# KEY_ALIAS / KEY_PASSWORD repository secrets.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --no-cache
+
+      - name: Build the static client
+        run: bun run build
+
+      - name: Sync the Android project with Capacitor
+        run: bunx cap sync android
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Install Android SDK packages
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Decode the signing keystore
+        run: base64 -d keystore.b64 > android/keystore.jks
+
+      - name: Build the signed release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/android/keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk setlifest.apk
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: setlifest-apk
+          path: setlifest.apk
+          if-no-files-found: error
+
+      - name: Publish the APK to the v1.2.8 release
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v1.2.8 > /dev/null 2>&1; then
+            gh release upload v1.2.8 setlifest.apk --clobber
+          else
+            gh release create v1.2.8 setlifest.apk \
+              --title "Setlifest v1.2.8" \
+              --notes "Setlifest Android app v1.2.8 — AI chat: Enter now inserts a newline and only the send button sends (composer auto-grows); calendar widget clock is now a native TextClock redrawn by the launcher every minute, so it no longer lags behind the phone clock."
+          fi
