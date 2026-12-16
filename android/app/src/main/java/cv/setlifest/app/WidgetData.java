@@ -198,6 +198,7 @@ public final class WidgetData {
             TradeWidget.class,
             TasksWidget.class,
             HabitsWidget.class,
+            CalendarWidget.class,
         };
         for (Class<?> provider : providers) {
             int[] ids = manager.getAppWidgetIds(

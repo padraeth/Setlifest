@@ -12,4 +12,6 @@
     <string name="widget_tasks_desc">کارهای هفته‌ای که در برنامه انتخاب کرده‌اید، روی پس‌زمینه شفق (۲×۲)</string>
     <string name="widget_habits_name">عادت‌های خوب Setlifest</string>
     <string name="widget_habits_desc">همه عادت‌های خوب هفته جاری، از شنبه تا جمعه با تاریخ شمسی — تیک هر روز از روی خود ویجت</string>
+    <string name="widget_calendar_name">تقویم Setlifest</string>
+    <string name="widget_calendar_desc">ساعت تهران وسط، تاریخ شمسی سمت راست و تاریخ میلادی سمت چپ (۵×۲)</string>
 </resources>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RemoteViews-safe layout only: FrameLayout + ImageView. The
+     design itself is a bitmap drawn by WidgetArt.calendar (Tehran
+     clock centre, Jalali date right, Gregorian date left);
+     tapping anywhere opens the app at home. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_calendar_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+    <ImageView
+        android:id="@+id/widget_calendar_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="fitXY"
+        android:contentDescription="ویجت تقویم" />
+</FrameLayout>

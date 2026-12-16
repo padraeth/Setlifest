@@ -1,0 +1,59 @@
+package cv.setlifest.app;
+
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.Context;
+import android.content.Intent;
+import android.widget.RemoteViews;
+
+/**
+ * «تقویم» (calendar/clock) widget, 5×2 for the top of the home
+ * screen: big Tehran clock in the centre, Jalali date on the
+ * right, Gregorian date on the left, on the violet→teal aurora
+ * card (WidgetArt.calendar). It needs no snapshot data — time and
+ * dates are computed natively in Asia/Tehran and the shared
+ * per-minute refresh keeps the clock current and rolls both
+ * dates over at midnight. Tapping opens the app at home.
+ */
+public class CalendarWidget extends AppWidgetProvider {
+
+    @Override
+    public void onUpdate(
+        Context context,
+        AppWidgetManager manager,
+        int[] widgetIds
+    ) {
+        WidgetData.scheduleMinuteRefresh(context);
+        for (int id : widgetIds) updateOne(context, manager, id);
+    }
+
+    @Override
+    public void onReceive(Context context, Intent intent) {
+        super.onReceive(context, intent);
+        if (WidgetData.isRefreshBroadcast(intent)) {
+            WidgetData.refreshAll(context);
+        }
+    }
+
+    static void updateOne(
+        Context context,
+        AppWidgetManager manager,
+        int widgetId
+    ) {
+        int[] size = WidgetData.widgetSize(manager, widgetId, 400, 130);
+
+        RemoteViews views = new RemoteViews(
+            context.getPackageName(),
+            R.layout.widget_calendar
+        );
+        views.setImageViewBitmap(
+            R.id.widget_calendar_image,
+            WidgetArt.calendar(context, size[0], size[1])
+        );
+        views.setOnClickPendingIntent(
+            R.id.widget_calendar_root,
+            WidgetData.openSectionIntent(context, "home", 3600 + widgetId)
+        );
+        manager.updateAppWidget(widgetId, views);
+    }
+}

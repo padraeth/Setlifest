@@ -1858,4 +1858,262 @@ final class WidgetArt {
         if (lines.isEmpty()) lines.add(name);
         return lines;
     }
+
+    // ------------------------------------------------------------ calendar
+
+    private static final String[] MONTHS_EN = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+
+    /**
+     * Aurora card for the calendar/clock widget: the deep-violet
+     * trade scheme blending diagonally into teal, with violet,
+     * fuchsia and teal glows (the approved preview design).
+     */
+    private static void calendarBackground(Board board) {
+        float w = board.w;
+        float h = board.h;
+        Path clip = new Path();
+        clip.addRoundRect(
+            new RectF(0, 0, w, h),
+            26,
+            26,
+            Path.Direction.CW
+        );
+        board.canvas.clipPath(clip);
+
+        Paint p = board.paint;
+        p.reset();
+        p.setAntiAlias(true);
+        p.setShader(
+            new LinearGradient(
+                0,
+                0,
+                w,
+                h * 0.55f,
+                new int[] {
+                    Color.parseColor("#1B1035"),
+                    Color.parseColor("#2A1454"),
+                    Color.parseColor("#123A4D"),
+                    Color.parseColor("#0D2B3A"),
+                },
+                new float[] {0f, 0.38f, 0.78f, 1f},
+                Shader.TileMode.CLAMP
+            )
+        );
+        board.canvas.drawRect(0, 0, w, h, p);
+        p.setShader(null);
+
+        glow(board, w * 0.88f, -h * 0.25f, w * 0.55f, "#A855F7", 84);
+        glow(board, w * 0.06f, h * 1.18f, w * 0.5f, "#2DD4BF", 58);
+        glow(board, w * 0.52f, h * 1.3f, w * 0.42f, "#EC4899", 38);
+        ribbon(board, h * 0.34f, "#8B5CF6", 22);
+        ribbon(board, h * 0.52f, "#2DD4BF", 16);
+
+        // Hairline border.
+        p.reset();
+        p.setAntiAlias(true);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1f);
+        p.setColor(alpha(Color.WHITE, 46));
+        board.canvas.drawRoundRect(
+            new RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f),
+            26,
+            26,
+            p
+        );
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** Largest size ≤ start at which every text fits availW. */
+    private static float fitSize(
+        Board board,
+        float start,
+        float min,
+        float availW,
+        boolean bold,
+        String... texts
+    ) {
+        float size = start;
+        while (size > min) {
+            Paint p = board.text(size, Color.WHITE, bold);
+            boolean fits = true;
+            for (String text : texts) {
+                if (board.measure(text, p) > availW) {
+                    fits = false;
+                    break;
+                }
+            }
+            if (fits) break;
+            size -= 0.5f;
+        }
+        return Math.max(min, size);
+    }
+
+    /**
+     * تقویم (calendar/clock) widget, 5×2 for the top of the home
+     * screen, exactly like the approved preview: big Tehran clock
+     * in the centre («TEHRAN» under it), Jalali date on the right
+     * (Persian weekday in soft fuchsia, «۲۵ آذر ۱۴۰۵», «تاریخ شمسی»
+     * under), Gregorian date on the left (English weekday in soft
+     * cyan, «16 Dec 2026», «GREGORIAN» under). Always Asia/Tehran,
+     * redrawn every minute by the shared refresh, so the clock and
+     * both dates roll over correctly at midnight. Every size is
+     * derived from the placed width/height and shrunk until it
+     * measures inside its block — nothing clips or overlaps at
+     * 5×2 or when resized.
+     */
+    static Bitmap calendar(Context context, int widthDp, int heightDp) {
+        Board board = new Board(context, widthDp, heightDp);
+        calendarBackground(board);
+        float w = board.w;
+        float h = board.h;
+        float cy = h / 2;
+
+        ZonedDateTime now = Instant.now().atZone(TEHRAN);
+        LocalDate today = now.toLocalDate();
+        String clock = HH_MM.format(now);
+        int[] jalali = toJalaali(
+            today.getYear(),
+            today.getMonthValue(),
+            today.getDayOfMonth()
+        );
+        int jsWeekday = today.getDayOfWeek().getValue() % 7;
+        String faWeekday = WEEKDAYS_FA[jsWeekday];
+        String faDate = WidgetData.digits(
+            jalali[2] + " " + JALALI_MONTHS_FA[jalali[1] - 1] + " " + jalali[0],
+            false
+        );
+        String enName = today.getDayOfWeek().name();
+        String enWeekday =
+            enName.substring(0, 1) + enName.substring(1).toLowerCase();
+        String enDate = today.getDayOfMonth() + " " +
+            MONTHS_EN[today.getMonthValue() - 1] + " " + today.getYear();
+
+        float padX = Math.max(10f, Math.min(28f, w * 0.05f));
+        float gap = w < 300 ? 6f : 10f;
+
+        // Centre clock: as large as the height allows, never wider
+        // than 38% of the card so both date blocks keep room.
+        float clockSize = fitSize(
+            board,
+            Math.min(h * 0.46f, 64f),
+            20f,
+            w * 0.38f,
+            true,
+            clock
+        );
+        Paint clockPaint = board.text(clockSize, Color.WHITE, true);
+        float clockW = board.measure(clock, clockPaint);
+        float sideAvail = w / 2 - clockW / 2 - padX - gap;
+
+        float dateSize = fitSize(
+            board,
+            Math.max(12f, Math.min(21f, h * 0.165f)),
+            7.5f,
+            sideAvail,
+            true,
+            faDate,
+            enDate
+        );
+        float weekdaySize = fitSize(
+            board,
+            dateSize * 0.82f,
+            7.5f,
+            sideAvail,
+            false,
+            faWeekday,
+            enWeekday
+        );
+        float labelSize = Math.max(8f, Math.min(11.5f, dateSize * 0.58f));
+        // «GREGORIAN» is letterspaced; keep its spaced width inside
+        // the side block too.
+        while (labelSize > 6f) {
+            Paint probe = board.text(labelSize, Color.WHITE, false);
+            float spaced = board.measure("GREGORIAN", probe) +
+                0.32f * labelSize * "GREGORIAN".length();
+            if (spaced <= sideAvail) break;
+            labelSize -= 0.5f;
+        }
+
+        float weekdayBaseline = cy - dateSize * 0.98f;
+        float dateBaseline = cy + dateSize * 0.38f;
+        float labelBaseline = dateBaseline + labelSize * 1.9f;
+
+        // Left: Gregorian.
+        board.left(
+            enWeekday,
+            padX,
+            weekdayBaseline,
+            board.text(
+                weekdaySize,
+                Color.parseColor("#A5F3FC"),
+                false
+            )
+        );
+        board.left(
+            enDate,
+            padX,
+            dateBaseline,
+            board.text(dateSize, Color.WHITE, true)
+        );
+        Paint gregorianLabel = board.text(
+            labelSize,
+            alpha(Color.WHITE, 140),
+            false
+        );
+        gregorianLabel.setLetterSpacing(0.32f);
+        board.left("GREGORIAN", padX, labelBaseline, gregorianLabel);
+
+        // Right: Jalali.
+        board.right(
+            faWeekday,
+            w - padX,
+            weekdayBaseline,
+            board.text(
+                weekdaySize,
+                Color.parseColor("#F0ABFC"),
+                false
+            )
+        );
+        board.right(
+            faDate,
+            w - padX,
+            dateBaseline,
+            board.text(dateSize, Color.WHITE, true)
+        );
+        board.right(
+            "تاریخ شمسی",
+            w - padX,
+            labelBaseline,
+            board.text(labelSize, alpha(Color.WHITE, 140), false)
+        );
+
+        // Centre: Tehran clock.
+        float clockBaseline = cy + clockSize * 0.28f - labelSize * 0.55f;
+        clockPaint.setShadowLayer(
+            16,
+            0,
+            3,
+            alpha(Color.parseColor("#A855F7"), 120)
+        );
+        board.centre(clock, w / 2, clockBaseline, clockPaint);
+        clockPaint.clearShadowLayer();
+        Paint tehranLabel = board.text(
+            labelSize,
+            alpha(Color.WHITE, 155),
+            false
+        );
+        tehranLabel.setLetterSpacing(0.32f);
+        // Letter spacing trails after the last glyph; nudge left by
+        // half a space so «TEHRAN» sits optically centred.
+        board.centre(
+            "TEHRAN",
+            w / 2 - 0.16f * labelSize,
+            clockBaseline + labelSize * 1.9f,
+            tehranLabel
+        );
+        return board.bitmap;
+    }
 }

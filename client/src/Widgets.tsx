@@ -1,10 +1,10 @@
 // ویجت‌ها (Widgets): the home-screen widget modules for the app build
 // (Android packaging / GitHub).
 //
-// INSTALLED AS REAL ANDROID WIDGETS: the four widgets below exist
+// INSTALLED AS REAL ANDROID WIDGETS: the five widgets below exist
 // as native home-screen widgets in
 // android/app/src/main/java/cv/setlifest/app/ (ShortcutWidget,
-// TradeWidget, TasksWidget, HabitsWidget), fed by the snapshot the web app pushes
+// TradeWidget, TasksWidget, HabitsWidget, CalendarWidget), fed by the snapshot the web app pushes
 // through SetlifestNativePlugin. This file stays the in-app live
 // preview / configuration page and is still NOT MOUNTED IN THE UI
 // (no widgets section on Home, no entry in Settings); re-mount
@@ -35,6 +35,11 @@
 //        filled + white check, consecutive done days joined by a
 //        line). Resizable both ways; rows shrink as habits are
 //        added, none is dropped. A circle tap ticks that day.
+//   5×2  calendar — تقویم for the top of the home screen: big
+//        Tehran clock in the centre («TEHRAN» under it), Jalali
+//        date on the right, Gregorian date on the left, on the
+//        violet→teal aurora card. Always Asia/Tehran, redrawn
+//        every minute; tapping opens the app at home.
 //
 // Widget choices persist in localStorage (`setlifest_widgets_v1`, so
 // they ride along in the complete backup like every setlifest_* key).
@@ -1317,6 +1322,144 @@ function HabitsWidget({
   );
 }
 
+// ------------------------------------------------------------ calendar
+
+const WEEKDAYS_FA = [
+  'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه'
+];
+const WEEKDAYS_EN = [
+  'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday',
+  'Saturday'
+];
+const MONTHS_EN = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+];
+
+// Tehran wall-clock parts for the calendar widget preview (the
+// native widget always shows Asia/Tehran, whatever the device zone).
+function tehranParts(now: Date): {
+  clock: string;
+  weekday: number;
+  gregorian: { day: number; month: number; year: number };
+  jalali: { day: number; month: number; year: number };
+} {
+  const greg = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'Asia/Tehran',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    weekday: 'short',
+    day: 'numeric',
+    month: 'numeric',
+    year: 'numeric'
+  }).formatToParts(now);
+  const get = (type: string) =>
+    greg.find((p) => p.type === type)?.value || '';
+  const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(
+    get('weekday')
+  );
+  let jalali = { day: 1, month: 1, year: 1405 };
+  try {
+    const parts = new Intl.DateTimeFormat('en-US-u-ca-persian-nu-latn', {
+      timeZone: 'Asia/Tehran',
+      day: 'numeric',
+      month: 'numeric',
+      year: 'numeric'
+    }).formatToParts(now);
+    const jget = (type: string) =>
+      Number(parts.find((p) => p.type === type)?.value) || 1;
+    jalali = { day: jget('day'), month: jget('month'), year: jget('year') };
+  } catch {
+    // keep the fallback; the native widget computes it exactly
+  }
+  return {
+    clock: `${pad2(Number(get('hour')) % 24)}:${pad2(Number(get('minute')))}`,
+    weekday: weekday < 0 ? now.getDay() : weekday,
+    gregorian: {
+      day: Number(get('day')) || now.getDate(),
+      month: Number(get('month')) || now.getMonth() + 1,
+      year: Number(get('year')) || now.getFullYear()
+    },
+    jalali
+  };
+}
+
+// تقویم, exactly like the approved preview: violet→teal aurora
+// card, big Tehran clock in the centre, Jalali date on the right,
+// Gregorian date on the left.
+function CalendarWidget({
+  now,
+  onOpen
+}: {
+  now: Date;
+  onOpen: () => void;
+}) {
+  const parts = tehranParts(now);
+  const faDate = digits(
+    `${parts.jalali.day} ${JALALI_MONTHS_FA[parts.jalali.month - 1]} ${parts.jalali.year}`,
+    false
+  );
+  const enDate = `${parts.gregorian.day} ${MONTHS_EN[parts.gregorian.month - 1]} ${parts.gregorian.year}`;
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      dir="ltr"
+      className="relative w-full max-w-[460px] overflow-hidden rounded-[26px] border border-white/[0.14] shadow-[0_18px_40px_rgba(20,10,60,0.5)] px-5 py-[22px] text-white active:scale-[0.995] transition"
+      style={{
+        background:
+          'linear-gradient(120deg, #1B1035 0%, #2A1454 38%, #123A4D 78%, #0D2B3A 100%)'
+      }}
+    >
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(420px 160px at 85% -20%, rgba(168,85,247,0.45), transparent 60%), radial-gradient(380px 150px at 8% 115%, rgba(45,212,191,0.35), transparent 60%), radial-gradient(240px 120px at 50% 130%, rgba(236,72,153,0.22), transparent 60%)'
+        }}
+      />
+      <span className="relative flex items-center justify-between gap-2.5">
+        <span className="flex-1 min-w-0 text-left">
+          <span className="block text-[15px] font-semibold tracking-[0.4px] text-[#A5F3FC]">
+            {WEEKDAYS_EN[parts.weekday]}
+          </span>
+          <span className="block text-[19px] font-bold mt-[3px] whitespace-nowrap">
+            {enDate}
+          </span>
+          <span className="block text-[11px] text-white/55 mt-[2px] tracking-[1.5px]">
+            GREGORIAN
+          </span>
+        </span>
+        <span className="shrink-0 text-center px-1.5">
+          <span
+            className="block text-[56px] font-extrabold leading-none tracking-[1px]"
+            style={{ textShadow: '0 4px 24px rgba(168,85,247,0.45)' }}
+          >
+            {parts.clock}
+          </span>
+          <span className="block text-[11px] text-white/60 mt-1.5 tracking-[2px]">
+            TEHRAN
+          </span>
+        </span>
+        <span dir="rtl" className="flex-1 min-w-0 text-right">
+          <span className="block text-[15px] font-semibold text-[#F0ABFC]">
+            {WEEKDAYS_FA[parts.weekday]}
+          </span>
+          <span className="block text-[19px] font-bold mt-[3px] whitespace-nowrap">
+            {faDate}
+          </span>
+          <span className="block text-[11px] text-white/55 mt-[2px]">
+            تاریخ شمسی
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
 // ------------------------------------------------------------ widgets page
 
 export default function WidgetsPage({
@@ -1583,6 +1726,22 @@ export default function WidgetsPage({
           onOpen={() => onNavigate('good-habits')}
           onToggleDay={onToggleHabitDay}
         />
+      </WidgetBlock>
+
+      <WidgetBlock
+        title={t('ویجت تقویم', 'Calendar Widget')}
+        size="5×2"
+        isEn={isEn}
+        config={
+          <p className="text-[11px] font-bold text-white/50 leading-relaxed">
+            {t(
+              'برای بالای صفحه: ساعت تهران وسط، تاریخ شمسی سمت راست و تاریخ میلادی سمت چپ. هر دقیقه خودش به‌روز می‌شود و با زدن روی آن برنامه باز می‌شود.',
+              'For the top of the home screen: Tehran clock in the centre, Jalali date on the right, Gregorian date on the left. It updates every minute; tapping opens the app.'
+            )}
+          </p>
+        }
+      >
+        <CalendarWidget now={now} onOpen={() => onNavigate('home')} />
       </WidgetBlock>
 
       {tasksSettingsOpen && (
