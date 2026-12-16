@@ -1423,10 +1423,10 @@ function CalendarWidget({
       />
       <span className="relative flex items-center justify-between gap-2.5">
         <span className="flex-1 min-w-0 text-left">
-          <span className="block text-[15px] font-semibold tracking-[0.4px] text-[#A5F3FC]">
+          <span className="block text-[13px] font-semibold tracking-[0.4px] text-[#A5F3FC]">
             {WEEKDAYS_EN[parts.weekday]}
           </span>
-          <span className="block text-[19px] font-bold mt-[3px] whitespace-nowrap">
+          <span className="block text-[16px] font-bold mt-[3px] whitespace-nowrap">
             {enDate}
           </span>
           <span className="block text-[11px] text-white/55 mt-[2px] tracking-[1.5px]">
@@ -1435,7 +1435,7 @@ function CalendarWidget({
         </span>
         <span className="shrink-0 text-center px-1.5">
           <span
-            className="block text-[56px] font-extrabold leading-none tracking-[1px]"
+            className="block text-[64px] font-extrabold leading-none tracking-[1px]"
             style={{ textShadow: '0 4px 24px rgba(168,85,247,0.45)' }}
           >
             {parts.clock}
@@ -1445,10 +1445,10 @@ function CalendarWidget({
           </span>
         </span>
         <span dir="rtl" className="flex-1 min-w-0 text-right">
-          <span className="block text-[15px] font-semibold text-[#F0ABFC]">
+          <span className="block text-[13px] font-semibold text-[#F0ABFC]">
             {WEEKDAYS_FA[parts.weekday]}
           </span>
-          <span className="block text-[19px] font-bold mt-[3px] whitespace-nowrap">
+          <span className="block text-[16px] font-bold mt-[3px] whitespace-nowrap">
             {faDate}
           </span>
           <span className="block text-[11px] text-white/55 mt-[2px]">
@@ -1741,7 +1741,7 @@ export default function WidgetsPage({
           </p>
         }
       >
-        <CalendarWidget now={now} onOpen={() => onNavigate('home')} />
+        <CalendarWidget now={now} onOpen={() => onNavigate('calendar')} />
       </WidgetBlock>
 
       {tasksSettingsOpen && (

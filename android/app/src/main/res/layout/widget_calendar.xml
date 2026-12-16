@@ -2,7 +2,7 @@
 <!-- RemoteViews-safe layout only: FrameLayout + ImageView. The
      design itself is a bitmap drawn by WidgetArt.calendar (Tehran
      clock centre, Jalali date right, Gregorian date left);
-     tapping anywhere opens the app at home. -->
+     tapping anywhere opens the app at the calendar section. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_calendar_root"
     android:layout_width="match_parent"

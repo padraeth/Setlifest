@@ -13,7 +13,7 @@ import android.widget.RemoteViews;
  * card (WidgetArt.calendar). It needs no snapshot data — time and
  * dates are computed natively in Asia/Tehran and the shared
  * per-minute refresh keeps the clock current and rolls both
- * dates over at midnight. Tapping opens the app at home.
+ * dates over at midnight. Tapping opens the app at the calendar section (ابزار → تقویم).
  */
 public class CalendarWidget extends AppWidgetProvider {
 
@@ -52,7 +52,7 @@ public class CalendarWidget extends AppWidgetProvider {
         );
         views.setOnClickPendingIntent(
             R.id.widget_calendar_root,
-            WidgetData.openSectionIntent(context, "home", 3600 + widgetId)
+            WidgetData.openSectionIntent(context, "calendar", 3600 + widgetId)
         );
         manager.updateAppWidget(widgetId, views);
     }

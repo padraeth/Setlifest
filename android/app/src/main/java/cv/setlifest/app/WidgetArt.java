@@ -120,12 +120,17 @@ final class WidgetArt {
         final Bitmap bitmap;
 
         Paint text(float size, int color, boolean bold) {
-            paint.reset();
-            paint.setAntiAlias(true);
-            paint.setColor(color);
-            paint.setTextSize(size);
-            paint.setTypeface(typeface(context, bold));
-            return paint;
+            // A fresh Paint every call: callers keep the returned
+            // paint and draw with it later (e.g. the calendar clock
+            // paint is captured before the date paints are made), so
+            // returning one shared paint let later text() calls
+            // overwrite its size/colour — that is why the calendar
+            // clock rendered at label size on device.
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setColor(color);
+            p.setTextSize(size);
+            p.setTypeface(typeface(context, bold));
+            return p;
         }
 
         void right(String text, float xRight, float baseline, Paint p) {
@@ -1994,13 +1999,14 @@ final class WidgetArt {
         float padX = Math.max(10f, Math.min(28f, w * 0.05f));
         float gap = w < 300 ? 6f : 10f;
 
-        // Centre clock: as large as the height allows, never wider
-        // than 38% of the card so both date blocks keep room.
+        // Centre clock: the dominant element, as large as the
+        // height allows (~50% of it), never wider than 40% of the
+        // card so both (shrunken) date blocks keep room.
         float clockSize = fitSize(
             board,
-            Math.min(h * 0.46f, 64f),
+            Math.min(h * 0.5f, 72f),
             20f,
-            w * 0.38f,
+            w * 0.4f,
             true,
             clock
         );
@@ -2010,7 +2016,7 @@ final class WidgetArt {
 
         float dateSize = fitSize(
             board,
-            Math.max(12f, Math.min(21f, h * 0.165f)),
+            Math.max(11f, Math.min(17f, h * 0.135f)),
             7.5f,
             sideAvail,
             true,
@@ -2019,14 +2025,14 @@ final class WidgetArt {
         );
         float weekdaySize = fitSize(
             board,
-            dateSize * 0.82f,
+            dateSize * 0.8f,
             7.5f,
             sideAvail,
             false,
             faWeekday,
             enWeekday
         );
-        float labelSize = Math.max(8f, Math.min(11.5f, dateSize * 0.58f));
+        float labelSize = Math.max(7.5f, Math.min(10f, dateSize * 0.56f));
         // «GREGORIAN» is letterspaced; keep its spaced width inside
         // the side block too.
         while (labelSize > 6f) {
@@ -2091,7 +2097,10 @@ final class WidgetArt {
         );
 
         // Centre: Tehran clock.
-        float clockBaseline = cy + clockSize * 0.28f - labelSize * 0.55f;
+        // Centre the clock + TEHRAN label block vertically.
+        float clockBaseline = cy -
+            (clockSize * 0.75f + labelSize * 2.2f) / 2 +
+            clockSize * 0.75f;
         clockPaint.setShadowLayer(
             16,
             0,
