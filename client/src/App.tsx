@@ -4978,6 +4978,15 @@ function SetlifestCore() {
   const [aiConfig, setAiConfig] = useState(() => loadAiConfig());
   const [aiMessages, setAiMessages] = useState(() => loadAiChat());
   const [aiInput, setAiInput] = useState('');
+  const aiInputRef = useRef(null);
+  // The AI composer grows with the message (Enter inserts a newline,
+  // only the send button sends — Abolfazl, 2026-12-16).
+  useEffect(() => {
+    const el = aiInputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [aiInput, aiOpen]);
   const [aiAttachments, setAiAttachments] = useState([]); // photos/files waiting to send
   const [aiSending, setAiSending] = useState(false);
   const [aiStreamText, setAiStreamText] = useState('');
@@ -28321,7 +28330,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.2.7</span>
+        <span dir="ltr">1.2.8</span>
       </p>
     </div>
   );
@@ -29571,6 +29580,7 @@ function SetlifestCore() {
                   </label>
                 </div>
                 <textarea
+                  ref={aiInputRef}
                   value={aiInput}
                   onChange={(e) => setAiInput(e.target.value)}
                   onPaste={(e) => {
@@ -29580,12 +29590,8 @@ function SetlifestCore() {
                       handlePickAiAttachments(files);
                     }
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      handleSendAiMessage();
-                    }
-                  }}
+                  // No Enter-to-send: Enter/newline key only inserts a
+                  // line break; sending is the send button alone.
                   rows={4}
                   placeholder={t(
                     'هر تغییری در هر بخشی خواستید بنویسید، یا عکس/فایل بفرستید...',

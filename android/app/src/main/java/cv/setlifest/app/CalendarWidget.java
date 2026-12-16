@@ -4,6 +4,8 @@ import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Bundle;
+import android.util.TypedValue;
 import android.widget.RemoteViews;
 
 /**
@@ -11,10 +13,10 @@ import android.widget.RemoteViews;
  * screen: big clock in the centre, Jalali date on the right,
  * Gregorian date on the left, on the violet→teal aurora card
  * (WidgetArt.calendar). It needs no snapshot data — time and
- * dates are computed natively in the device's own timezone,
- * exactly matching the phone clock, and the shared per-minute
- * exact-alarm refresh keeps it current and rolls both dates over
- * at midnight. Tapping opens the app at the calendar section
+ * dates are computed natively in the device's own timezone.
+ * The centre clock is a TextClock in the layout, redrawn by the
+ * launcher itself every minute (never lagging); the shared
+ * per-minute refresh rolls both dates over at midnight. Tapping opens the app at the calendar section
  * (ابزار → تقویم).
  */
 public class CalendarWidget extends AppWidgetProvider {
@@ -27,6 +29,18 @@ public class CalendarWidget extends AppWidgetProvider {
     ) {
         WidgetData.scheduleMinuteRefresh(context);
         for (int id : widgetIds) updateOne(context, manager, id);
+    }
+
+    @Override
+    public void onAppWidgetOptionsChanged(
+        Context context,
+        AppWidgetManager manager,
+        int widgetId,
+        Bundle newOptions
+    ) {
+        // Resized: re-render at once so the TextClock size and the
+        // date blocks match the new placed size.
+        updateOne(context, manager, widgetId);
     }
 
     @Override
@@ -57,6 +71,18 @@ public class CalendarWidget extends AppWidgetProvider {
         views.setImageViewBitmap(
             R.id.widget_calendar_image,
             WidgetArt.calendar(context, size[0], size[1])
+        );
+        // The clock itself is the layout's TextClock: the launcher
+        // redraws it every minute on its own, exactly like the
+        // status-bar clock, with no need to wake this app (the
+        // bitmap clock lagged 4-5 minutes on MIUI despite the
+        // alarm-clock chain). We only size it to the placed widget
+        // here; the alarm chain now just rolls the bitmap's dates
+        // over at midnight and keeps the other widgets live.
+        views.setTextViewTextSize(
+            R.id.widget_calendar_clock,
+            TypedValue.COMPLEX_UNIT_DIP,
+            WidgetArt.calendarClockSizeDp(context, size[0], size[1])
         );
         views.setOnClickPendingIntent(
             R.id.widget_calendar_root,

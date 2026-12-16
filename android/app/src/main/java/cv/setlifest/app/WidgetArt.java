@@ -1963,9 +1963,10 @@ final class WidgetArt {
      * date on the left (English weekday in soft cyan,
      * «16 Dec 2026») — no labels under any of them. The time is
      * the device's own local time (ZoneId.systemDefault), exactly
-     * what the phone's status bar shows; the shared per-minute
-     * exact-alarm refresh redraws it so the clock and both dates
-     * roll over correctly. Every size is derived from the placed
+     * what the phone's status bar shows. The digits are a
+     * TextClock in the layout (launcher-redrawn every minute,
+     * never lagging); this bitmap carries the card + dates and
+     * the shared refresh rolls the dates over at midnight. Every size is derived from the placed
      * width/height and shrunk until it measures inside its block —
      * nothing clips or overlaps at 5×2 or when resized.
      */
@@ -2075,16 +2076,40 @@ final class WidgetArt {
             board.text(dateSize, Color.WHITE, true)
         );
 
-        // Centre: device clock, vertically centred on its cap height.
-        float clockBaseline = cy + clockSize * 0.36f;
-        clockPaint.setShadowLayer(
-            16,
-            0,
-            3,
-            alpha(Color.parseColor("#A855F7"), 120)
-        );
-        board.centre(clock, w / 2, clockBaseline, clockPaint);
-        clockPaint.clearShadowLayer();
+        // Centre clock digits are NOT drawn into the bitmap any
+        // more: they are a TextClock in the RemoteViews layout,
+        // redrawn by the launcher itself every minute. A bitmap
+        // clock is only as fresh as the last time Android/MIUI let
+        // this app wake up — that is why it still lagged 4-5
+        // minutes even with setAlarmClock (v1.2.6/1.2.7). The
+        // clockSize/clockW computation above stays so both date
+        // blocks keep exactly the room the TextClock occupies
+        // (CalendarWidget sets its text size from
+        // calendarClockSizeDp, the same formula).
         return board.bitmap;
+    }
+
+    /**
+     * Text size (dp) for the calendar widget's TextClock: the same
+     * sizing the bitmap clock used — as large as the height allows
+     * (~50% of it, cap 72dp), shrunk until the widest "00:00" fits
+     * 40% of the card width.
+     */
+    static float calendarClockSizeDp(
+        Context context,
+        int widthDp,
+        int heightDp
+    ) {
+        float w = Math.max(120, widthDp);
+        float h = Math.max(80, heightDp);
+        float size = Math.min(h * 0.5f, 72f);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTypeface(typeface(context, true));
+        while (size > 20f) {
+            paint.setTextSize(size);
+            if (paint.measureText("00:00") <= w * 0.4f) break;
+            size -= 0.5f;
+        }
+        return Math.max(20f, size);
     }
 }

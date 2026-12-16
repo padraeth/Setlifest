@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- RemoteViews-safe layout only: FrameLayout + ImageView. The
-     design itself is a bitmap drawn by WidgetArt.calendar (Tehran
-     clock centre, Jalali date right, Gregorian date left);
-     tapping anywhere opens the app at the calendar section. -->
+<!-- RemoteViews-safe layout: FrameLayout + ImageView + TextClock.
+     The bitmap (WidgetArt.calendar) draws the aurora card and both
+     date blocks but NOT the clock digits: the centre clock is a
+     real TextClock, which the launcher itself redraws every minute
+     (the same mechanism every accurate clock widget uses), so it
+     can never lag behind the phone clock waiting for this app to
+     be woken. Tapping anywhere opens the app at the calendar. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_calendar_root"
     android:layout_width="match_parent"
@@ -13,4 +16,20 @@
         android:layout_height="match_parent"
         android:scaleType="fitXY"
         android:contentDescription="ویجت تقویم" />
+    <TextClock
+        android:id="@+id/widget_calendar_clock"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center"
+        android:format24Hour="HH:mm"
+        android:format12Hour="HH:mm"
+        android:fontFamily="@font/vazirmatn_bold"
+        android:textColor="#FFFFFF"
+        android:textSize="56sp"
+        android:includeFontPadding="false"
+        android:shadowColor="#78A855F7"
+        android:shadowDx="0"
+        android:shadowDy="3"
+        android:shadowRadius="16" />
 </FrameLayout>
