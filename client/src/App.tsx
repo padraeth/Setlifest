@@ -151,7 +151,9 @@ Mountain, Hash,
 Keyboard,
 Sunrise,
 ChartCandlestick,
-LogOut
+LogOut,
+Menu,
+SquarePen
 } from 'lucide-react';
 import { api } from './api';
 import {
@@ -3571,6 +3573,7 @@ function countBackupMedia(data, alarmMeta) {
 // ============================================================================
 const AI_CONFIG_KEY = 'setlifest_ai_config_v1';
 const AI_CHAT_KEY = 'setlifest_ai_chat_v1';
+const AI_CHATS_KEY = 'setlifest_ai_chats_v1';
 
 // Gemini is the default AI service (first in the list, preselected in
 // Settings > Register AI and in the Work with AI chat until the user
@@ -3751,11 +3754,9 @@ function loadAiConfig() {
   }
 }
 
-function loadAiChat() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(AI_CHAT_KEY) || '[]');
-    if (!Array.isArray(parsed)) return [];
-    return parsed
+function normalizeAiMessages(parsed) {
+  if (!Array.isArray(parsed)) return [];
+  return parsed
       .filter(
         (m) =>
           m &&
@@ -3796,9 +3797,74 @@ function loadAiChat() {
               }))
           : undefined
       }));
+}
+
+function loadAiChat() {
+  try {
+    return normalizeAiMessages(
+      JSON.parse(localStorage.getItem(AI_CHAT_KEY) || '[]')
+    );
   } catch {
     return [];
   }
+}
+
+// --- AI chat sessions (v1.2.9): many conversations, like a chat app.
+// Stored under AI_CHATS_KEY as { activeId, chats: [{ id, title,
+// createdAt, updatedAt, messages }] } and included in the complete
+// backup / Google sync like the rest of the AI state. The old single
+// chat (AI_CHAT_KEY) migrates into the first conversation and keeps
+// mirroring the active conversation for older backups.
+function aiChatTitle(messages) {
+  const first = (messages || []).find(
+    (m) => m.role === 'user' && String(m.content || '').trim()
+  );
+  return first ? String(first.content).trim().replace(/\s+/g, ' ').slice(0, 60) : '';
+}
+
+function makeAiChat(messages = []) {
+  const now = Date.now();
+  return {
+    id: `ai-chat-${now}-${Math.random().toString(36).slice(2, 8)}`,
+    title: aiChatTitle(messages),
+    createdAt: now,
+    updatedAt: now,
+    messages
+  };
+}
+
+function loadAiChatsState() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(AI_CHATS_KEY) || 'null');
+    if (parsed && Array.isArray(parsed.chats) && parsed.chats.length > 0) {
+      const chats = parsed.chats
+        .filter((c) => c && typeof c.id === 'string')
+        .slice(0, 50)
+        .map((c) => {
+          const messages = normalizeAiMessages(c.messages);
+          return {
+            id: c.id,
+            title:
+              typeof c.title === 'string' && c.title
+                ? c.title.slice(0, 80)
+                : aiChatTitle(messages),
+            createdAt: Number(c.createdAt) || Date.now(),
+            updatedAt: Number(c.updatedAt) || Number(c.createdAt) || Date.now(),
+            messages
+          };
+        });
+      if (chats.length > 0) {
+        const activeId = chats.some((c) => c.id === parsed.activeId)
+          ? parsed.activeId
+          : chats[0].id;
+        return { chats, activeId };
+      }
+    }
+  } catch {
+    /* fall through to the legacy single chat */
+  }
+  const migrated = makeAiChat(loadAiChat());
+  return { chats: [migrated], activeId: migrated.id };
 }
 
 function isLocalAiUrl(url) {
@@ -4976,7 +5042,21 @@ function SetlifestCore() {
   });
   // AI assistant states (config + chat persist in their own localStorage keys)
   const [aiConfig, setAiConfig] = useState(() => loadAiConfig());
-  const [aiMessages, setAiMessages] = useState(() => loadAiChat());
+  // Chat sessions: aiMessages is the active conversation's messages;
+  // aiChats holds every conversation (active one included, kept in
+  // step by the persist effect below).
+  const [aiInitialChats] = useState(() => loadAiChatsState());
+  const [aiChats, setAiChats] = useState(aiInitialChats.chats);
+  const [activeAiChatId, setActiveAiChatId] = useState(
+    aiInitialChats.activeId
+  );
+  const [aiMessages, setAiMessages] = useState(
+    () =>
+      aiInitialChats.chats.find((c) => c.id === aiInitialChats.activeId)
+        ?.messages || []
+  );
+  const [aiChatListOpen, setAiChatListOpen] = useState(false);
+  const [aiChatDeleteId, setAiChatDeleteId] = useState(null);
   const [aiInput, setAiInput] = useState('');
   const aiInputRef = useRef(null);
   // The AI composer grows with the message (Enter inserts a newline,
@@ -4992,7 +5072,7 @@ function SetlifestCore() {
   const [aiStreamText, setAiStreamText] = useState('');
   const [aiError, setAiError] = useState('');
   const [aiUndo, setAiUndo] = useState(null); // { snapshot } before last AI changes
-  // The AI chat is a floating button + bottom sheet, opened from anywhere;
+  // The AI chat is a floating button opening a full-screen chat page;
   // aiContext remembers which section it was opened from so changes land
   // in that section (e.g. opened in the calendar -> calendar notes).
   const [aiOpen, setAiOpen] = useState(false);
@@ -5019,6 +5099,10 @@ function SetlifestCore() {
   aiConfigRef.current = aiConfig;
   const aiMessagesRef = useRef(aiMessages);
   aiMessagesRef.current = aiMessages;
+  const aiChatsRef = useRef(aiChats);
+  aiChatsRef.current = aiChats;
+  const activeAiChatIdRef = useRef(activeAiChatId);
+  activeAiChatIdRef.current = activeAiChatId;
   const googleSessionRef = useRef(googleSession);
   googleSessionRef.current = googleSession;
   const googleAuthReturnRef = useRef(null);
@@ -5202,14 +5286,44 @@ function SetlifestCore() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [usdRate.rateToman, goalTransfer.open]);
 
-  // Persist AI chat history (separate key; rides in the complete backup)
+  // Persist AI chat sessions (own key; rides in the complete backup).
+  // The active conversation's live messages merge into aiChats here,
+  // and AI_CHAT_KEY keeps mirroring the active conversation.
+  useEffect(() => {
+    setAiChats((prev) => {
+      const current = prev.find((c) => c.id === activeAiChatId);
+      if (!current || current.messages === aiMessages) return prev;
+      return prev.map((c) =>
+        c.id === activeAiChatId
+          ? {
+              ...c,
+              messages: aiMessages.slice(-80),
+              title: aiChatTitle(aiMessages) || c.title,
+              updatedAt: Date.now()
+            }
+          : c
+      );
+    });
+  }, [aiMessages, activeAiChatId]);
+
   useEffect(() => {
     try {
+      const chats = aiChats
+        .map((c) =>
+          c.id === activeAiChatId
+            ? { ...c, messages: aiMessages.slice(-80) }
+            : c
+        )
+        .slice(0, 50);
+      localStorage.setItem(
+        AI_CHATS_KEY,
+        JSON.stringify({ activeId: activeAiChatId, chats })
+      );
       localStorage.setItem(AI_CHAT_KEY, JSON.stringify(aiMessages.slice(-80)));
     } catch (err) {
       console.error('AI chat save failed:', err);
     }
-  }, [aiMessages]);
+  }, [aiChats, aiMessages, activeAiChatId]);
 
   // Persist the timer (own key; a running countdown keeps its end time)
   useEffect(() => {
@@ -5232,6 +5346,22 @@ function SetlifestCore() {
         localStorage.setItem(
           AI_CHAT_KEY,
           JSON.stringify((aiMessagesRef.current || []).slice(-80))
+        );
+        localStorage.setItem(
+          AI_CHATS_KEY,
+          JSON.stringify({
+            activeId: activeAiChatIdRef.current,
+            chats: (aiChatsRef.current || [])
+              .map((c) =>
+                c.id === activeAiChatIdRef.current
+                  ? {
+                      ...c,
+                      messages: (aiMessagesRef.current || []).slice(-80)
+                    }
+                  : c
+              )
+              .slice(0, 50)
+          })
         );
       } catch {
         /* the IndexedDB mirror still holds the newest values */
@@ -9322,6 +9452,16 @@ function SetlifestCore() {
     storage[AI_CHAT_KEY] = JSON.stringify(
       (aiMessagesRef.current || []).slice(-80)
     );
+    storage[AI_CHATS_KEY] = JSON.stringify({
+      activeId: activeAiChatIdRef.current,
+      chats: (aiChatsRef.current || [])
+        .map((c) =>
+          c.id === activeAiChatIdRef.current
+            ? { ...c, messages: (aiMessagesRef.current || []).slice(-80) }
+            : c
+        )
+        .slice(0, 50)
+    });
     const records = await loadAlarmSoundRecords();
     const alarmMeta = alarmSoundMeta(records);
     const alarmSounds = {};
@@ -9531,7 +9671,13 @@ function SetlifestCore() {
     const restoredAiConfig = loadAiConfig();
     setAiConfig(restoredAiConfig);
     setAiDraft(restoredAiConfig || defaultAiDraft());
-    setAiMessages(loadAiChat());
+    const restoredChats = loadAiChatsState();
+    setAiChats(restoredChats.chats);
+    setActiveAiChatId(restoredChats.activeId);
+    setAiMessages(
+      restoredChats.chats.find((c) => c.id === restoredChats.activeId)
+        ?.messages || []
+    );
     const alarmSounds = payload?.files?.alarmSounds;
     if (alarmSounds && typeof alarmSounds === 'object') {
       const urls = { normal: '', pomodoro: '', wake: '' };
@@ -10785,12 +10931,12 @@ function SetlifestCore() {
       return;
     }
     stampLocalChanged();
-  }, [data, timerState, aiConfig, aiMessages]);
+  }, [data, timerState, aiConfig, aiMessages, aiChats, activeAiChatId]);
 
   useEffect(() => {
     if (googleSession?.email) scheduleGoogleAutoSync(4000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, timerState, aiConfig, aiMessages, googleSession?.email]);
+  }, [data, timerState, aiConfig, aiMessages, aiChats, activeAiChatId, googleSession?.email]);
 
   useEffect(() => {
     if (!googleSession?.email) return undefined;
@@ -13386,6 +13532,8 @@ function SetlifestCore() {
           }
           if (result.navigateSection) {
             navigateToSection(result.navigateSection);
+            // Full-screen chat would hide the destination section.
+            setAiOpen(false);
           }
         }
       }
@@ -13449,9 +13597,80 @@ function SetlifestCore() {
     );
   };
 
-  const handleClearAiChat = () => {
-    setAiMessages([]);
+  // --- Chat sessions: new / open / delete conversations. The active
+  // conversation's live messages are merged back before switching, and
+  // empty conversations (never written in) are dropped on the way out.
+  const mergedAiChats = () =>
+    aiChatsRef.current.map((c) =>
+      c.id === activeAiChatIdRef.current
+        ? {
+            ...c,
+            messages: aiMessagesRef.current.slice(-80),
+            title: aiChatTitle(aiMessagesRef.current) || c.title
+          }
+        : c
+    );
+
+  const handleNewAiChat = () => {
+    if (aiSending) return;
+    setAiChatListOpen(false);
+    setAiChatDeleteId(null);
+    if (aiMessagesRef.current.length === 0) {
+      aiInputRef.current?.focus();
+      return;
+    }
+    const chat = makeAiChat();
+    setAiChats([chat, ...mergedAiChats()].slice(0, 50));
+    setActiveAiChatId(chat.id);
+    setAiMessages(chat.messages);
+    setAiInput('');
+    setAiAttachments([]);
     setAiError('');
+    setAiUndo(null);
+    setTimeout(() => aiInputRef.current?.focus(), 60);
+  };
+
+  const handleOpenAiChat = (chatId) => {
+    if (aiSending || chatId === activeAiChatIdRef.current) {
+      setAiChatListOpen(false);
+      return;
+    }
+    const chats = mergedAiChats().filter(
+      (c) => c.id === chatId || c.messages.length > 0
+    );
+    const target = chats.find((c) => c.id === chatId);
+    if (!target) return;
+    setAiChats(chats);
+    setActiveAiChatId(target.id);
+    setAiMessages(target.messages);
+    setAiChatListOpen(false);
+    setAiChatDeleteId(null);
+    setAiInput('');
+    setAiAttachments([]);
+    setAiError('');
+    setAiUndo(null);
+  };
+
+  const handleDeleteAiChat = (chatId) => {
+    if (aiSending) return;
+    if (aiChatDeleteId !== chatId) {
+      setAiChatDeleteId(chatId);
+      return;
+    }
+    setAiChatDeleteId(null);
+    const chats = mergedAiChats().filter((c) => c.id !== chatId);
+    if (chatId !== activeAiChatIdRef.current) {
+      setAiChats(chats);
+      return;
+    }
+    const next = chats.find((c) => c.messages.length > 0) || makeAiChat();
+    setAiChats(chats.length > 0 ? chats : [next]);
+    setActiveAiChatId(next.id);
+    setAiMessages(next.messages);
+    setAiInput('');
+    setAiAttachments([]);
+    setAiError('');
+    setAiUndo(null);
   };
 
   // Back Chevron Helper (rotates nicely in LTR)
@@ -28330,7 +28549,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.2.8</span>
+        <span dir="ltr">1.2.9</span>
       </p>
     </div>
   );
@@ -29262,43 +29481,63 @@ function SetlifestCore() {
             'یک عادت خوب جدید بساز: ',
             'اطلاعاتم را بررسی کن و برای امروز برنامه پیشنهاد بده'
           ]);
+    const activeAiChat = aiChats.find((c) => c.id === activeAiChatId);
+    const sortedAiChats = [...aiChats].sort(
+      (a, b) => b.updatedAt - a.updatedAt
+    );
+    const aiChatDateLabel = (ts) => {
+      const d = new Date(ts);
+      const time = d.toLocaleTimeString(isEn ? 'en-US' : 'fa-IR', {
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+      if (isEn) return `${d.toLocaleDateString('en-US')} · ${time}`;
+      const parts = getJalaliParts(d);
+      const day = parts.day.toLocaleString('fa-IR');
+      const month = JALALI_MONTH_NAMES_FA[parts.month - 1] || '';
+      return `${day} ${month} · ${time}`;
+    };
     return (
       <div
-        className="fixed inset-0 z-[70] bg-black/70 flex items-end justify-center"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) setAiOpen(false);
-        }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('کار با هوش مصنوعی', 'Work with AI')}
+        className="fixed inset-0 z-[70] bg-[#06080D] flex flex-col"
       >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('کار با هوش مصنوعی', 'Work with AI')}
-          className={`setlifest-ai-sheet-in w-full max-w-lg max-h-[88dvh] flex flex-col rounded-t-[30px] ${ui.cardStrong}`}
-        >
-          <div className="flex items-center gap-2.5 px-4 pt-4 pb-3 border-b border-white/[0.08]">
+          <div className="shrink-0 flex items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 border-b border-white/[0.08] bg-[#0B0F17]">
+            <button
+              type="button"
+              onClick={() => setAiChatListOpen(true)}
+              className="p-2.5 rounded-2xl bg-[#161B26] border border-white/[0.09] text-white/80 hover:text-white shrink-0"
+              aria-label={t('چت‌های قبلی', 'Previous chats')}
+            >
+              <Menu className="w-5 h-5" />
+            </button>
             <span className="w-10 h-10 rounded-2xl bg-[#1D4ED8] border border-[#3B82F6]/50 flex items-center justify-center shrink-0">
               <Bot className="w-5 h-5 text-white" />
             </span>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-black text-white leading-tight">
-                {t('هوش مصنوعی', 'AI Assistant')}
+              <p
+                dir="auto"
+                className="text-sm font-black text-white leading-tight truncate text-start"
+              >
+                {activeAiChat?.title || t('هوش مصنوعی', 'AI Assistant')}
               </p>
-              <p className="text-[11px] font-bold text-white/55 leading-tight mt-0.5">
+              <p className="text-[11px] font-bold text-white/55 leading-tight mt-0.5 truncate">
                 {t('بخش فعلی: ', 'Current section: ')}
                 <span className="text-[#60A5FA]">{contextLabel}</span>
                 {t(' · دسترسی کامل به همه بخش‌ها', ' · full access to all sections')}
               </p>
             </div>
-            {aiMessages.length > 0 && (
-              <button
-                type="button"
-                onClick={handleClearAiChat}
-                className="p-2.5 rounded-2xl bg-[#161B26] border border-white/[0.09] text-white/60 hover:text-red-400 shrink-0"
-                aria-label={t('پاک کردن چت', 'Clear chat')}
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleNewAiChat}
+              className="flex items-center gap-1.5 px-3 py-2.5 rounded-2xl bg-[#1D4ED8] border border-[#3B82F6]/50 text-white text-xs font-black shrink-0"
+              aria-label={t('نیو چت', 'New chat')}
+            >
+              <SquarePen className="w-4 h-4" />
+              <span>{t('نیو چت', 'New chat')}</span>
+            </button>
             <button
               type="button"
               onClick={() => setAiOpen(false)}
@@ -29308,7 +29547,8 @@ function SetlifestCore() {
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+            <div className="max-w-3xl mx-auto space-y-4">
 
         {!aiRegistered ? (
           <div className={`rounded-[28px] p-7 text-center space-y-4 ${ui.card}`}>
@@ -29499,10 +29739,17 @@ function SetlifestCore() {
               </div>
             )}
 
-            <form
-              onSubmit={handleSendAiMessage}
-              className={`sticky bottom-0 rounded-[24px] p-2 space-y-2 ${ui.cardStrong}`}
-            >
+
+          </>
+        )}
+            </div>
+          </div>
+        {aiRegistered && (
+          <form
+            onSubmit={handleSendAiMessage}
+            className="shrink-0 border-t border-white/[0.08] bg-[#0B0F17] px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          >
+            <div className={`max-w-3xl mx-auto rounded-[24px] p-2 space-y-2 ${ui.cardStrong}`}>
               {aiAttachments.length > 0 && (
                 <div className="flex flex-wrap gap-2 px-1 pt-1">
                   {aiAttachments.map((att) => (
@@ -29611,11 +29858,90 @@ function SetlifestCore() {
                   <Send className={`w-5 h-5 ${isEn ? '' : '-scale-x-100'}`} />
                 </button>
               </div>
-            </form>
-          </>
+            </div>
+          </form>
         )}
+        {aiChatListOpen && (
+          <div className="absolute inset-0 z-10 flex">
+            <div className="w-[85%] max-w-xs h-full bg-[#0B0F17] border-e border-white/[0.1] flex flex-col shadow-2xl">
+              <div className="shrink-0 flex items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 border-b border-white/[0.08]">
+                <p className="flex-1 text-sm font-black text-white">
+                  {t('چت‌ها', 'Chats')}
+                </p>
+                <button
+                  type="button"
+                  onClick={handleNewAiChat}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-[#1D4ED8] border border-[#3B82F6]/50 text-white text-xs font-black shrink-0"
+                >
+                  <SquarePen className="w-4 h-4" />
+                  <span>{t('نیو چت', 'New chat')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiChatListOpen(false)}
+                  className="p-2 rounded-2xl bg-[#161B26] border border-white/[0.09] text-white/70 hover:text-white shrink-0"
+                  aria-label={t('بستن لیست چت‌ها', 'Close chat list')}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
+                {sortedAiChats.map((chat) => {
+                  const isActive = chat.id === activeAiChatId;
+                  const confirming = aiChatDeleteId === chat.id;
+                  return (
+                    <div
+                      key={chat.id}
+                      className={`flex items-center gap-1 rounded-2xl border px-2 py-1 ${
+                        isActive
+                          ? 'bg-[#1D4ED8]/20 border-[#3B82F6]/60'
+                          : 'bg-[#11151F] border-white/[0.08]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenAiChat(chat.id)}
+                        className="flex-1 min-w-0 text-start px-2 py-1.5"
+                      >
+                        <span
+                          dir="auto"
+                          className="block text-[13px] font-bold text-white leading-snug truncate"
+                        >
+                          {chat.title || t('چت جدید', 'New chat')}
+                        </span>
+                        <span className="block text-[11px] font-bold text-white/45 mt-0.5">
+                          {aiChatDateLabel(chat.updatedAt)}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteAiChat(chat.id)}
+                        className={`shrink-0 rounded-xl font-black ${
+                          confirming
+                            ? 'px-2.5 py-2 bg-red-500/20 border border-red-500/50 text-red-400 text-[11px]'
+                            : 'p-2 text-white/45 hover:text-red-400'
+                        }`}
+                        aria-label={t('حذف این چت', 'Delete this chat')}
+                      >
+                        {confirming ? (
+                          t('حذف؟', 'Delete?')
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="flex-1 h-full bg-black/60"
+              onClick={() => setAiChatListOpen(false)}
+              aria-label={t('بستن لیست چت‌ها', 'Close chat list')}
+            />
           </div>
-        </div>
+        )}
       </div>
     );
   };
