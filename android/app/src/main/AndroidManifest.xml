@@ -188,4 +188,8 @@
          lagged the phone clock by minutes. Granted automatically;
          no user settings trip. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Lets Settings > ساعت ویجت ask the system to exempt Setlifest
+         from battery optimization so MIUI cannot freeze the widget
+         clock's minute ticks. Only requested from that button. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 </manifest>

@@ -3392,7 +3392,9 @@ function nativePlugin() {
         getPendingActions: call('getPendingActions'),
         clearPendingActions: call('clearPendingActions'),
         setWidgetData: call('setWidgetData'),
-        openExternal: call('openExternal')
+        openExternal: call('openExternal'),
+        widgetClockStatus: call('widgetClockStatus'),
+        openWidgetClockSettings: call('openWidgetClockSettings')
       };
     }
   } catch {
@@ -3580,16 +3582,17 @@ const AI_PROVIDERS = [
     labelEn: 'Google Gemini',
     protocol: 'gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    modelPlaceholder: 'gemini-4-hydrogen',
+    modelPlaceholder: 'gemini-3.8-flash',
     models: [
-      'gemini-4-hydrogen',
-      'gemini-4-neon',
-      'gemini-4-carbon',
       'gemini-3.8-flash',
       'gemini-3.6-flash',
-      'gemini-3.5-flash-lite'
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-4-hydrogen',
+      'gemini-4-neon',
+      'gemini-4-carbon'
     ],
-    defaultModel: 'gemini-4-hydrogen',
+    defaultModel: 'gemini-3.8-flash',
     keyPlaceholder: 'AIza...'
   },
   {
@@ -3652,6 +3655,21 @@ const AI_PROVIDERS = [
     modelPlaceholder: 'model-name'
   },
   {
+    id: 'sambanova',
+    labelFa: 'SambaNova',
+    labelEn: 'SambaNova',
+    protocol: 'openai',
+    baseUrl: 'https://api.sambanova.ai/v1',
+    modelPlaceholder: 'Meta-Llama-3.3-70B-Instruct',
+    models: [
+      'Meta-Llama-3.3-70B-Instruct',
+      'Meta-Llama-3.1-405B-Instruct',
+      'DeepSeek-V3-0324',
+      'Qwen3-32B'
+    ],
+    defaultModel: 'Meta-Llama-3.3-70B-Instruct'
+  },
+  {
     id: 'custom',
     labelFa: 'سفارشی (سازگار با OpenAI)',
     labelEn: 'Custom (OpenAI-compatible)',
@@ -3670,9 +3688,11 @@ function aiProviderById(id) {
 // (a model the user typed themselves is left untouched).
 const AI_MODEL_UPGRADES = {
   gemini: {
-    'gemini-2.5-flash': 'gemini-4-hydrogen',
+    'gemini-2.5-flash': 'gemini-3.8-flash',
     'gemini-2.5-pro': 'gemini-4-neon',
-    'gemini-3.5-flash': 'gemini-4-hydrogen',
+    'gemini-3.5-flash': 'gemini-3.8-flash',
+    'gemini-3.6-flash': 'gemini-3.8-flash',
+    'gemini-3.7-flash': 'gemini-3.8-flash',
     'gemini-4-argon': 'gemini-4-carbon'
   },
   openai: {
@@ -3918,7 +3938,7 @@ function aiAttachmentText(att) {
 // words appear almost immediately instead of after the whole answer;
 // onChunk receives the raw text accumulated so far. Without onChunk
 // it is a plain request/response (connection test).
-async function callAiApi(
+async function callAiApiAttempt(
   cfg,
   systemPrompt,
   history,
@@ -4069,7 +4089,7 @@ async function callAiApi(
     let res = await doFetch(body);
     // A model that rejects thinkingConfig gets one retry without it.
     if (
-      !res.ok &&
+      res.status === 400 &&
       cfg.protocol === 'gemini' &&
       body.generationConfig?.thinkingConfig
     ) {
@@ -4089,12 +4109,14 @@ async function callAiApi(
         /* non-JSON response */
       }
       const detail = json?.error?.message || json?.message || raw.slice(0, 200) || '';
-      throw new Error(
+      const apiError = new Error(
         tt(
           `خطای API (${res.status})${detail ? `: ${detail}` : ''}`,
           `API error (${res.status})${detail ? `: ${detail}` : ''}`
         )
       );
+      apiError.status = res.status;
+      throw apiError;
     }
     if (streaming && res.body && typeof res.body.getReader === 'function') {
       const reader = res.body.getReader();
@@ -4183,6 +4205,79 @@ async function callAiApi(
   } finally {
     clearTimeout(timer);
   }
+}
+
+// Gemini models are often briefly overloaded (503 "high demand") or
+// rate-limited (429) on the free tier. Instead of showing that error,
+// retry once with a short pause, then fall back through the other
+// flash models until one answers. Only when every model fails does
+// the user see an error. Other providers keep the single-call path.
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite'
+];
+
+async function callAiApi(
+  cfg,
+  systemPrompt,
+  history,
+  userText,
+  isEn,
+  attachments = [],
+  onChunk = null
+) {
+  if (cfg.protocol !== 'gemini') {
+    return callAiApiAttempt(cfg, systemPrompt, history, userText, isEn, attachments, onChunk);
+  }
+  const tt = (fa, en) => (isEn ? en : fa);
+  const selected = (cfg.model || '').trim();
+  const chain = [selected, ...GEMINI_FALLBACK_MODELS].filter(
+    (m, i, all) => m && all.indexOf(m) === i
+  );
+  let lastError = null;
+  for (const model of chain) {
+    // Two tries per model: the first 503/429 is often a seconds-long
+    // spike, so one short pause and retry before moving on.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let streamed = false;
+      const chunkGuard = onChunk
+        ? (text) => {
+            streamed = true;
+            onChunk(text);
+          }
+        : null;
+      try {
+        return await callAiApiAttempt(
+          { ...cfg, model },
+          systemPrompt,
+          history,
+          userText,
+          isEn,
+          attachments,
+          chunkGuard
+        );
+      } catch (err) {
+        lastError = err;
+        const status = err && err.status;
+        const retryable =
+          status === 503 || status === 429 || status === 500 || status === 404;
+        // Never retry/fall back after partial text streamed (the user
+        // is already reading it) or on auth/bad-request errors.
+        if (!retryable || streamed) throw err;
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+      }
+    }
+  }
+  throw new Error(
+    tt(
+      'مدل‌های Gemini الان شلوغ‌اند و پاسخ ندادند. چند دقیقه دیگر دوباره تلاش کنید.',
+      'Gemini models are busy right now and did not answer. Please try again in a few minutes.'
+    ) + (lastError ? ` (${lastError.message})` : '')
+  );
 }
 
 // The streamed raw answer is the {"reply": ..., "operations": [...]}
@@ -4810,7 +4905,8 @@ function SetlifestCore() {
   const [settingsPassword, setSettingsPassword] = useState('');
   const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
   const [backupStatusMsg, setBackupStatusMsg] = useState('');
-  const [settingsView, setSettingsView] = useState(null); // null | 'language' | 'ai' | 'google' | 'credentials' | 'backup' | 'time'
+  const [settingsView, setSettingsView] = useState(null); // null | 'language' | 'ai' | 'google' | 'credentials' | 'backup' | 'time' | 'widgetclock'
+  const [widgetClockStatus, setWidgetClockStatus] = useState(null);
   // Google accounts (connected accounts persist in their own localStorage
   // key; the access token persists on this device only, never in backups)
   const [googleAccounts, setGoogleAccounts] = useState(() =>
@@ -28028,6 +28124,91 @@ function SetlifestCore() {
     </div>
   );
 
+  const renderWidgetClockSettings = () => {
+    const status = widgetClockStatus;
+    const openKind = (kind) => {
+      nativePlugin()?.openWidgetClockSettings?.({ kind }).catch(() => {});
+    };
+    const row = (ok, fa, en, kind, btnFa, btnEn) => (
+      <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#11151F] border border-white/[0.09] px-4 py-3">
+        <span className="text-sm font-bold text-white/85 leading-relaxed">
+          {ok ? '✅ ' : '⚠️ '}
+          {t(fa, en)}
+        </span>
+        {!ok && (
+          <button
+            type="button"
+            onClick={() => openKind(kind)}
+            className="shrink-0 rounded-xl bg-[#1D4ED8] px-3 py-2 text-xs font-black text-white"
+          >
+            {t(btnFa, btnEn)}
+          </button>
+        )}
+      </div>
+    );
+    return renderSettingsSubPage(
+      t('ساعت ویجت', 'Widget Clock'),
+      <div className="space-y-3">
+        <p className="text-xs font-bold text-white/55 leading-relaxed">
+          {t(
+            'اگر ساعت ویجت از ساعت گوشی عقب می‌ماند، گوشی (به‌خصوص شیائومی) به‌روزرسانی هر دقیقهٔ ویجت را می‌خواباند. این سه مورد را یک بار روشن کنید تا ساعت ویجت همیشه دقیق باشد:',
+            'If the widget clock lags the phone clock, the phone (especially Xiaomi) is freezing the per-minute widget update. Turn these on once so the widget clock stays exact:'
+          )}
+        </p>
+        {status ? (
+          <>
+            {row(
+              status.exactAlarm,
+              'هشدار دقیق (Exact alarm) مجاز است',
+              'Exact alarms allowed',
+              'exact',
+              'باز کردن تنظیمات',
+              'Open settings'
+            )}
+            {row(
+              status.batteryUnrestricted,
+              'محدودیت باتری برای Setlifest خاموش است',
+              'Battery restriction off for Setlifest',
+              'battery',
+              'خاموش کردن محدودیت',
+              'Turn off restriction'
+            )}
+            <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#11151F] border border-white/[0.09] px-4 py-3">
+              <span className="text-sm font-bold text-white/85 leading-relaxed">
+                {t(
+                  'شروع خودکار (Autostart) در تنظیمات شیائومی برای Setlifest روشن باشد',
+                  'Autostart on for Setlifest in Xiaomi settings'
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => openKind('autostart')}
+                className="shrink-0 rounded-xl bg-[#1D4ED8] px-3 py-2 text-xs font-black text-white"
+              >
+                {t('باز کردن', 'Open')}
+              </button>
+            </div>
+            {status.lastRefreshAt > 0 && (
+              <p className="text-[11px] font-bold text-white/40">
+                {t('آخرین به‌روزرسانی ویجت: ', 'Last widget update: ')}
+                <span dir="ltr">
+                  {new Date(status.lastRefreshAt).toLocaleTimeString()}
+                </span>
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="text-xs font-bold text-white/55 leading-relaxed">
+            {t(
+              'این بخش فقط داخل اپ اندروید کار می‌کند.',
+              'This only works inside the Android app.'
+            )}
+          </p>
+        )}
+      </div>
+    );
+  };
+
   const renderSettingsMain = () => (
     <div className="space-y-3">
       {renderProfilePhotoCard()}
@@ -28062,6 +28243,22 @@ function SetlifestCore() {
         icon: <Clock className="w-4.5 h-4.5 text-white" />,
         onClick: () => setSettingsView('time')
       })}
+      {renderSettingsRow({
+        title: t('ساعت ویجت', 'Widget Clock'),
+        icon: <Clock className="w-4.5 h-4.5 text-white" />,
+        onClick: () => {
+          setSettingsView('widgetclock');
+          const plugin = nativePlugin();
+          if (plugin?.widgetClockStatus) {
+            plugin
+              .widgetClockStatus()
+              .then((status) => setWidgetClockStatus(status || null))
+              .catch(() => setWidgetClockStatus(null));
+          } else {
+            setWidgetClockStatus(null);
+          }
+        }
+      })}
       <button
         type="button"
         onClick={handleLogout}
@@ -28080,7 +28277,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.2.5</span>
+        <span dir="ltr">1.2.6</span>
       </p>
     </div>
   );
@@ -29375,6 +29572,8 @@ function SetlifestCore() {
       ? renderBackupSettings()
       : settingsView === 'time'
       ? renderTimeView()
+      : settingsView === 'widgetclock'
+      ? renderWidgetClockSettings()
       : renderSettingsMain();
 
   // ---------------- SECTION NAVIGATION ----------------

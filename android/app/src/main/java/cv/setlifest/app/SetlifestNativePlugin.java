@@ -1,7 +1,13 @@
 package cv.setlifest.app;
 
+import android.app.AlarmManager;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
+import android.os.PowerManager;
+import android.provider.Settings;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -103,6 +109,94 @@ public class SetlifestNativePlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("url", url == null ? "" : url);
         call.resolve(result);
+    }
+
+    /**
+     * Widget-clock health for Settings > ساعت ویجت: whether exact
+     * alarms are allowed, whether battery optimization is off for
+     * the app (MIUI freezes widget ticks otherwise), the device
+     * maker, and when the widgets last redrew.
+     */
+    @PluginMethod
+    public void widgetClockStatus(PluginCall call) {
+        Context context = getContext();
+        AlarmManager alarms = (AlarmManager) context.getSystemService(
+            Context.ALARM_SERVICE
+        );
+        PowerManager power = (PowerManager) context.getSystemService(
+            Context.POWER_SERVICE
+        );
+        JSObject result = new JSObject();
+        result.put(
+            "exactAlarm",
+            Build.VERSION.SDK_INT < 31 ||
+            (alarms != null && alarms.canScheduleExactAlarms())
+        );
+        result.put(
+            "batteryUnrestricted",
+            power != null &&
+            power.isIgnoringBatteryOptimizations(context.getPackageName())
+        );
+        result.put("manufacturer", Build.MANUFACTURER == null ? "" : Build.MANUFACTURER);
+        result.put(
+            "lastRefreshAt",
+            WidgetData.prefs(context).getLong("last_widget_refresh_at", 0)
+        );
+        // Opening this page also re-arms the minute chain.
+        WidgetData.refreshAll(context);
+        call.resolve(result);
+    }
+
+    /**
+     * Open the system screen that fixes one widget-clock blocker:
+     * kind = exact | battery | autostart | app. Autostart is the
+     * Xiaomi/MIUI permission that gates background broadcasts;
+     * falls back to the app-details page when the MIUI screen is
+     * not present.
+     */
+    @PluginMethod
+    public void openWidgetClockSettings(PluginCall call) {
+        Context context = getContext();
+        String kind = call.getString("kind", "app");
+        String pkg = context.getPackageName();
+        Intent intent = null;
+        try {
+            if ("exact".equals(kind) && Build.VERSION.SDK_INT >= 31) {
+                intent = new Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:" + pkg)
+                );
+            } else if ("battery".equals(kind)) {
+                intent = new Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + pkg)
+                );
+            } else if ("autostart".equals(kind)) {
+                intent = new Intent();
+                intent.setComponent(
+                    new ComponentName(
+                        "com.miui.securitycenter",
+                        "com.miui.permcenter.autostart.AutoStartManagementActivity"
+                    )
+                );
+            }
+            if (intent == null) throw new Exception("no intent");
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + pkg)
+                );
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(fallback);
+            } catch (Exception ignored) {
+                call.reject("could not open settings");
+                return;
+            }
+        }
+        call.resolve();
     }
 
     /** Section requested by a widget tap before the app was ready. */

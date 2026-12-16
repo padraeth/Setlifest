@@ -162,7 +162,7 @@ public final class WidgetData {
      * This must be an EXACT alarm: the previous inexact
      * setAndAllowWhileIdle alarm was batched and throttled by the
      * system (Doze quota, MIUI battery management), so on Hosein's
-     * Xiaomi the calendar widget lagged the phone clock by ~12
+     * Xiaomi the calendar widget lagged the phone clock by 12, then 33,
      * minutes. USE_EXACT_ALARM (manifest) makes
      * canScheduleExactAlarms() true on Android 12+ without a user
      * settings trip — this app has a clock widget, so exact minute
@@ -192,14 +192,49 @@ public final class WidgetData {
             );
             long now = System.currentTimeMillis();
             long nextMinute = (now / 60000 + 1) * 60000 + 250;
+
+            // Primary: an alarm-clock alarm. This is the most
+            // reliable trigger Android offers — exempt from Doze
+            // and app-standby buckets — and, crucially on Xiaomi/
+            // MIUI, it is not held back by the autostart/battery
+            // gating that silently swallowed the plain exact-alarm
+            // broadcasts (the widget lagged 33 minutes behind the
+            // phone clock even with USE_EXACT_ALARM granted). The
+            // trade-off: Android shows it as the next alarm (small
+            // alarm icon / "next alarm" in clock widgets). For a
+            // clock widget that must never lag, that is worth it.
+            // The show intent opens the app at the calendar.
+            try {
+                alarms.setAlarmClock(
+                    new AlarmManager.AlarmClockInfo(
+                        nextMinute,
+                        openSectionIntent(context, "calendar", 9002)
+                    ),
+                    pending
+                );
+            } catch (Exception ignored) {
+                // fall through to the exact alarm below
+            }
+
+            // Backup: the exact allow-while-idle alarm a few
+            // seconds later, in case the alarm-clock path is ever
+            // unavailable. Whichever fires first redraws and
+            // re-arms both (same request codes replace, so the
+            // chain never duplicates).
             boolean exact = android.os.Build.VERSION.SDK_INT < 31 ||
                 alarms.canScheduleExactAlarms();
             if (exact) {
                 try {
                     alarms.setExactAndAllowWhileIdle(
                         AlarmManager.RTC_WAKEUP,
-                        nextMinute,
-                        pending
+                        nextMinute + 15000,
+                        PendingIntent.getBroadcast(
+                            context,
+                            9003,
+                            intent,
+                            PendingIntent.FLAG_UPDATE_CURRENT |
+                            PendingIntent.FLAG_IMMUTABLE
+                        )
                     );
                     return;
                 } catch (SecurityException denied) {
@@ -208,8 +243,14 @@ public final class WidgetData {
             }
             alarms.setAndAllowWhileIdle(
                 AlarmManager.RTC_WAKEUP,
-                nextMinute,
-                pending
+                nextMinute + 15000,
+                PendingIntent.getBroadcast(
+                    context,
+                    9003,
+                    intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT |
+                    PendingIntent.FLAG_IMMUTABLE
+                )
             );
         } catch (Exception ignored) {
             // Widgets still update on the system period.
@@ -218,6 +259,10 @@ public final class WidgetData {
 
     /** Ask every placed Setlifest widget to redraw. */
     static void refreshAll(Context context) {
+        prefs(context)
+            .edit()
+            .putLong("last_widget_refresh_at", System.currentTimeMillis())
+            .apply();
         scheduleMinuteRefresh(context);
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         Class<?>[] providers = {
