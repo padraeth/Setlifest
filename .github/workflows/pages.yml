@@ -1,19 +1,18 @@
 name: Deploy to GitHub Pages
 
-# Builds the static client and publishes it to GitHub Pages.
-# The Pages site is served from the custom domain in CNAME (setlifest.me),
-# so the domain must be re-applied after every deployment — the
-# "Keep the custom domain" step below does that via the Pages API.
-#
-# Data is baked in at build time from the public spreadsheet (no runtime
-# fetch), so the schedule keeps the published data fresh every 4 hours.
+# Builds the static client and publishes it to GitHub Pages, served
+# from the custom domain in CNAME. Also refreshes the data snapshots
+# (public/data/*.json) from their live sources before each build, so
+# the deployed site ships with current rates and calendar data; the
+# schedule keeps it fresh between pushes.
 on:
   push:
     branches: [main]
-  schedule:
-    # 17 minutes past the hour, every 4 hours (UTC)
-    - cron: "17 */4 * * *"
   workflow_dispatch:
+  schedule:
+    # Every 4 hours (UTC). Offset from the top of the hour to avoid the
+    # busiest slot on GitHub's runners.
+    - cron: "17 */4 * * *"
 
 permissions:
   contents: read
@@ -39,16 +38,16 @@ jobs:
       - name: Install dependencies
         run: bun install --no-cache
 
-      - name: Fetch the latest spreadsheet data
+      - name: Refresh data snapshots (dollar rate + economic calendar)
         run: bun run fetch-data
 
       - name: Build the static client
         run: bun run build
 
-      - name: Add the SPA fallback page
+      - name: SPA fallback for client-side routing
         run: cp client/dist/index.html client/dist/404.html
 
-      - name: Set up GitHub Pages
+      - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
       - name: Upload the Pages artifact
@@ -66,9 +65,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-
-      - name: Keep the custom domain
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -X PUT "repos/${{ github.repository }}/pages" -f cname=setlifest.me -F https_enforced=true || true
