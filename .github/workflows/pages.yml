@@ -1,12 +1,20 @@
 name: Deploy to GitHub Pages
 
-# Builds the app and publishes the static export to GitHub Pages.
-# Runs on every push to main (including the "Extract project ZIP" commit,
-# once this workflow file is restored), so the live site stays current.
+# Builds the static client and publishes it to GitHub Pages
+# (custom domain via the CNAME file in the repo root).
+#
+# Runs on every push to main, and also on a schedule so the baked-in
+# data snapshots stay fresh without a manual push: the dollar rate
+# (TGJU) and the economic calendar are fetched at build time into
+# client/public/data/, because neither API is readable from the
+# browser (it sends no CORS headers).
 on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    # Every 4 hours (UTC).
+    - cron: "17 */4 * * *"
 
 permissions:
   contents: read
@@ -15,7 +23,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -32,13 +40,22 @@ jobs:
       - name: Install dependencies
         run: bun install --no-cache
 
-      - name: Build the static export
+      - name: Refresh data snapshots (dollar rate + economic calendar)
+        run: bun run fetch-data
+
+      - name: Build the static client
         run: bun run build
+
+      - name: SPA fallback for GitHub Pages
+        run: cp client/dist/index.html client/dist/404.html
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
 
       - name: Upload the Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: out
+          path: client/dist
 
   deploy:
     needs: build
