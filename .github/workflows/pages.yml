@@ -1,0 +1,64 @@
+name: Deploy to GitHub Pages
+
+# Builds the web app and publishes it to GitHub Pages. Also refreshes the
+# data files (news, cinema, radio, TV, earthquakes, holidays) every 4 hours
+# so the site stays current without a manual step.
+# Requires: Settings → Pages → Source: "GitHub Actions".
+on:
+  push:
+    branches: [main]
+  schedule:
+    # every 4 hours (offset from the hour to avoid peak load)
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Only one Pages deployment at a time; let an in-progress one finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --no-cache
+
+      - name: Fetch fresh data files
+        # Never fail the deploy because one source was briefly unreachable.
+        continue-on-error: true
+        run: bun run fetch-data
+
+      - name: Build the web app
+        run: bun run build
+
+      - name: Add SPA fallback (404 page)
+        run: cp client/dist/index.html client/dist/404.html
+
+      - name: Set up Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the built site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: client/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
