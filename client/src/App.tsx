@@ -257,7 +257,13 @@ class ErrorBoundary extends Component {
   }
 
   handleReset = () => {
-    this.setState({ hasError: false, errorMsg: '' });
+    // A plain re-render loops forever on a deterministic startup crash;
+    // reload so the app truly restarts (data is in localStorage/IDB).
+    try {
+      window.location.reload();
+    } catch {
+      this.setState({ hasError: false, errorMsg: '' });
+    }
   };
 
   render() {
@@ -3863,8 +3869,13 @@ function loadAiChatsState() {
   } catch {
     /* fall through to the legacy single chat */
   }
-  const migrated = makeAiChat(loadAiChat());
-  return { chats: [migrated], activeId: migrated.id };
+  try {
+    const migrated = makeAiChat(loadAiChat());
+    return { chats: [migrated], activeId: migrated.id };
+  } catch {
+    const fresh = makeAiChat([]);
+    return { chats: [fresh], activeId: fresh.id };
+  }
 }
 
 function isLocalAiUrl(url) {
@@ -5057,6 +5068,11 @@ function SetlifestCore() {
   );
   const [aiChatListOpen, setAiChatListOpen] = useState(false);
   const [aiChatDeleteId, setAiChatDeleteId] = useState(null);
+  // The AI chat is a floating button opening a full-screen chat page;
+  // aiContext remembers which section it was opened from so changes land
+  // in that section (e.g. opened in the calendar -> calendar notes).
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiContext, setAiContext] = useState(null); // { id, fa, en } | null
   const [aiInput, setAiInput] = useState('');
   const aiInputRef = useRef(null);
   // The AI composer grows with the message (Enter inserts a newline,
@@ -5072,11 +5088,6 @@ function SetlifestCore() {
   const [aiStreamText, setAiStreamText] = useState('');
   const [aiError, setAiError] = useState('');
   const [aiUndo, setAiUndo] = useState(null); // { snapshot } before last AI changes
-  // The AI chat is a floating button opening a full-screen chat page;
-  // aiContext remembers which section it was opened from so changes land
-  // in that section (e.g. opened in the calendar -> calendar notes).
-  const [aiOpen, setAiOpen] = useState(false);
-  const [aiContext, setAiContext] = useState(null); // { id, fa, en } | null
   const [calendarSelectedKey, setCalendarSelectedKey] = useState(null);
   const [aiDraft, setAiDraft] = useState(
     () => loadAiConfig() || defaultAiDraft()
@@ -28549,7 +28560,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.2.9</span>
+        <span dir="ltr">1.3.0</span>
       </p>
     </div>
   );
