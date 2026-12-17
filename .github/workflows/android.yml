@@ -84,5 +84,7 @@ jobs:
           if gh release view v1.3.1 > /dev/null 2>&1; then
             gh release upload v1.3.1 setlifest.apk --clobber
           else
-            gh release create v1.3.1 setlifest.apk --title "Setlifest v1.3.1" --notes "Urgent startup hotfix: a blank page, a dead sync timer, a 404 on the web manifest, and the Today screen showing wrong data. Signed release APK attached (setlifest.apk)."
+            gh release create v1.3.1 setlifest.apk \
+              --title "Setlifest v1.3.1" \
+              --notes "Setlifest Android app v1.3.1 — urgent startup crash fix: the app no longer opens on the error screen (Cannot access before initialization); AI chat sessions/full-screen chat from v1.2.9 included."
           fi
