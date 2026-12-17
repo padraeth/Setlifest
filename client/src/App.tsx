@@ -4078,7 +4078,7 @@ async function callAiApiAttempt(
     merged.push({ role: 'user', content: attachments.length ? userBlocks : userText });
     body = {
       model,
-      max_tokens: 1536,
+      max_tokens: 8192,
       system: systemPrompt,
       messages: merged,
       ...(streaming ? { stream: true } : {})
@@ -4109,7 +4109,7 @@ async function callAiApiAttempt(
       ],
       generationConfig: {
         temperature: 0.4,
-        maxOutputTokens: 1536,
+        maxOutputTokens: 8192,
         // No long "thinking" pause before the first word: this chat
         // answers and applies app changes, it does not need deep
         // reasoning, and the wait was the main slowness.
@@ -4135,7 +4135,7 @@ async function callAiApiAttempt(
     body = {
       model,
       temperature: 0.4,
-      max_tokens: 1536,
+      max_tokens: 8192,
       ...(streaming ? { stream: true } : {}),
       messages: [
         { role: 'system', content: systemPrompt },
@@ -4419,27 +4419,93 @@ function extractPartialAiReply(raw) {
 }
 
 // The model is asked to answer with {"reply": "...", "operations": [...]}.
-// Anything else is treated as a plain chat reply with no changes.
+// Models (esp. OpenAI-compatible ones like Kimi) deviate: "ops" instead of
+// "operations", markdown fences, prose around the JSON, trailing commas,
+// single quotes — and long operation lists get TRUNCATED at the token
+// limit, leaving unclosed JSON. Parse all of that; salvage every complete
+// operation object from a truncated array; NEVER leak raw JSON to the UI.
+function salvageAiOperations(text) {
+  const ops = [];
+  const src = String(text || '');
+  let i = 0;
+  while (i < src.length) {
+    const start = src.indexOf('{', i);
+    if (start === -1) break;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    let end = -1;
+    for (let j = start; j < src.length; j++) {
+      const ch = src[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+        continue;
+      }
+      if (ch === '"') inStr = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}') {
+        depth--;
+        if (depth === 0) { end = j; break; }
+      }
+    }
+    if (end === -1) { i = start + 1; continue; } // truncated outer object: scan inside it
+    const chunk = src.slice(start, end + 1);
+    if (/"op"\s*:/.test(chunk)) {
+      try {
+        const obj = JSON.parse(chunk.replace(/,\s*([}\]])/g, '$1'));
+        if (obj && typeof obj.op === 'string') ops.push(obj);
+      } catch { /* skip malformed op */ }
+      i = end + 1;
+    } else {
+      i = start + 1;
+    }
+  }
+  return ops;
+}
+
 function parseAiEnvelope(text) {
-  const cleaned = String(text || '')
-    .replace(/```(?:json)?/gi, '')
-    .trim();
+  const raw = String(text || '');
+  const cleaned = raw.replace(/```(?:json)?/gi, '').trim();
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
   if (start !== -1 && end > start) {
-    try {
-      const parsed = JSON.parse(cleaned.slice(start, end + 1));
-      if (parsed && typeof parsed.reply === 'string') {
-        return {
-          reply: parsed.reply,
-          operations: Array.isArray(parsed.operations) ? parsed.operations : []
-        };
-      }
-    } catch {
-      /* fall through to plain reply */
+    const candidate = cleaned.slice(start, end + 1);
+    const attempts = [
+      candidate,
+      candidate.replace(/,\s*([}\]])/g, '$1'),
+      candidate
+        .replace(/,\s*([}\]])/g, '$1')
+        .replace(/'([^'\\]*)'\s*:/g, '"$1":')
+        .replace(/:\s*'([^'\\]*)'/g, ': "$1"')
+    ];
+    for (const attempt of attempts) {
+      try {
+        const parsed = JSON.parse(attempt);
+        if (parsed && typeof parsed.reply === 'string') {
+          const ops = parsed.operations || parsed.ops || parsed.actions;
+          return {
+            reply: parsed.reply,
+            operations: Array.isArray(ops) ? ops : [],
+            parseFailed: false
+          };
+        }
+      } catch { /* try next repair */ }
     }
   }
-  return { reply: String(text || '').trim(), operations: [] };
+  // Envelope-looking but unparseable (usually truncated): extract the
+  // reply text and salvage complete operations; never show the JSON.
+  if (/"reply"\s*:/.test(cleaned) || /"op"\s*:/.test(cleaned)) {
+    const reply = extractPartialAiReply(cleaned);
+    const operations = salvageAiOperations(cleaned);
+    return {
+      reply,
+      operations,
+      parseFailed: operations.length === 0
+    };
+  }
+  return { reply: raw.trim(), operations: [], parseFailed: false };
 }
 
 // ============================================================================
@@ -11618,6 +11684,8 @@ function SetlifestCore() {
       `- {"op":"add_finance_category","kind":"income|expense","name":"..."} / {"op":"update_finance_category","kind":"income|expense","id":"...","name":"..."} / {"op":"delete_finance_category","kind":"income|expense","id":"..."} (دلاری categories; ids from financeCategories)`,
       `- {"op":"add_roadmap_box","title":"...","description":"...","goal":"...","color":"#3B82F6"} / {"op":"update_roadmap_box","id":"...","title":"...","description":"...","goal":"...","color":"#3B82F6"} / {"op":"delete_roadmap_box","id":"..."} (roadmap boxes themselves; ids from roadmaps)`,
       `- {"op":"set_course_part","courseId":"...","partId":"...","done":true|false,"watchedDate":"YYYY-MM-DD"} (tick/untick one course part; ids from library.courses[].chapters[].parts[])`,
+      `- {"op":"set_course_parts","courseId":"...","done":true|false} (tick/untick ALL parts of one course at once; omit courseId to apply to every course; ALWAYS prefer this over many set_course_part operations)`,
+      `- {"op":"clear_course_descriptions"} (delete the description of every course; add "courseId":"..." for just one course)`,
       `- {"op":"set_challenge_day","challengeId":"...","dayIndex":0,"done":true|false} (tick/untick one day of a challenge daily checklist; dayIndex is 0-based)`,
       `- {"op":"set_timer","durationMin":25,"action":"set|start|pause|reset"} (زمان normal timer; durationMin/durationSec optional)`,
       `- {"op":"set_pomodoro","focusMin":25,"breakMin":5,"longBreakMin":15,"rounds":4,"autoStart":true,"action":"start|pause|reset|skip"} (pomodoro settings and/or control; every field optional)`,
@@ -11752,7 +11820,7 @@ function SetlifestCore() {
         ? 'monthly'
         : 'general';
 
-    (Array.isArray(operations) ? operations.slice(0, 50) : []).forEach(
+    (Array.isArray(operations) ? operations.slice(0, 500) : []).forEach(
       (rawOp, i) => {
         if (!rawOp || typeof rawOp !== 'object') return;
         const op = rawOp.op || rawOp.type || rawOp.action;
@@ -12835,6 +12903,61 @@ function SetlifestCore() {
               );
               break;
             }
+            case 'set_course_parts': {
+              const targets = rawOp.courseId
+                ? next.library.courses.filter((x) => x.id === rawOp.courseId)
+                : next.library.courses;
+              let changed = 0;
+              for (const course of targets) {
+                for (const chapter of course.chapters || []) {
+                  for (const part of chapter.parts || []) {
+                    part.done = rawOp.done !== false;
+                    part.watchedDate = part.done
+                      ? part.watchedDate || getTodayKey()
+                      : undefined;
+                    changed++;
+                  }
+                }
+                const allParts = (course.chapters || []).flatMap(
+                  (ch) => ch.parts || []
+                );
+                if (allParts.length && allParts.every((x) => x.done)) {
+                  course.status = 'ended';
+                  course.done = true;
+                } else if (course.status === 'ended') {
+                  course.status = 'in_progress';
+                  course.done = false;
+                }
+              }
+              if (!changed) return;
+              applied.push(
+                t(
+                  `${rawOp.done !== false ? 'تیک' : 'برداشتن تیک'} ${changed} قسمت دوره`,
+                  `${rawOp.done !== false ? 'Checked' : 'Unchecked'} ${changed} course parts`
+                )
+              );
+              break;
+            }
+            case 'clear_course_descriptions': {
+              const targets = rawOp.courseId
+                ? next.library.courses.filter((x) => x.id === rawOp.courseId)
+                : next.library.courses;
+              let cleared = 0;
+              for (const course of targets) {
+                if (course.description) {
+                  course.description = '';
+                  cleared++;
+                }
+              }
+              if (!cleared) return;
+              applied.push(
+                t(
+                  `حذف توضیحات ${cleared} دوره`,
+                  `Cleared descriptions of ${cleared} courses`
+                )
+              );
+              break;
+            }
             case 'set_challenge_day': {
               const challenge = next.library.challenges.find(
                 (x) => x.id === rawOp.challengeId
@@ -13500,11 +13623,11 @@ function SetlifestCore() {
           const now = Date.now();
           if (now - lastStreamPaint < 60) return;
           lastStreamPaint = now;
-          setAiStreamText(extractPartialAiReply(rawSoFar));
+          setAiStreamText(extractPartialAiReply(rawSoFar) || t('در حال انجام…', 'Working…'));
         },
         { timeoutMs: 30000, deadlineMs: 150000 }
       );
-      const { reply, operations } = parseAiEnvelope(rawReply);
+      const { reply, operations, parseFailed } = parseAiEnvelope(rawReply);
       let applied = [];
       if (operations.length > 0) {
         const result = applyAiOperations(dataRef.current, operations);
@@ -13554,7 +13677,19 @@ function SetlifestCore() {
           {
             id: `ai-msg-${Date.now()}-r`,
             role: 'assistant',
-            content: reply || t('انجام شد.', 'Done.'),
+            content:
+              (reply || t('انجام شد.', 'Done.')) +
+              (applied.length > 0
+                ? t(
+                    `\n✅ ${applied.length} تغییر اعمال شد.`,
+                    `\n✅ ${applied.length} change(s) applied.`
+                  )
+                : operations.length > 0 || parseFailed
+                  ? t(
+                      '\n⚠️ تغییرها اعمال نشدند؛ دوباره بگو تا انجام دهم.',
+                      '\n⚠️ The changes were not applied; ask again and I will do them.'
+                    )
+                  : ''),
             applied: applied.length > 0 ? applied : undefined
           }
         ].slice(-80)
@@ -28560,7 +28695,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.3.0</span>
+        <span dir="ltr">1.3.1</span>
       </p>
     </div>
   );
