@@ -490,6 +490,161 @@ function goalCategoriesWithLabels(labels) {
   });
 }
 
+// ============================================================================
+// DESIGN + TOPIC/LABEL CONTROL (v1.3.3)
+// The in-app AI cannot rewrite the compiled APK code from inside, but
+// everything visual/topic-driven is data: design settings (colours,
+// theme preset, corner radius, font scale, per-section accents) and
+// section/tab/box labels live in data.design / data.labelOverrides,
+// are applied through CSS variables, persist with the rest of the
+// state (backup + Google sync included), and are changeable by AI
+// operations and from Settings > ظاهر برنامه. Values are validated
+// here so a bad operation can never break the UI.
+// ============================================================================
+const DESIGN_PRESETS = {
+  midnight: { fa: 'آبی تیره', en: 'Midnight Blue', accent: '#1d4ed8', accentSoft: '#3b82f6', accentText: '#60a5fa', background: '#06080d', surface: '#161b26', surfaceAlt: '#11151f' },
+  violet: { fa: 'بنفش', en: 'Violet', accent: '#7c3aed', accentSoft: '#8b5cf6', accentText: '#a78bfa', background: '#0a0614', surface: '#1b1430', surfaceAlt: '#140f24' },
+  emerald: { fa: 'سبز', en: 'Emerald', accent: '#059669', accentSoft: '#10b981', accentText: '#34d399', background: '#04120d', surface: '#0d2119', surfaceAlt: '#0a1a13' },
+  rose: { fa: 'صورتی', en: 'Rose', accent: '#e11d48', accentSoft: '#f43f5e', accentText: '#fb7185', background: '#14060b', surface: '#2a1019', surfaceAlt: '#200b13' },
+  amber: { fa: 'کهربایی', en: 'Amber', accent: '#d97706', accentSoft: '#f59e0b', accentText: '#fbbf24', background: '#130d04', surface: '#271c0c', surfaceAlt: '#1e1508' },
+  teal: { fa: 'فیروزه‌ای', en: 'Teal', accent: '#0f766e', accentSoft: '#14b8a6', accentText: '#2dd4bf', background: '#041210', surface: '#0c2422', surfaceAlt: '#081b19' },
+  graphite: { fa: 'خاکستری', en: 'Graphite', accent: '#475569', accentSoft: '#64748b', accentText: '#94a3b8', background: '#0a0a0b', surface: '#1c1c1f', surfaceAlt: '#141416' },
+  ocean: { fa: 'اقیانوسی', en: 'Ocean', accent: '#0284c7', accentSoft: '#0ea5e9', accentText: '#38bdf8', background: '#040d16', surface: '#0b1e30', surfaceAlt: '#071726' }
+};
+const DEFAULT_DESIGN = {
+  preset: 'midnight',
+  accent: '#1d4ed8',
+  accentSoft: '#3b82f6',
+  accentText: '#60a5fa',
+  background: '#06080d',
+  surface: '#161b26',
+  surfaceAlt: '#11151f',
+  radius: 16,
+  fontScale: 1,
+  sectionAccents: {}
+};
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+function validHex(v) {
+  return typeof v === 'string' && HEX_COLOR_RE.test(v.trim())
+    ? v.trim().toLowerCase()
+    : null;
+}
+// Named colours models/users commonly say, in English and Persian.
+const NAMED_COLORS = {
+  blue: '#2563eb', 'آبی': '#2563eb', red: '#dc2626', 'قرمز': '#dc2626',
+  green: '#16a34a', 'سبز': '#16a34a', purple: '#7c3aed', violet: '#7c3aed', 'بنفش': '#7c3aed',
+  pink: '#ec4899', 'صورتی': '#ec4899', orange: '#ea580c', 'نارنجی': '#ea580c',
+  yellow: '#ca8a04', 'زرد': '#ca8a04', gold: '#d97706', 'طلایی': '#d97706',
+  teal: '#0f766e', 'فیروزه‌ای': '#0f766e', cyan: '#0891b2', black: '#111827', 'مشکی': '#111827',
+  gray: '#475569', grey: '#475569', 'خاکستری': '#475569', white: '#f8fafc', 'سفید': '#f8fafc'
+};
+function parseDesignColor(v) {
+  if (typeof v !== 'string') return null;
+  const raw = v.trim();
+  return validHex(raw) || NAMED_COLORS[raw.toLowerCase()] || NAMED_COLORS[raw] || null;
+}
+function shadeHex(hex, amt) {
+  const n = parseInt(hex.slice(1), 16);
+  const clamp = (x) => Math.max(0, Math.min(255, x));
+  const r = clamp((n >> 16) + amt), g = clamp(((n >> 8) & 255) + amt), b = clamp((n & 255) + amt);
+  return '#' + ((r << 16) | (g << 8) | b).toString(16).padStart(6, '0');
+}
+function normalizeDesign(d) {
+  const src = d && typeof d === 'object' ? d : {};
+  const preset = DESIGN_PRESETS[src.preset] ? src.preset : 'midnight';
+  const base = { ...DEFAULT_DESIGN, ...DESIGN_PRESETS[preset], preset };
+  const out = { ...base };
+  ['accent', 'accentSoft', 'accentText', 'background', 'surface', 'surfaceAlt'].forEach((k) => {
+    const v = validHex(src[k]);
+    if (v) out[k] = v;
+  });
+  const radius = Number(src.radius);
+  out.radius = Number.isFinite(radius) ? Math.max(0, Math.min(36, Math.round(radius))) : DEFAULT_DESIGN.radius;
+  const fs = Number(src.fontScale);
+  out.fontScale = Number.isFinite(fs) ? Math.max(0.8, Math.min(1.4, Math.round(fs * 100) / 100)) : 1;
+  out.sectionAccents = {};
+  if (src.sectionAccents && typeof src.sectionAccents === 'object') {
+    Object.entries(src.sectionAccents).slice(0, 60).forEach(([k, v]) => {
+      const c = validHex(v);
+      if (c && /^[a-zA-Z0-9_-]{1,40}$/.test(k)) out.sectionAccents[k] = c;
+    });
+  }
+  return out;
+}
+function applyDesignVars(design) {
+  if (typeof document === 'undefined') return;
+  const d = normalizeDesign(design);
+  const root = document.documentElement;
+  root.style.setProperty('--sl-accent', d.accent);
+  root.style.setProperty('--sl-accent-soft', d.accentSoft);
+  root.style.setProperty('--sl-accent-text', d.accentText);
+  root.style.setProperty('--sl-bg', d.background);
+  root.style.setProperty('--sl-surface', d.surface);
+  root.style.setProperty('--sl-surface-alt', d.surfaceAlt);
+  root.style.setProperty('--sl-radius', d.radius + 'px');
+  root.style.setProperty('--bg', d.background);
+  root.style.setProperty('--surface', d.surface);
+  root.style.setProperty('--accent', d.accent);
+  root.style.fontSize = Math.round(16 * d.fontScale) + 'px';
+  root.dataset.slPreset = d.preset;
+}
+// Every renameable section/tab/box label. Overrides in
+// data.labelOverrides[id] win over these defaults in both languages.
+const SECTION_LABELS = [
+  { id: 'home', fa: 'خانه', en: 'Home' },
+  { id: 'tools', fa: 'ابزار', en: 'Tools' },
+  { id: 'goalsTasks', fa: 'اهداف و کارها', en: 'Goals & Tasks' },
+  { id: 'library', fa: 'کتابخانه', en: 'Library' },
+  { id: 'financeGroup', fa: 'مالی', en: 'Finance' },
+  { id: 'challengeGroup', fa: 'چلنج', en: 'Challenge' },
+  { id: 'trade', fa: 'ترید', en: 'Trade' },
+  { id: 'habits', fa: 'عادات', en: 'Habits' },
+  { id: 'goodHabits', fa: 'عادت‌های خوب', en: 'Good Habits' },
+  { id: 'badHabits', fa: 'عادت‌های بد', en: 'Bad Habits' },
+  { id: 'roadmap', fa: 'نقشه راه', en: 'Roadmap' },
+  { id: 'timer', fa: 'زمان', en: 'Time' },
+  { id: 'calendar', fa: 'تقویم', en: 'Calendar' },
+  { id: 'calculator', fa: 'ماشین حساب', en: 'Calculator' },
+  { id: 'goals', fa: 'اهداف', en: 'Goals' },
+  { id: 'tasks', fa: 'کارها', en: 'Tasks' },
+  { id: 'courses', fa: 'دوره‌ها', en: 'Courses' },
+  { id: 'challenges', fa: 'چلنج', en: 'Challenges' },
+  { id: 'books', fa: 'کتاب‌ها', en: 'Books' },
+  { id: 'moviesSeries', fa: 'فیلم و سریال', en: 'Movies & Series' },
+  { id: 'shopping', fa: 'لیست خرید', en: 'Shopping List' },
+  { id: 'moments', fa: 'بهترین لحظات', en: 'Best Moments' },
+  { id: 'trips', fa: 'سفرها', en: 'Trips' },
+  { id: 'finance', fa: 'مدیریت مالی', en: 'Finance' },
+  { id: 'settings', fa: 'تنظیمات', en: 'Settings' },
+  { id: 'ai', fa: 'هوش مصنوعی', en: 'AI Assistant' }
+];
+function normalizeLabelOverrides(o) {
+  const out = {};
+  if (o && typeof o === 'object') {
+    SECTION_LABELS.forEach(({ id }) => {
+      const v = typeof o[id] === 'string' ? o[id].trim().slice(0, 60) : '';
+      if (v) out[id] = v;
+    });
+  }
+  return out;
+}
+function sectionLabel(overrides, id, isEn) {
+  const custom = overrides && typeof overrides[id] === 'string' ? overrides[id].trim() : '';
+  if (custom) return custom;
+  const def = SECTION_LABELS.find((x) => x.id === id);
+  return def ? (isEn ? def.en : def.fa) : id;
+}
+function findSectionLabelId(wanted) {
+  const w = String(wanted || '').trim().toLowerCase();
+  if (!w) return null;
+  const byId = SECTION_LABELS.find((x) => x.id.toLowerCase() === w.replace(/[\s_-]+/g, ''));
+  if (byId) return byId.id;
+  const byName = SECTION_LABELS.find(
+    (x) => x.en.toLowerCase() === w || x.fa === String(wanted).trim()
+  );
+  return byName ? byName.id : null;
+}
+
 // 4 Seasons (Q1..Q4) x 3 months inside 'ماهانه' (starting Farvardin)
 const SEASONS = [
   { fa: 'فصل اول', en: 'Q1', seasonFa: 'بهار', seasonEn: 'Spring', months: [1, 2, 3] },
@@ -1194,6 +1349,8 @@ function buildInitialData() {
     weekTimes: {},
     // User-renamed اهداف section labels, keyed growth|finance|career.
     goalCategoryLabels: {},
+    design: { ...DEFAULT_DESIGN },
+    labelOverrides: {},
     // Library lists (courses / books / movies / series / shopping / moments /
     // challenges / trips / finance)
     library: {
@@ -2457,6 +2614,13 @@ function loadSafeState() {
       dollarBalanceAdjustment:
         Number(parsed?.dollarBalanceAdjustment) || 0,
       tradeJournal: normalizeTradeJournal(parsed?.tradeJournal),
+      goalCategoryLabels:
+        parsed?.goalCategoryLabels &&
+        typeof parsed.goalCategoryLabels === 'object'
+          ? parsed.goalCategoryLabels
+          : {},
+      design: normalizeDesign(parsed?.design),
+      labelOverrides: normalizeLabelOverrides(parsed?.labelOverrides),
       ...roadmapDataFields(roadmaps)
     };
   } catch {
@@ -5306,6 +5470,11 @@ function SetlifestCore() {
   const lang = data.language === 'en' ? 'en' : 'fa';
   const isEn = lang === 'en';
   const t = (faText, enText) => (isEn ? enText : faText);
+  // Design settings -> CSS variables, instantly, app-wide.
+  useEffect(() => {
+    applyDesignVars(data.design);
+  }, [data.design]);
+  const sl = (id) => sectionLabel(data.labelOverrides, id, isEn);
 
   // Live timer readings (normal + pomodoro remaining)
   const timerRemainingSec =
@@ -11612,6 +11781,15 @@ function SetlifestCore() {
       goalCategories: goalCategoriesWithLabels(d.goalCategoryLabels).map(
         (c) => ({ id: c.id, labelFa: c.labelFa, labelEn: c.labelEn })
       ),
+      design: normalizeDesign(d.design),
+      designPresets: Object.keys(DESIGN_PRESETS),
+      labelOverrides: normalizeLabelOverrides(d.labelOverrides),
+      sectionLabels: SECTION_LABELS.map((x) => ({
+        id: x.id,
+        current: sectionLabel(d.labelOverrides, x.id, isEn),
+        defaultFa: x.fa,
+        defaultEn: x.en
+      })),
       tasks: d.tasks || [],
       periods: d.periods || null,
       weekTimes: d.weekTimes || {},
@@ -11773,7 +11951,12 @@ function SetlifestCore() {
       `- {"op":"add_withdrawal","amount":250,"date":"YYYY-MM-DD","accountId":"...","note":"..."} / {"op":"delete_withdrawal","id":"..."} (account withdrawals; ids from tradeJournalSettings.withdrawals)`,
       `- {"op":"set_challenge_settings","accountId":"...","initialBalance":1000,"target":10,"maxDrawdown":10,"dailyDrawdown":5,"dailyMode":"daily|initial"} (prop challenge settings per account; target/drawdowns are percents, null removes that limit)`,
       `- {"op":"navigate","section":"home|calculator|trade|trade-journal|trade-time|trade-news|habits|good-habits|bad-habits|roadmap|time|pomodoro|alarm|calendar|tasks|goals|library|courses|challenges|books|movies|shopping|moments|trips|finance|settings"} (open that section for the user, e.g. after applying a change there)`,
-      `You cannot change the app's code or design; if asked, say so in "reply" and offer a data change instead.`
+      `- {"op":"set_design","preset":"midnight|violet|emerald|rose|amber|teal|graphite|ocean","accent":"#7C3AED","background":"#0A0614","surface":"#1B1430","radius":16,"fontScale":1.1} (change the app's internal design/theme instantly: theme preset and/or colours as #RRGGBB hex or a colour name, corner radius 0-36, font scale 0.8-1.4; every field optional, combine freely. Example: user says «رنگ برنامه رو بنفش کن» -> {"op":"set_design","preset":"violet"}; «گوشه‌ها رو گردتر و فونت رو بزرگ‌تر کن» -> {"op":"set_design","radius":28,"fontScale":1.15})`,
+      `- {"op":"set_section_accent","section":"trade|habits|roadmap|library|courses|finance|goals|calendar|timer","color":"#F59E0B"} (accent colour for one section)`,
+      `- {"op":"reset_design"} (back to the default midnight-blue design)`,
+      `- {"op":"rename_label","section":"home|tools|goalsTasks|library|financeGroup|challengeGroup|trade|habits|goodHabits|badHabits|roadmap|timer|calendar|calculator|goals|tasks|courses|challenges|books|moviesSeries|shopping|moments|trips|finance|settings|ai","title":"..."} (rename ANY section/tab/box title in the app; current titles are in sectionLabels in the app data. Example: «اسم بخش ترید رو بذار بازار» -> {"op":"rename_label","section":"trade","title":"بازار"})`,
+      `- {"op":"reset_labels"} (restore all section titles to defaults)`,
+      `You CAN change the app's topics, section titles and internal design (theme, colours, corner radius, font size) with the design/label operations above — they apply instantly inside the app. NEVER claim a title or the design is fixed in the code or that you cannot change it. The only thing you cannot do is rewrite the app's compiled program code itself; everything the user sees (data, topics, titles, design) is yours to change when asked.`
     ];
     lines.push(`Current app data — every section (JSON):`, buildAiSnapshot(dataRef.current));
     return lines.join('\n');
@@ -11811,6 +11994,8 @@ function SetlifestCore() {
       ),
       weekTimes: { ...(prev.weekTimes || {}) },
       goalCategoryLabels: { ...(prev.goalCategoryLabels || {}) },
+      design: normalizeDesign(prev.design),
+      labelOverrides: normalizeLabelOverrides(prev.labelOverrides),
       calendarNotes: normalizeCalendarNotes(prev.calendarNotes),
       tradeJournal: normalizeTradeJournal(prev.tradeJournal),
       financeSavings: normalizeFinanceSavings(prev.financeSavings),
@@ -11910,7 +12095,16 @@ function SetlifestCore() {
           .replace(/[\s-]+/g, '_')
           .toLowerCase();
         const OP_ALIASES = {
-          rename_section: 'rename_goal_category',
+          rename_section: 'rename_label',
+          rename_tab: 'rename_label',
+          rename_box: 'rename_label',
+          set_label: 'rename_label',
+          change_design: 'set_design',
+          set_theme: 'set_design',
+          change_theme: 'set_design',
+          set_color: 'set_design',
+          set_colour: 'set_design',
+          change_color: 'set_design',
           rename_goal_section: 'rename_goal_category',
           update_goal_category: 'rename_goal_category',
           rename_category: 'rename_goal_category',
@@ -11959,7 +12153,18 @@ function SetlifestCore() {
                       ?.labelEn.toLowerCase() === wanted
                 ) ||
                 cats[Number(wanted) - 1];
-              if (!target) return;
+              if (!target) {
+                const labelId = findSectionLabelId(wanted);
+                if (!labelId) return;
+                next.labelOverrides[labelId] = title;
+                applied.push(
+                  t(
+                    'نام بخش به «' + title + '» تغییر کرد',
+                    'Section renamed to "' + title + '"'
+                  )
+                );
+                break;
+              }
               next.goalCategoryLabels[target.id] = title;
               applied.push(
                 t(
@@ -11967,6 +12172,109 @@ function SetlifestCore() {
                   'Goals section renamed to "' + title + '"'
                 )
               );
+              break;
+            }
+            case 'set_design': {
+              const d = { ...next.design };
+              let changed = false;
+              const presetName = String(rawOp.preset || rawOp.theme || '')
+                .trim()
+                .toLowerCase();
+              if (DESIGN_PRESETS[presetName]) {
+                Object.assign(d, DESIGN_PRESETS[presetName], {
+                  preset: presetName
+                });
+                changed = true;
+              }
+              const accent = parseDesignColor(
+                rawOp.accent || rawOp.color || rawOp.colour || rawOp.primary
+              );
+              if (accent) {
+                d.accent = accent;
+                d.accentSoft = shadeHex(accent, 36);
+                d.accentText = shadeHex(accent, 84);
+                changed = true;
+              }
+              const bg = parseDesignColor(rawOp.background || rawOp.bg);
+              if (bg) { d.background = bg; changed = true; }
+              const surface = parseDesignColor(rawOp.surface || rawOp.card || rawOp.cardColor);
+              if (surface) {
+                d.surface = surface;
+                d.surfaceAlt = shadeHex(surface, -10);
+                changed = true;
+              }
+              const radius = Number(rawOp.radius ?? rawOp.cornerRadius ?? rawOp.roundness);
+              if (Number.isFinite(radius) && (rawOp.radius !== undefined || rawOp.cornerRadius !== undefined || rawOp.roundness !== undefined)) {
+                d.radius = Math.max(0, Math.min(36, Math.round(radius)));
+                changed = true;
+              }
+              const fs = Number(rawOp.fontScale ?? rawOp.fontSize ?? rawOp.textScale);
+              if (Number.isFinite(fs) && fs > 0) {
+                // Accept 1.15 or 115 or 18 (px) forms.
+                const scale = fs > 3 ? fs / 16 : fs > 1.6 ? fs / 100 : fs;
+                d.fontScale = Math.max(0.8, Math.min(1.4, Math.round(scale * 100) / 100));
+                changed = true;
+              }
+              if (!changed) return;
+              next.design = normalizeDesign(d);
+              applied.push(t('ظاهر برنامه تغییر کرد', 'App design updated'));
+              break;
+            }
+            case 'set_section_accent': {
+              const color = parseDesignColor(rawOp.color || rawOp.colour || rawOp.accent);
+              const section = String(rawOp.section || rawOp.id || '').trim();
+              if (!color || !/^[a-zA-Z0-9_-]{1,40}$/.test(section)) return;
+              next.design = normalizeDesign({
+                ...next.design,
+                sectionAccents: {
+                  ...(next.design.sectionAccents || {}),
+                  [section]: color
+                }
+              });
+              applied.push(t('رنگ بخش تغییر کرد', 'Section colour updated'));
+              break;
+            }
+            case 'reset_design': {
+              next.design = normalizeDesign(null);
+              applied.push(t('ظاهر برنامه به حالت پیش‌فرض برگشت', 'Design reset to default'));
+              break;
+            }
+            case 'rename_label': {
+              const title = cleanStr(
+                rawOp.title || rawOp.label || rawOp.name || rawOp.newTitle || rawOp.value,
+                60
+              );
+              if (!title) return;
+              const wantedRaw =
+                rawOp.section || rawOp.id || rawOp.category || rawOp.from || rawOp.target || '';
+              // اهداف boxes keep their dedicated rename.
+              const goalCat = goalCategoriesWithLabels(
+                next.goalCategoryLabels
+              ).find(
+                (c) =>
+                  c.id === String(wantedRaw).trim().toLowerCase() ||
+                  c.labelEn.toLowerCase() === String(wantedRaw).trim().toLowerCase() ||
+                  c.labelFa === String(wantedRaw).trim()
+              );
+              if (goalCat && ['growth', 'finance', 'career'].includes(String(wantedRaw).trim().toLowerCase())) {
+                next.goalCategoryLabels[goalCat.id] = title;
+              } else {
+                const labelId = findSectionLabelId(wantedRaw);
+                if (!labelId) return;
+                next.labelOverrides[labelId] = title;
+              }
+              applied.push(
+                t(
+                  'نام بخش به «' + title + '» تغییر کرد',
+                  'Section renamed to "' + title + '"'
+                )
+              );
+              break;
+            }
+            case 'reset_labels': {
+              next.labelOverrides = {};
+              next.goalCategoryLabels = {};
+              applied.push(t('نام بخش‌ها به حالت پیش‌فرض برگشت', 'Section titles reset'));
               break;
             }
             case 'add_library_item': {
@@ -24929,7 +25237,7 @@ function SetlifestCore() {
               className="w-3.5 h-3.5 text-[#93C5FD]"
               aria-hidden="true"
             />
-            <span>{t('تقویم', 'Calendar')}</span>
+            <span>{sl('calendar')}</span>
             <ChevronDown
               className={`w-3.5 h-3.5 text-white/50 shrink-0 transition-transform ${
                 financeReport.calendarOpen ? 'rotate-180' : ''
@@ -28455,14 +28763,20 @@ function SetlifestCore() {
             onChange={setLibraryGroup}
             tabs={LIBRARY_GROUPS.map((g) => ({
               id: g.id,
-              label: t(g.fa, g.en)
+              label: sl(
+                g.id === 'finance'
+                  ? 'financeGroup'
+                  : g.id === 'challenge'
+                  ? 'challengeGroup'
+                  : 'library'
+              )
             }))}
           />
           <div className="setlifest-hub-grid-auto space-y-4 lg:space-y-0">
           {groupSections.map((sec) => (
             <HubCard
               key={sec.id}
-              title={t(sec.fa, sec.en)}
+              title={sl(sec.id === 'movies' ? 'moviesSeries' : sec.id)}
               icon={sec.icon}
               onClick={() => {
                 setLibrarySection(sec.id);
@@ -28809,6 +29123,117 @@ function SetlifestCore() {
     );
   };
 
+  const renderDesignSettings = () => {
+    const design = normalizeDesign(data.design);
+    const setDesign = (patch) =>
+      setData((prev) => ({
+        ...prev,
+        design: normalizeDesign({ ...normalizeDesign(prev.design), ...patch })
+      }));
+    return renderSettingsSubPage(
+      t('ظاهر برنامه', 'App Design'),
+      <div className="space-y-3">
+        <p className="text-xs font-bold text-white/55 leading-relaxed">
+          {t(
+            'رنگ و ظاهر برنامه را همین‌جا عوض کنید، یا از هوش مصنوعی بخواهید (مثلاً: «رنگ برنامه رو بنفش کن» یا «اسم بخش ترید رو بذار بازار»).',
+            'Change the app look here, or ask the AI (e.g. "make the app violet" or "rename the Trade section").'
+          )}
+        </p>
+        <div className="grid grid-cols-4 gap-2">
+          {Object.entries(DESIGN_PRESETS).map(([id, preset]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setDesign({ ...preset, preset: id })}
+              className={`rounded-2xl px-2 py-3 border text-[11px] font-black text-white ${
+                design.preset === id
+                  ? 'border-white/70'
+                  : 'border-white/[0.09]'
+              }`}
+              style={{ background: preset.surface }}
+            >
+              <span
+                className="block w-6 h-6 rounded-full mx-auto mb-1.5"
+                style={{ background: preset.accent }}
+              />
+              {t(preset.fa, preset.en)}
+            </button>
+          ))}
+        </div>
+        <div className="rounded-2xl bg-[#11151F] border border-white/[0.09] px-4 py-3 space-y-3">
+          {[
+            ['accent', 'رنگ اصلی', 'Accent colour'],
+            ['background', 'رنگ پس‌زمینه', 'Background'],
+            ['surface', 'رنگ باکس‌ها', 'Box colour']
+          ].map(([key, fa, en]) => (
+            <label
+              key={key}
+              className="flex items-center justify-between gap-3 text-sm font-bold text-white/85"
+            >
+              <span>{t(fa, en)}</span>
+              <input
+                type="color"
+                className="setlifest-color w-10 h-10 rounded-full cursor-pointer"
+                value={design[key]}
+                onChange={(e) => {
+                  const v = validHex(e.target.value);
+                  if (!v) return;
+                  if (key === 'accent')
+                    setDesign({
+                      accent: v,
+                      accentSoft: shadeHex(v, 36),
+                      accentText: shadeHex(v, 84)
+                    });
+                  else if (key === 'surface')
+                    setDesign({ surface: v, surfaceAlt: shadeHex(v, -10) });
+                  else setDesign({ [key]: v });
+                }}
+              />
+            </label>
+          ))}
+          <label className="block text-sm font-bold text-white/85">
+            {t('گردی گوشه‌ها', 'Corner radius')}: {design.radius}
+            <input
+              type="range"
+              min="0"
+              max="36"
+              value={design.radius}
+              onChange={(e) => setDesign({ radius: Number(e.target.value) })}
+              className="w-full mt-1"
+            />
+          </label>
+          <label className="block text-sm font-bold text-white/85">
+            {t('اندازه فونت', 'Font size')}: {Math.round(design.fontScale * 100)}%
+            <input
+              type="range"
+              min="80"
+              max="140"
+              value={Math.round(design.fontScale * 100)}
+              onChange={(e) =>
+                setDesign({ fontScale: Number(e.target.value) / 100 })
+              }
+              className="w-full mt-1"
+            />
+          </label>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            setData((prev) => ({
+              ...prev,
+              design: normalizeDesign(null),
+              labelOverrides: {},
+              goalCategoryLabels: {}
+            }))
+          }
+          className="w-full rounded-2xl bg-[#11151F] border border-white/[0.09] px-4 py-3 text-sm font-black text-white/85"
+        >
+          {t('برگرداندن ظاهر و نام بخش‌ها به پیش‌فرض', 'Reset design & section names')}
+        </button>
+      </div>
+    );
+  };
+
   const renderSettingsMain = () => (
     <div className="space-y-3">
       {renderProfilePhotoCard()}
@@ -28844,6 +29269,11 @@ function SetlifestCore() {
         onClick: () => setSettingsView('time')
       })}
       {renderSettingsRow({
+        title: t('ظاهر برنامه', 'App Design'),
+        icon: <Sparkles className="w-4.5 h-4.5 text-white" />,
+        onClick: () => setSettingsView('design')
+      })}
+      {renderSettingsRow({
         title: t('ساعت ویجت', 'Widget Clock'),
         icon: <Clock className="w-4.5 h-4.5 text-white" />,
         onClick: () => {
@@ -28877,7 +29307,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.3.2</span>
+        <span dir="ltr">1.3.3</span>
       </p>
     </div>
   );
@@ -30287,6 +30717,8 @@ function SetlifestCore() {
       ? renderBackupSettings()
       : settingsView === 'time'
       ? renderTimeView()
+      : settingsView === 'design'
+      ? renderDesignSettings()
       : settingsView === 'widgetclock'
       ? renderWidgetClockSettings()
       : renderSettingsMain();
@@ -30443,8 +30875,8 @@ function SetlifestCore() {
               value={homeGroup}
               onChange={setHomeGroup}
               tabs={[
-                { id: 'home', label: t('خانه', 'Home') },
-                { id: 'tools', label: t('ابزار', 'Tools') }
+                { id: 'home', label: sl('home') },
+                { id: 'tools', label: sl('tools') }
               ]}
             />
             {[
@@ -30528,7 +30960,7 @@ function SetlifestCore() {
             {homeGroup === 'home' && (
               <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
             <HubCard
-              title={t('ترید', 'Trade')}
+              title={sl('trade')}
               icon={ChartCandlestick}
               onClick={() => {
                 setTradeSection('hub');
@@ -30538,12 +30970,12 @@ function SetlifestCore() {
               }}
             />
             <HubCard
-              title={t('عادات', 'Habits')}
+              title={sl('habits')}
               icon={Layers}
               onClick={() => setHomeSubView('habits_hub')}
             />
             <HubCard
-              title={t('نقشه راه', 'Roadmap')}
+              title={sl('roadmap')}
               icon={Route}
               onClick={() => {
                 setSelectedRoadmapId(null);
@@ -30556,7 +30988,7 @@ function SetlifestCore() {
             {homeGroup === 'tools' && (
               <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
             <HubCard
-              title={t('زمان', 'Time')}
+              title={sl('timer')}
               icon={Timer}
               onClick={() => {
                 setTimerNow(Date.now());
@@ -30566,12 +30998,12 @@ function SetlifestCore() {
               }}
             />
             <HubCard
-              title={t('تقویم', 'Calendar')}
+              title={sl('calendar')}
               icon={CalendarDays}
               onClick={() => setHomeSubView('calendar')}
             />
             <HubCard
-              title={t('ماشین حساب', 'Calculator')}
+              title={sl('calculator')}
               icon={Calculator}
               onClick={() => {
                 setHomeSubView('calculator');
@@ -30591,12 +31023,12 @@ function SetlifestCore() {
               className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#11151F] border border-white/[0.09] text-sm font-bold text-white/85 hover:text-white"
             >
               <BackIcon />
-              <span>{t('عادات', 'Habits')}</span>
+              <span>{sl('habits')}</span>
             </button>
 
             <div className="setlifest-hub-grid-2 space-y-4 lg:space-y-0">
             <HubCard
-              title={t('عادت‌های خوب', 'Good Habits')}
+              title={sl('goodHabits')}
               icon={ShieldCheck}
               onClick={() => {
                 setHomeSubView('good');
@@ -30604,7 +31036,7 @@ function SetlifestCore() {
               }}
             />
             <HubCard
-              title={t('عادت‌های بد', 'Bad Habits')}
+              title={sl('badHabits')}
               icon={AlertTriangle}
               onClick={() => {
                 setHomeSubView('bad');
@@ -30644,7 +31076,7 @@ function SetlifestCore() {
               className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#11151F] border border-white/[0.09] text-sm font-bold text-white/85 hover:text-white"
             >
               <BackIcon />
-              <span>{t('ماشین حساب', 'Calculator')}</span>
+              <span>{sl('calculator')}</span>
             </button>
             <Suspense fallback={<SectionLoading />}>
               <CalculatorBox isEn={isEn} />
@@ -31098,10 +31530,10 @@ function SetlifestCore() {
                 ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/40'
                 : 'text-white/60 hover:text-white'
             }`}
-            aria-label={t('کتابخانه', 'Library')}
+            aria-label={sl('library')}
           >
             <Library className="w-6 h-6" />
-            <span className="setlifest-nav-label">{t('کتابخانه', 'Library')}</span>
+            <span className="setlifest-nav-label">{sl('library')}</span>
           </button>
 
           {/* Center: Home */}
@@ -31120,10 +31552,10 @@ function SetlifestCore() {
                 ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/40'
                 : 'text-white/60 hover:text-white'
             }`}
-            aria-label={t('خانه', 'Home')}
+            aria-label={sl('home')}
           >
             <Home className="w-6 h-6" />
-            <span className="setlifest-nav-label">{t('خانه', 'Home')}</span>
+            <span className="setlifest-nav-label">{sl('home')}</span>
           </button>
 
           {/* Right: Goals & Tasks */}
@@ -31141,10 +31573,10 @@ function SetlifestCore() {
                 ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/40'
                 : 'text-white/60 hover:text-white'
             }`}
-            aria-label={t('اهداف و کارها', 'Goals & Tasks')}
+            aria-label={sl('goalsTasks')}
           >
             <Target className="w-6 h-6" />
-            <span className="setlifest-nav-label">{t('اهداف و کارها', 'Goals & Tasks')}</span>
+            <span className="setlifest-nav-label">{sl('goalsTasks')}</span>
           </button>
         </div>
       </nav>

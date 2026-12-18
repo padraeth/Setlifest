@@ -74,3 +74,31 @@
     min-height: 2rem;
   }
 }
+
+/* Design control (v1.3.3): data.design drives these variables via
+   applyDesignVars(); the overrides below recolour the app's main
+   hard-coded Tailwind palette from them, instantly and app-wide. */
+:root {
+  --sl-accent: #1d4ed8;
+  --sl-accent-soft: #3b82f6;
+  --sl-accent-text: #60a5fa;
+  --sl-bg: #06080d;
+  --sl-surface: #161b26;
+  --sl-surface-alt: #11151f;
+  --sl-radius: 16px;
+}
+body { background-color: var(--sl-bg) !important; }
+.bg-\[\#06080D\] { background-color: var(--sl-bg) !important; }
+.bg-\[\#161B26\] { background-color: var(--sl-surface) !important; }
+.bg-\[\#11151F\], .bg-\[\#0E1118\], .bg-\[\#0B0F17\] { background-color: var(--sl-surface-alt) !important; }
+.bg-\[\#1D4ED8\] { background-color: var(--sl-accent) !important; }
+.bg-\[\#2563EB\], .bg-\[\#3B82F6\] { background-color: var(--sl-accent-soft) !important; }
+.text-\[\#60A5FA\], .text-blue-400 { color: var(--sl-accent-text) !important; }
+.text-\[\#93C5FD\], .text-\[\#BFDBFE\] { color: var(--sl-accent-text) !important; }
+.border-\[\#3B82F6\]\/40, .border-\[\#3B82F6\]\/50, .border-\[\#3B82F6\]\/60 { border-color: color-mix(in srgb, var(--sl-accent-soft) 50%, transparent) !important; }
+.bg-\[\#1D4ED8\]\/15, .bg-\[\#1D4ED8\]\/20 { background-color: color-mix(in srgb, var(--sl-accent) 18%, transparent) !important; }
+.shadow-\[\#1D4ED8\]\/40 { --tw-shadow-color: color-mix(in srgb, var(--sl-accent) 40%, transparent) !important; }
+.rounded-2xl { border-radius: var(--sl-radius) !important; }
+.rounded-\[20px\], .rounded-\[22px\] { border-radius: calc(var(--sl-radius) * 1.25) !important; }
+.rounded-\[24px\], .rounded-\[26px\] { border-radius: calc(var(--sl-radius) * 1.5) !important; }
+.rounded-\[28px\], .rounded-\[30px\], .rounded-\[32px\] { border-radius: calc(var(--sl-radius) * 1.75) !important; }
