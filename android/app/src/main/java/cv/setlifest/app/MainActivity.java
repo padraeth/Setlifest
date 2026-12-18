@@ -38,6 +38,35 @@ public class MainActivity extends BridgeActivity {
         WidgetData.refreshAll(this);
     }
 
+    /**
+     * Phone Back: ask the web app to step back one screen (section,
+     * sub-page, modal, AI chat). Only when the app is already on
+     * its main home screen (handler returns false, or the page has
+     * not loaded yet) does Back leave — and then it minimises to
+     * the launcher instead of killing the app.
+     */
+    @Override
+    public void onBackPressed() {
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge()
+                    .getWebView()
+                    .evaluateJavascript(
+                        "!!(window.__setlifestBack && window.__setlifestBack())",
+                        value -> {
+                            if (!"true".equals(value)) {
+                                moveTaskToBack(true);
+                            }
+                        }
+                    );
+                return;
+            }
+        } catch (Exception ignored) {
+            // fall through to minimising
+        }
+        moveTaskToBack(true);
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);

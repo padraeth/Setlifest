@@ -478,6 +478,17 @@ const GENERAL_GOAL_CATEGORIES = [
   { id: 'finance', labelFa: 'مالی', labelEn: 'Finance', icon: Wallet },
   { id: 'career', labelFa: 'کاری', labelEn: 'Career', icon: Briefcase }
 ];
+// The three اهداف sections can be renamed (by the user through the
+// AI, e.g. career -> business); the rename is stored in
+// data.goalCategoryLabels and merged over the defaults everywhere
+// the labels render, so monthly/weekly boxes follow too.
+function goalCategoriesWithLabels(labels) {
+  const map = labels && typeof labels === 'object' ? labels : {};
+  return GENERAL_GOAL_CATEGORIES.map((c) => {
+    const custom = typeof map[c.id] === 'string' ? map[c.id].trim() : '';
+    return custom ? { ...c, labelFa: custom, labelEn: custom } : c;
+  });
+}
 
 // 4 Seasons (Q1..Q4) x 3 months inside 'ماهانه' (starting Farvardin)
 const SEASONS = [
@@ -1181,6 +1192,8 @@ function buildInitialData() {
     tasks: [],
     // User-set day ranges per week, keyed `${month}-${week}` -> { start, end }
     weekTimes: {},
+    // User-renamed اهداف section labels, keyed growth|finance|career.
+    goalCategoryLabels: {},
     // Library lists (courses / books / movies / series / shopping / moments /
     // challenges / trips / finance)
     library: {
@@ -5229,6 +5242,65 @@ function SetlifestCore() {
   const longPressRef = useRef(null); // pending/active 1s hold-to-drag on a checklist row
   const suppressClickUntilRef = useRef(0); // swallow the click that ends a long-press drag
   const [dividerArmedId, setDividerArmedId] = useState(null);
+
+  // Phone Back button: one press leaves the current section /
+  // sub-page / modal / AI chat and returns to the previous screen;
+  // only Back on the main home screen exits (native side then
+  // minimises). MainActivity calls window.__setlifestBack() and
+  // stays in the app when it returns true. The handler reads the
+  // latest navigation state through a ref updated every render.
+  const backNavRef = useRef(null);
+  backNavRef.current = {
+    activeTab, librarySection, libraryGroup, financeView, homeSubView,
+    tradeSection, planSubView, goalSection, goalMonth, goalWeek,
+    taskSection, taskPickMonth, settingsView, aiOpen, aiChatListOpen,
+    timerSettingsOpen, timerReportOpen, wakeFormOpen, triggerModalOpen,
+    periodAdderOpen, courseForm, bookForm, movieForm, purchaseForm,
+    challengeForm, savingForm, financeGoalForm, financeForm, balanceEdit,
+    goalTransfer, selectedChallengeId, selectedPurchaseId, weekTimeDraft
+  };
+  useEffect(() => {
+    window.__setlifestBack = () => {
+      const n = backNavRef.current;
+      if (!n) return false;
+      const close = (fn) => { fn(); return true; };
+      if (n.aiChatListOpen) return close(() => setAiChatListOpen(false));
+      if (n.aiOpen) return close(() => setAiOpen(false));
+      if (n.periodAdderOpen) return close(() => setPeriodAdderOpen(false));
+      if (n.timerSettingsOpen) return close(() => setTimerSettingsOpen(false));
+      if (n.timerReportOpen) return close(() => setTimerReportOpen(false));
+      if (n.wakeFormOpen) return close(() => setWakeFormOpen(false));
+      if (n.triggerModalOpen) return close(() => setTriggerModalOpen(false));
+      if (n.courseForm?.open) return close(() => setCourseForm((f) => ({ ...f, open: false })));
+      if (n.bookForm?.open) return close(() => setBookForm((f) => ({ ...f, open: false })));
+      if (n.movieForm?.open) return close(() => setMovieForm((f) => ({ ...f, open: false })));
+      if (n.purchaseForm?.open) return close(() => setPurchaseForm((f) => ({ ...f, open: false })));
+      if (n.challengeForm?.open) return close(() => setChallengeForm((f) => ({ ...f, open: false })));
+      if (n.savingForm?.open) return close(() => setSavingForm((f) => ({ ...f, open: false })));
+      if (n.financeGoalForm?.open) return close(() => setFinanceGoalForm((f) => ({ ...f, open: false })));
+      if (n.financeForm?.open) return close(() => setFinanceForm((f) => ({ ...f, open: false })));
+      if (n.balanceEdit?.open) return close(() => setBalanceEdit((f) => ({ ...f, open: false })));
+      if (n.goalTransfer?.open) return close(() => setGoalTransfer((f) => ({ ...f, open: false })));
+      if (n.weekTimeDraft) return close(() => setWeekTimeDraft(null));
+      if (n.selectedChallengeId) return close(() => setSelectedChallengeId(null));
+      if (n.selectedPurchaseId) return close(() => setSelectedPurchaseId(null));
+      if (n.settingsView) return close(() => setSettingsView(null));
+      if (n.goalWeek !== null) return close(() => { setGoalWeek(null); setShowMonthGoals(false); });
+      if (n.goalMonth !== null) return close(() => setGoalMonth(null));
+      if (n.goalSection) return close(() => setGoalSection(null));
+      if (n.taskPickMonth !== null) return close(() => setTaskPickMonth(null));
+      if (n.taskSection) return close(() => setTaskSection(null));
+      if (n.planSubView) return close(() => setPlanSubView(null));
+      if (n.financeView) return close(() => setFinanceView(null));
+      if (n.librarySection) return close(() => setLibrarySection(null));
+      if (n.libraryGroup !== 'library') return close(() => setLibraryGroup('library'));
+      if (n.tradeSection && n.tradeSection !== 'hub') return close(() => setTradeSection('hub'));
+      if (n.homeSubView) return close(() => setHomeSubView(null));
+      if (n.activeTab !== 'home') return close(() => setActiveTab('home'));
+      return false;
+    };
+    return () => { delete window.__setlifestBack; };
+  }, []);
 
   // Language Helper
   const lang = data.language === 'en' ? 'en' : 'fa';
@@ -11334,6 +11406,7 @@ function SetlifestCore() {
           items: (data.goodHabits || []).map((h, index) => ({
             id: h.id,
             name: h.name || '',
+            category: h.category || 'normal',
             icon: h.icon || 'Star',
             emoji: HABIT_EMOJI[h.icon] || '⭐',
             color:
@@ -11536,6 +11609,9 @@ function SetlifestCore() {
       goodHabits: (d.goodHabits || []).map((h) => habitSummary(h, false)),
       badHabits: (d.badHabits || []).map((h) => habitSummary(h, true)),
       goals: d.goals || [],
+      goalCategories: goalCategoriesWithLabels(d.goalCategoryLabels).map(
+        (c) => ({ id: c.id, labelFa: c.labelFa, labelEn: c.labelEn })
+      ),
       tasks: d.tasks || [],
       periods: d.periods || null,
       weekTimes: d.weekTimes || {},
@@ -11674,6 +11750,7 @@ function SetlifestCore() {
       `- {"op":"add_goal_block","category":"<box id>","title":"...","blockType":"checklist|toggle"} where box id is growth|finance|career, or m<1-12>:<growth|finance|career> for a month, or w<1-12>-<1-4>:<growth|finance|career> for a week, or t:d:<sat|sun|mon|tue|wed|thu|fri> for a daily-task day, or t:w<1-12>-<1-4>:<sat|sun|mon|tue|wed|thu|fri|imp> for a week's daily/important tasks.`,
       `- {"op":"update_goal","id":"...","title":"...","done":true|false,"note":"...","progress":0-100}`,
       `- {"op":"delete_goal","id":"..."}`,
+      `- {"op":"rename_goal_category","category":"growth|finance|career","title":"..."} (rename one of the three اهداف sections; current names are in goalCategories in the app data. Example: user asks to erase "career" in the third اهداف section and write "business" -> {"op":"rename_goal_category","category":"career","title":"business"})`,
       `- {"op":"add_sub_item","goalId":"...","title":"..."} / {"op":"update_sub_item","goalId":"...","id":"...","title":"...","done":true|false} / {"op":"delete_sub_item","goalId":"...","id":"..."}`,
       `- {"op":"add_good_habit","name":"...","category":"normal|morning|night"} / {"op":"update_good_habit","id":"...","name":"...","category":"..."} / {"op":"delete_good_habit","id":"..."} / {"op":"set_good_habit_today","id":"...","done":true|false}`,
       `- {"op":"add_bad_habit","name":"..."} / {"op":"update_bad_habit","id":"...","name":"..."} / {"op":"delete_bad_habit","id":"..."} / {"op":"set_bad_habit_today","id":"...","status":"clean"|"slip"|null}`,
@@ -11733,6 +11810,7 @@ function SetlifestCore() {
         isEn
       ),
       weekTimes: { ...(prev.weekTimes || {}) },
+      goalCategoryLabels: { ...(prev.goalCategoryLabels || {}) },
       calendarNotes: normalizeCalendarNotes(prev.calendarNotes),
       tradeJournal: normalizeTradeJournal(prev.tradeJournal),
       financeSavings: normalizeFinanceSavings(prev.financeSavings),
@@ -11823,9 +11901,74 @@ function SetlifestCore() {
     (Array.isArray(operations) ? operations.slice(0, 500) : []).forEach(
       (rawOp, i) => {
         if (!rawOp || typeof rawOp !== 'object') return;
-        const op = rawOp.op || rawOp.type || rawOp.action;
+        // Tolerant op names: models emit variants (rename-section,
+        // updateGoalCategory, add_habit...) — normalise and alias
+        // them onto the real operations instead of dropping them.
+        let op = String(rawOp.op || rawOp.type || rawOp.action || '')
+          .trim()
+          .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+          .replace(/[\s-]+/g, '_')
+          .toLowerCase();
+        const OP_ALIASES = {
+          rename_section: 'rename_goal_category',
+          rename_goal_section: 'rename_goal_category',
+          update_goal_category: 'rename_goal_category',
+          rename_category: 'rename_goal_category',
+          set_goal_category_label: 'rename_goal_category',
+          add_habit: 'add_good_habit',
+          update_habit: 'update_good_habit',
+          rename_habit: 'update_good_habit',
+          delete_habit: 'delete_good_habit',
+          add_course: 'add_library_item',
+          add_book: 'add_library_item',
+          add_movie: 'add_library_item',
+          add_series: 'add_library_item',
+          rename_task: 'update_task',
+          rename_goal: 'update_goal',
+          rename_roadmap_box: 'update_roadmap_box',
+          rename_roadmap_item: 'update_roadmap_item',
+          rename_library_item: 'update_library_item'
+        };
+        if (OP_ALIASES[op]) op = OP_ALIASES[op];
+        // Field-name variants models commonly emit.
+        if (!rawOp.title)
+          rawOp.title =
+            rawOp.name || rawOp.label || rawOp.newTitle || rawOp.newLabel || rawOp.value;
+        if (!rawOp.name && rawOp.title) rawOp.name = rawOp.title;
         try {
           switch (op) {
+            case 'rename_goal_category': {
+              const title = cleanStr(
+                rawOp.title || rawOp.label || rawOp.name || rawOp.newTitle,
+                80
+              );
+              if (!title) return;
+              const wanted = String(
+                rawOp.category || rawOp.id || rawOp.section || rawOp.box || rawOp.from || ''
+              )
+                .trim()
+                .toLowerCase();
+              const cats = goalCategoriesWithLabels(next.goalCategoryLabels);
+              const target =
+                cats.find((c) => c.id === wanted) ||
+                cats.find(
+                  (c) =>
+                    c.labelEn.toLowerCase() === wanted ||
+                    c.labelFa === wanted ||
+                    GENERAL_GOAL_CATEGORIES.find((g) => g.id === c.id)
+                      ?.labelEn.toLowerCase() === wanted
+                ) ||
+                cats[Number(wanted) - 1];
+              if (!target) return;
+              next.goalCategoryLabels[target.id] = title;
+              applied.push(
+                t(
+                  'نام بخش اهداف به «' + title + '» تغییر کرد',
+                  'Goals section renamed to "' + title + '"'
+                )
+              );
+              break;
+            }
             case 'add_library_item': {
               const title = cleanStr(rawOp.title);
               if (!title || !LIBRARY_KEYS.includes(rawOp.category)) return;
@@ -13612,25 +13755,64 @@ function SetlifestCore() {
     setAiStreamText('');
     try {
       let lastStreamPaint = 0;
-      const rawReply = await callAiApi(
-        cfg,
-        buildAiSystemPrompt(cfg, aiContext, text),
-        history,
-        text,
-        isEn,
-        attachments,
-        (rawSoFar) => {
-          const now = Date.now();
-          if (now - lastStreamPaint < 60) return;
-          lastStreamPaint = now;
-          setAiStreamText(extractPartialAiReply(rawSoFar) || t('در حال انجام…', 'Working…'));
-        },
-        { timeoutMs: 30000, deadlineMs: 150000 }
+      const askModel = (userText, extraHistory = []) =>
+        callAiApi(
+          cfg,
+          buildAiSystemPrompt(cfg, aiContext, text),
+          [...history, ...extraHistory],
+          userText,
+          isEn,
+          attachments,
+          (rawSoFar) => {
+            const now = Date.now();
+            if (now - lastStreamPaint < 60) return;
+            lastStreamPaint = now;
+            setAiStreamText(extractPartialAiReply(rawSoFar) || t('در حال انجام…', 'Working…'));
+          },
+          { timeoutMs: 30000, deadlineMs: 150000 }
+        );
+      let { reply, operations, parseFailed } = parseAiEnvelope(
+        await askModel(text)
       );
-      const { reply, operations, parseFailed } = parseAiEnvelope(rawReply);
+      let result =
+        operations.length > 0
+          ? applyAiOperations(dataRef.current, operations)
+          : null;
+      if (operations.length > 0 && (!result || result.applied.length === 0)) {
+        // Self-check: the model claimed a change but nothing
+        // applied (unknown op / wrong fields). Retry ONCE with a
+        // corrective message naming the failed operations and the
+        // exact shapes, instead of making the user ask again.
+        try {
+          const retry = parseAiEnvelope(
+            await askModel(
+              'Your previous operations were NOT applied by the app: ' +
+                JSON.stringify(operations).slice(0, 1500) +
+                '. Re-emit ONLY valid operations using exactly the supported shapes from the system prompt (for renaming an اهداف section use {"op":"rename_goal_category","category":"growth|finance|career","title":"..."}). Keep the same reply text.',
+              [
+                { role: 'user', content: text },
+                { role: 'assistant', content: reply || '' }
+              ]
+            )
+          );
+          if (retry.operations.length > 0) {
+            const retryResult = applyAiOperations(
+              dataRef.current,
+              retry.operations
+            );
+            if (retryResult.applied.length > 0) {
+              reply = retry.reply || reply;
+              operations = retry.operations;
+              parseFailed = false;
+              result = retryResult;
+            }
+          }
+        } catch {
+          /* keep the first result; the warning below explains */
+        }
+      }
       let applied = [];
-      if (operations.length > 0) {
-        const result = applyAiOperations(dataRef.current, operations);
+      if (result) {
         applied = result.applied;
         if (applied.length > 0) {
           // Undo covers the main data, the timer and side storage.
@@ -13685,10 +13867,9 @@ function SetlifestCore() {
                     `\n✅ ${applied.length} change(s) applied.`
                   )
                 : operations.length > 0 || parseFailed
-                  ? t(
-                      '\n⚠️ تغییرها اعمال نشدند؛ دوباره بگو تا انجام دهم.',
-                      '\n⚠️ The changes were not applied; ask again and I will do them.'
-                    )
+                  ? /[\u0600-\u06FF]/.test(text)
+                    ? '\n⚠️ تغییرها اعمال نشدند؛ دوباره بگو تا انجام دهم.'
+                    : '\n⚠️ The changes were not applied; ask again and I will do them.'
                   : ''),
             applied: applied.length > 0 ? applied : undefined
           }
@@ -16254,7 +16435,7 @@ function SetlifestCore() {
     });
 
   const renderMonthGoalsPanel = (month) => {
-    const cats = GENERAL_GOAL_CATEGORIES;
+    const cats = goalCategoriesWithLabels(data.goalCategoryLabels);
     const monthGoals = data.goals.filter(
       (g) => g.timeframe === 'monthly' && String(g.category || '').startsWith(`m${month}:`)
     );
@@ -16506,9 +16687,10 @@ function SetlifestCore() {
         : isMonthlyView
         ? `m${goalMonth}:`
         : '';
+      const mergedCats = goalCategoriesWithLabels(data.goalCategoryLabels);
       const boxCats = idPrefix
-        ? GENERAL_GOAL_CATEGORIES.map((c) => ({ ...c, id: idPrefix + c.id }))
-        : GENERAL_GOAL_CATEGORIES;
+        ? mergedCats.map((c) => ({ ...c, id: idPrefix + c.id }))
+        : mergedCats;
       const generalGoals = data.goals.filter(
         (g) => (g.timeframe || 'general') === goalSection
       );
@@ -28695,7 +28877,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.3.1</span>
+        <span dir="ltr">1.3.2</span>
       </p>
     </div>
   );

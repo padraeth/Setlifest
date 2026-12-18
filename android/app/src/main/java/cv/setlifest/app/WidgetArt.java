@@ -102,10 +102,14 @@ final class WidgetArt {
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         Board(Context context, int widthDp, int heightDp) {
+            this(context, widthDp, heightDp, false);
+        }
+
+        Board(Context context, int widthDp, int heightDp, boolean exact) {
             this.context = context;
             density = context.getResources().getDisplayMetrics().density;
-            w = Math.max(120, widthDp);
-            h = Math.max(80, heightDp);
+            w = exact ? Math.max(60, widthDp) : Math.max(120, widthDp);
+            h = exact ? Math.max(20, heightDp) : Math.max(80, heightDp);
             float scale = Math.min(density, 1400f / Math.max(w, h));
             Bitmap bitmap = Bitmap.createBitmap(
                 Math.round(w * scale),
@@ -1805,6 +1809,228 @@ final class WidgetArt {
      * minimum size, wrap onto as many lines as the row height
      * allows (shrinking further before ever truncating).
      */
+    // ------------------------------------------ habits list rows
+    // Scrollable grouped habits widget (v1.3.2): the launcher
+    // scrolls a RemoteViews ListView whose rows are these bitmaps —
+    // a fixed header (week range + weekday letters), then per
+    // in-app group (عادی/صبح/شب) a coloured group header row and
+    // one row per habit on that group's tinted background, like
+    // the in-app category colours. Row geometry matches the old
+    // full-card widget: name block 5/12, day columns 1/12 each,
+    // Saturday leftmost -> Friday rightmost, today highlighted.
+
+    static final int HABITS_ROW_DP = 46;
+    static final int HABITS_GROUP_DP = 34;
+
+    static String habitsGroupLabel(String category) {
+        if ("morning".equals(category)) return "عادات صبح";
+        if ("night".equals(category)) return "عادات شب";
+        return "عادات عادی";
+    }
+
+    static int habitsGroupColor(String category) {
+        // In-app GOOD_CATEGORIES hex values.
+        if ("morning".equals(category)) return Color.parseColor("#F59E0B");
+        if ("night".equals(category)) return Color.parseColor("#8B5CF6");
+        return Color.parseColor("#3B82F6");
+    }
+
+    /** Header strip bitmap: Jalali week range + weekday letters. */
+    static Bitmap habitsHeader(Context context, int widthDp) {
+        Board board = new Board(context, widthDp, HABITS_HEADER_DP, true);
+        background(board, false, false, true);
+        float padX = HABITS_PAD_X_DP;
+        float innerW = board.w - padX * 2;
+        float nameW = innerW * 5f / 12f;
+        float cellW = innerW / 12f;
+        float daysLeft = padX + nameW;
+        LocalDate[] days = habitsWeekDates();
+        LocalDate today = LocalDate.now();
+        Paint range = board.text(16.5f, alpha(Color.WHITE, 215), false);
+        board.left(
+            board.fit(habitsWeekLabel(days), nameW + cellW, range),
+            padX,
+            31,
+            range
+        );
+        for (int col = 0; col < 7; col++) {
+            boolean isToday = days[col].equals(today);
+            Paint letter = board.text(
+                13,
+                isToday ? Color.WHITE : alpha(Color.WHITE, 140),
+                isToday
+            );
+            board.centre(
+                HABIT_DAY_LETTERS[col],
+                daysLeft + cellW * (col + 0.5f),
+                31,
+                letter
+            );
+        }
+        return board.bitmap;
+    }
+
+    /** Group header row: group name on its in-app colour tint. */
+    static Bitmap habitsGroupRow(
+        Context context,
+        String category,
+        int widthDp
+    ) {
+        Board board = new Board(context, widthDp, HABITS_GROUP_DP, true);
+        int group = habitsGroupColor(category);
+        Paint bg = board.paint;
+        bg.reset();
+        bg.setAntiAlias(true);
+        bg.setColor(alpha(group, 46));
+        board.canvas.drawRect(0, 0, board.w, board.h, bg);
+        bg.setColor(alpha(group, 160));
+        board.canvas.drawRect(0, board.h - 1.5f, board.w, board.h, bg);
+        Paint label = board.text(14, Color.WHITE, true);
+        // Persian label reads right-aligned like the in-app tabs.
+        board.right(
+            habitsGroupLabel(category),
+            board.w - HABITS_PAD_X_DP,
+            board.h / 2 + 5,
+            label
+        );
+        return board.bitmap;
+    }
+
+    /** One habit row on its group tint, with the 7 day circles. */
+    static Bitmap habitsRow(
+        Context context,
+        JSONObject item,
+        int widthDp
+    ) {
+        Board board = new Board(context, widthDp, HABITS_ROW_DP, true);
+        String category = item.optString("category", "normal");
+        int group = habitsGroupColor(category);
+        Paint bg = board.paint;
+        bg.reset();
+        bg.setAntiAlias(true);
+        bg.setColor(alpha(group, 26));
+        board.canvas.drawRect(0, 0, board.w, board.h, bg);
+
+        float padX = HABITS_PAD_X_DP;
+        float innerW = board.w - padX * 2;
+        float nameW = innerW * 5f / 12f;
+        float cellW = innerW / 12f;
+        float daysLeft = padX + nameW;
+        float cy = board.h / 2;
+        LocalDate[] days = habitsWeekDates();
+        LocalDate today = LocalDate.now();
+
+        // Today column band.
+        for (int col = 0; col < 7; col++) {
+            if (days[col].equals(today)) {
+                Paint band = board.paint;
+                band.reset();
+                band.setAntiAlias(true);
+                band.setColor(alpha(Color.WHITE, 16));
+                board.roundRect(
+                    daysLeft + cellW * col + 1.5f,
+                    3,
+                    daysLeft + cellW * (col + 1) - 1.5f,
+                    board.h - 3,
+                    10,
+                    band
+                );
+            }
+        }
+
+        int color;
+        try {
+            color = Color.parseColor(item.optString("color", "#38BDF8"));
+        } catch (IllegalArgumentException e) {
+            color = Color.parseColor("#38BDF8");
+        }
+        JSONObject logs = item.optJSONObject("logs");
+        boolean[] done = new boolean[7];
+        for (int col = 0; col < 7; col++) {
+            done[col] = logs != null &&
+                logs.optBoolean(habitsDateKey(days[col]));
+        }
+
+        float chip = Math.min(32, nameW * 0.34f);
+        Paint chipPaint = board.paint;
+        chipPaint.reset();
+        chipPaint.setAntiAlias(true);
+        chipPaint.setColor(alpha(color, 52));
+        board.roundRect(
+            padX,
+            cy - chip / 2,
+            padX + chip,
+            cy + chip / 2,
+            chip * 0.3f,
+            chipPaint
+        );
+        Paint emojiPaint = board.paint;
+        emojiPaint.reset();
+        emojiPaint.setAntiAlias(true);
+        emojiPaint.setTypeface(Typeface.DEFAULT);
+        emojiPaint.setTextSize(chip * 0.56f);
+        board.centre(
+            item.optString("emoji", "⭐"),
+            padX + chip / 2,
+            cy + chip * 0.2f,
+            emojiPaint
+        );
+        float nameLeft = padX + chip + 10;
+        drawHabitName(
+            board,
+            item.optString("name"),
+            nameLeft,
+            cy,
+            Math.max(24, daysLeft - nameLeft - 6),
+            board.h
+        );
+
+        float radius = Math.max(6f, Math.min(cellW * 0.37f, 15f));
+        Paint line = board.paint;
+        line.reset();
+        line.setAntiAlias(true);
+        line.setStrokeCap(Paint.Cap.ROUND);
+        line.setStrokeWidth(Math.max(2f, radius * 0.34f));
+        line.setColor(alpha(color, 215));
+        for (int col = 0; col < 6; col++) {
+            if (done[col] && done[col + 1]) {
+                board.canvas.drawLine(
+                    daysLeft + cellW * (col + 0.5f),
+                    cy,
+                    daysLeft + cellW * (col + 1.5f),
+                    cy,
+                    line
+                );
+            }
+        }
+        for (int col = 0; col < 7; col++) {
+            float cx = daysLeft + cellW * (col + 0.5f);
+            Paint circle = board.paint;
+            circle.reset();
+            circle.setAntiAlias(true);
+            if (done[col]) {
+                circle.setColor(color);
+                board.canvas.drawCircle(cx, cy, radius, circle);
+                circle.setStyle(Paint.Style.STROKE);
+                circle.setStrokeWidth(Math.max(1.6f, radius * 0.3f));
+                circle.setStrokeCap(Paint.Cap.ROUND);
+                circle.setStrokeJoin(Paint.Join.ROUND);
+                circle.setColor(Color.WHITE);
+                Path check = new Path();
+                check.moveTo(cx - radius * 0.42f, cy + radius * 0.02f);
+                check.lineTo(cx - radius * 0.12f, cy + radius * 0.34f);
+                check.lineTo(cx + radius * 0.45f, cy - radius * 0.36f);
+                board.canvas.drawPath(check, circle);
+                circle.setStyle(Paint.Style.FILL);
+            } else {
+                boolean future = days[col].isAfter(today);
+                circle.setColor(alpha(color, future ? 34 : 54));
+                board.canvas.drawCircle(cx, cy, radius, circle);
+            }
+        }
+        return board.bitmap;
+    }
+
     private static void drawHabitName(
         Board board,
         String name,

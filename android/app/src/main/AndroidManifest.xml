@@ -151,6 +151,12 @@
                 android:resource="@xml/widget_habits_info" />
         </receiver>
 
+        <!-- Row factory for the scrollable grouped habits widget. -->
+        <service
+            android:name=".HabitsWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
         <receiver
             android:name=".CalendarWidget"
             android:exported="true"
