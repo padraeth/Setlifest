@@ -188,6 +188,12 @@ import setlifestLogo from './assets/setlifest-logo.png';
 import { installStorageMirror, restoreStorageMirror } from './storageMirror';
 import { normalizeTradeJournal } from './TradeData';
 import {
+  TELEGRAM_SETTINGS_KEY,
+  loadTelegramSettings,
+  saveTelegramSettings,
+  sendTelegramTest
+} from './TradeTelegram';
+import {
   isChecklistEnterKey,
   isChecklistEnterInput,
   isEmptyItemBackspace
@@ -3610,7 +3616,9 @@ const BACKUP_EXCLUDED_STORAGE_KEYS = [
   GOOGLE_REFRESH_KEY,
   GOOGLE_PKCE_KEY,
   GOOGLE_OAUTH_STATE_KEY,
-  GOOGLE_LOCAL_CHANGED_KEY
+  GOOGLE_LOCAL_CHANGED_KEY,
+  // Telegram bot token: this device only, never in backup/sync.
+  TELEGRAM_SETTINGS_KEY
 ];
 // Refetchable caches: included in the payload, but a refresh of one
 // must not by itself trigger an automatic upload.
@@ -4781,6 +4789,9 @@ const AI_OP_ALIASES = {
   adjust_balance: 'set_dollar_balance',
   clear_calculator: 'set_calculator',
   set_news_filter: 'set_news_filters',
+  set_telegram_settings: 'set_telegram',
+  telegram_settings: 'set_telegram',
+  set_trade_telegram: 'set_telegram',
   set_session_color: 'set_trade_session',
   set_session_colour: 'set_trade_session',
   set_trade_session_color: 'set_trade_session',
@@ -5597,6 +5608,48 @@ function SetlifestCore() {
     () => loadAiConfig() || defaultAiDraft()
   );
   const [aiShowKey, setAiShowKey] = useState(false);
+  // Trade → Telegram channel automation (token field lives here with
+  // the AI/API keys, at the user's request; local-only storage).
+  const [telegramSettings, setTelegramSettings] = useState(() =>
+    loadTelegramSettings()
+  );
+  const [telegramShowToken, setTelegramShowToken] = useState(false);
+  const [telegramTesting, setTelegramTesting] = useState(false);
+  const [telegramMsg, setTelegramMsg] = useState('');
+  const [telegramError, setTelegramError] = useState('');
+  const updateTelegramSettings = (patch) => {
+    setTelegramSettings((prev) => saveTelegramSettings({ ...prev, ...patch }));
+    setTelegramMsg('');
+    setTelegramError('');
+  };
+  const handleTestTelegram = async () => {
+    const settings = loadTelegramSettings();
+    if (!settings.botToken) {
+      setTelegramError(
+        t('اول توکن بات را وارد کنید.', 'Enter the bot token first.')
+      );
+      return;
+    }
+    setTelegramTesting(true);
+    setTelegramMsg('');
+    setTelegramError('');
+    const result = await sendTelegramTest(settings, isEn);
+    setTelegramTesting(false);
+    if (result.ok)
+      setTelegramMsg(
+        t(
+          '✅ پیام تست به کانال ارسال شد.',
+          '✅ Test message sent to the channel.'
+        )
+      );
+    else
+      setTelegramError(
+        t(
+          `ارسال نشد: ${result.error || ''} — توکن، ادمین بودن بات در کانال و آدرس کانال را بررسی کنید.`,
+          `Not sent: ${result.error || ''} — check the token, that the bot is a channel admin, and the channel address.`
+        )
+      );
+  };
   const [aiSettingsMsg, setAiSettingsMsg] = useState('');
   const [aiSettingsError, setAiSettingsError] = useState('');
   const [aiTesting, setAiTesting] = useState(false);
@@ -12124,6 +12177,15 @@ function SetlifestCore() {
         'setlifest_forex_news_filters_v1',
         null
       ),
+      // Telegram automation state — never the bot token itself.
+      tradeTelegram: (() => {
+        const tg = loadTelegramSettings();
+        return {
+          enabled: tg.enabled,
+          channel: tg.channel,
+          hasBotToken: Boolean(tg.botToken)
+        };
+      })(),
       time: {
         mode: timer.mode,
         normalTimer: {
@@ -12221,7 +12283,7 @@ function SetlifestCore() {
       `- {"op":"add_course_chapter","courseId":"...","title":"...","parts":["..."]} / {"op":"update_course_chapter","courseId":"...","chapterId":"...","title":"..."} / {"op":"delete_course_chapter","courseId":"...","chapterId":"..."} / {"op":"add_course_part","courseId":"...","chapterId":"...","title":"..."} / {"op":"update_course_part","courseId":"...","partId":"...","newTitle":"...","done":true|false,"watchedDate":"YYYY-MM-DD"} / {"op":"delete_course_part","courseId":"...","partId":"..."} / {"op":"add_course_link","courseId":"...","url":"..."} / {"op":"delete_course_link","courseId":"...","linkId":"..."} (course chapters/parts/links; courseTitle/chapterTitle/partTitle also accepted)`,
       `- {"op":"reorder_items","list":"courses|books|movies|series|shopping|moments|challenges|trips|finance|tasks|goals|goodHabits|badHabits|roadmaps|roadmapNodes|subItems","id":"...","toIndex":0} (move an item in any ordered list; or "direction":"up|down|first|last"; roadmapNodes also takes roadmapId, subItems also takes goalId)`,
       `- {"op":"set_dollar_balance","balance":1250} (set the shown دلاری balance) / {"op":"update_withdrawal","id":"...","amount":250,"date":"YYYY-MM-DD","note":"..."} / {"op":"set_challenge_days","challengeId":"...","doneCount":10} (or "dayChecks":[true,false,...] or "done":true for all days)`,
-      `- {"op":"set_calculator","clearHistory":true,"clearMemory":true,"memory":42} / {"op":"set_trade_session","selected":["london-close","newyork","london","asia"],"sessionId":"newyork","color":"#60A5FA","start":"14:30","end":"21:00"} (زمان ترید sessions shown/colours/custom times; "resetTime":true restores a session) / {"op":"set_news_filters","period":"daily|weekly","selectedDay":"YYYY-MM-DD"|null,"currencies":["USD","EUR"],"impacts":["high","medium","low"]}`,
+      `- {"op":"set_calculator","clearHistory":true,"clearMemory":true,"memory":42} / {"op":"set_trade_session","selected":["london-close","newyork","london","asia"],"sessionId":"newyork","color":"#60A5FA","start":"14:30","end":"21:00"} (زمان ترید sessions shown/colours/custom times; "resetTime":true restores a session) / {"op":"set_news_filters","period":"daily|weekly","selectedDay":"YYYY-MM-DD"|null,"currencies":["USD","EUR"],"impacts":["high","medium","low"]} / {"op":"set_telegram","enabled":true,"channel":"@mytradesetup1"} (trade→Telegram channel automation toggle/channel; the bot token is pasted by the user in Settings and is never visible to you)`,
       `- {"op":"switch_period","id":"..."} / {"op":"rename_period","id":"...","newLabel":"..."} (year periods; ids/labels from periods in the app data) / {"op":"remove_avatar"} (remove profile photo)`,
       `- {"op":"navigate","section":"home|calculator|trade|trade-journal|trade-time|trade-news|habits|good-habits|bad-habits|roadmap|time|pomodoro|alarm|calendar|tasks|goals|library|courses|challenges|books|movies|shopping|moments|trips|finance|settings"} (open that section for the user, e.g. after applying a change there)`,
       `- {"op":"set_design","preset":"midnight|violet|emerald|rose|amber|teal|graphite|ocean","accent":"#7C3AED","background":"#0A0614","surface":"#1B1430","radius":16,"fontScale":1.1} (change the app's internal design/theme instantly: theme preset and/or colours as #RRGGBB hex or a colour name, corner radius 0-36, font scale 0.8-1.4; every field optional, combine freely. Example: user says «رنگ برنامه رو بنفش کن» -> {"op":"set_design","preset":"violet"}; «گوشه‌ها رو گردتر و فونت رو بزرگ‌تر کن» -> {"op":"set_design","radius":28,"fontScale":1.15})`,
@@ -14804,6 +14866,32 @@ function SetlifestCore() {
               }
               if (!changed) return;
               applied.push(t('تنظیمات زمان ترید تغییر کرد', 'Trade time settings updated'));
+              break;
+            }
+            case 'set_telegram': {
+              // Trade → Telegram automation settings. The bot token is
+              // never set or echoed through the AI — only the toggle
+              // and channel; the token is pasted in Settings.
+              const current = loadTelegramSettings();
+              const nextTg = { ...current };
+              let changed = false;
+              if (typeof rawOp.enabled === 'boolean') {
+                nextTg.enabled = rawOp.enabled;
+                changed = true;
+              }
+              const channel = cleanStr(rawOp.channel || rawOp.chatId, 100);
+              if (channel) {
+                nextTg.channel = channel;
+                changed = true;
+              }
+              if (!changed) return;
+              writeSide(TELEGRAM_SETTINGS_KEY, nextTg);
+              applied.push(
+                t(
+                  'تنظیمات ارسال تلگرام تغییر کرد',
+                  'Telegram sending settings updated'
+                )
+              );
               break;
             }
             case 'set_news_filters': {
@@ -30432,7 +30520,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.4.4</span>
+        <span dir="ltr">1.4.5</span>
       </p>
     </div>
   );
@@ -31033,6 +31121,123 @@ function SetlifestCore() {
             </div>
           )}
         </form>
+
+        <div className={`rounded-[28px] p-6 space-y-4 ${ui.card}`}>
+          <p className="text-sm font-black text-white">
+            {t('ارسال ترید به تلگرام', 'Send trades to Telegram')}
+          </p>
+          <p className="text-xs text-white/55 leading-relaxed">
+            {t(
+              'توکن بات تلگرام را اینجا بگذارید؛ هر ترید جدیدی که در ژورنال اضافه کنید، اطلاعات کاملش با عکسش خودکار در کانال ارسال می‌شود. بات باید در کانال ادمین باشد. توکن فقط روی همین گوشی می‌ماند و داخل بکاپ و همگام‌سازی نمی‌رود.',
+              'Paste your Telegram bot token here; every new trade you add in the journal is posted to the channel automatically, with its photo. The bot must be a channel admin. The token stays on this phone only and never goes into backup or sync.'
+            )}
+          </p>
+          <div>
+            <label
+              htmlFor="telegram-bot-token"
+              className="block text-xs font-bold text-white/65 mb-1.5"
+            >
+              {t('توکن بات تلگرام', 'Telegram bot token')}
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="telegram-bot-token"
+                type={telegramShowToken ? 'text' : 'password'}
+                dir="ltr"
+                autoComplete="off"
+                value={telegramSettings.botToken}
+                onChange={(e) =>
+                  updateTelegramSettings({ botToken: e.target.value })
+                }
+                placeholder="123456789:AA..."
+                className={`flex-1 min-w-0 rounded-2xl px-4 py-3 text-sm text-left ${ui.input}`}
+              />
+              <button
+                type="button"
+                onClick={() => setTelegramShowToken((v) => !v)}
+                className="px-3.5 rounded-2xl bg-[#161B26] border border-white/[0.12] text-white/75 hover:text-white shrink-0"
+                aria-label={t('نمایش یا مخفی کردن توکن', 'Show or hide the token')}
+              >
+                {telegramShowToken ? (
+                  <EyeOff className="w-4 h-4" />
+                ) : (
+                  <Eye className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+          <div>
+            <label
+              htmlFor="telegram-channel"
+              className="block text-xs font-bold text-white/65 mb-1.5"
+            >
+              {t('کانال تلگرام', 'Telegram channel')}
+            </label>
+            <input
+              id="telegram-channel"
+              type="text"
+              dir="ltr"
+              autoComplete="off"
+              value={telegramSettings.channel}
+              onChange={(e) =>
+                updateTelegramSettings({ channel: e.target.value })
+              }
+              placeholder="@mytradesetup1"
+              className={`w-full rounded-2xl px-4 py-3 text-sm text-left ${ui.input}`}
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              updateTelegramSettings({ enabled: !telegramSettings.enabled })
+            }
+            aria-pressed={telegramSettings.enabled}
+            className="w-full flex items-center justify-between gap-3 rounded-2xl bg-[#11151F] border border-white/[0.09] px-4 py-3 text-sm font-bold text-white/85"
+          >
+            <span>
+              {t(
+                'ارسال خودکار ترید جدید به کانال',
+                'Automatically send new trades to the channel'
+              )}
+            </span>
+            <span
+              className={`w-11 h-6 rounded-full shrink-0 relative transition ${
+                telegramSettings.enabled ? 'bg-[#2563EB]' : 'bg-white/15'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${
+                  telegramSettings.enabled ? 'start-[22px]' : 'start-0.5'
+                }`}
+              />
+            </span>
+          </button>
+          {telegramError && (
+            <div className="rounded-2xl bg-red-500/15 border border-red-500/30 px-4 py-2.5 text-xs font-bold text-red-400 leading-relaxed">
+              {telegramError}
+            </div>
+          )}
+          {telegramMsg && (
+            <div className="rounded-2xl bg-emerald-500/15 border border-emerald-500/30 px-4 py-2.5 text-xs font-bold text-emerald-400 leading-relaxed">
+              {telegramMsg}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={handleTestTelegram}
+            disabled={telegramTesting}
+            className="w-full py-3.5 px-3 rounded-2xl bg-[#161B26] border border-white/[0.12] hover:border-white/25 text-white text-xs font-black transition disabled:opacity-50"
+          >
+            <span className="flex items-center justify-center gap-2">
+              {telegramTesting && (
+                <span className="w-3.5 h-3.5 rounded-full border-2 border-white/25 border-t-white animate-spin shrink-0" />
+              )}
+              {telegramTesting
+                ? t('در حال ارسال تست…', 'Sending test…')
+                : t('ارسال پیام تست به کانال', 'Send test message to channel')}
+            </span>
+          </button>
+        </div>
 
         {aiRegistered && (
           <div className="space-y-2.5">

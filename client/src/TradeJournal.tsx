@@ -36,6 +36,10 @@ TradeStatus
 } from './TradeData';
 import { CurrencyFlag } from './TradeSection';
 import {
+  loadTelegramSettings,
+  sendTradeToTelegram
+} from './TradeTelegram';
+import {
   isChecklistEnterKey,
   isChecklistEnterInput,
   isEmptyItemBackspace
@@ -1049,6 +1053,24 @@ export default function TradeJournal({
   const [collapsedWeeks, setCollapsedWeeks] = useState<Set<string>>(new Set());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [detailTradeId, setDetailTradeId] = useState<string | null>(null);
+  // Trade → Telegram automation feedback (never blocks saving).
+  const [telegramToast, setTelegramToast] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [telegramSendingId, setTelegramSendingId] = useState<string | null>(
+    null
+  );
+  const telegramToastTimer = useRef<number | null>(null);
+  const showTelegramToast = (ok: boolean, text: string) => {
+    setTelegramToast({ ok, text });
+    if (telegramToastTimer.current !== null)
+      window.clearTimeout(telegramToastTimer.current);
+    telegramToastTimer.current = window.setTimeout(
+      () => setTelegramToast(null),
+      6000
+    );
+  };
   const [photoFull, setPhotoFull] = useState(false);
   const [photoBrokenId, setPhotoBrokenId] = useState<string | null>(null);
   const [journalSettings, setJournalSettings] = useState<JournalSettings>(() =>
@@ -1156,6 +1178,37 @@ export default function TradeJournal({
     } catch {
       // Settings simply will not persist on this device.
     }
+  };
+  const sendEntryToTelegram = async (
+    entry: TradeJournalEntry,
+    manual: boolean
+  ) => {
+    const settings = loadTelegramSettings();
+    if (!settings.botToken || (!manual && !settings.enabled)) return;
+    setTelegramSendingId(entry.id);
+    const accountName = journalSettings.accounts.find(
+      (a) => a.id === entry.accountId
+    )?.name;
+    const result = await sendTradeToTelegram(settings, entry, {
+      isEn,
+      accountName,
+      psychologyQuestions: journalSettings.psychologyQuestions,
+      moods: PSYCHOLOGY_MOODS.map((m) => ({ ...m }))
+    });
+    setTelegramSendingId(null);
+    if (result.ok)
+      showTelegramToast(
+        true,
+        t('✅ ترید در کانال تلگرام ارسال شد.', '✅ Trade sent to the Telegram channel.')
+      );
+    else
+      showTelegramToast(
+        false,
+        t(
+          `ارسال به تلگرام نشد: ${result.error || ''}`,
+          `Telegram send failed: ${result.error || ''}`
+        )
+      );
   };
   const activeAccount =
     journalSettings.accounts.find((a) => a.id === journalSettings.activeAccountId) ??
@@ -1863,6 +1916,9 @@ export default function TradeJournal({
       });
     }
     closeForm();
+    // New trade → Telegram channel automation (edits never re-send;
+    // saving is already done, a failure only shows a toast).
+    if (!form.editingId) void sendEntryToTelegram(row, false);
   };
 
   // «ثبت پیش‌فرض»: keep the current open-trade choices so the next
@@ -7685,6 +7741,19 @@ export default function TradeJournal({
           </section>
         )}
 
+        <button
+          type="button"
+          disabled={telegramSendingId === detailTrade.id}
+          onClick={() => void sendEntryToTelegram(detailTrade, true)}
+          className="w-full py-3 rounded-2xl bg-[#1D4ED8]/15 border border-[#3B82F6]/40 text-[#93C5FD] text-sm font-black flex items-center justify-center gap-2 disabled:opacity-50"
+        >
+          {telegramSendingId === detailTrade.id && (
+            <span className="w-3.5 h-3.5 rounded-full border-2 border-[#93C5FD]/30 border-t-[#93C5FD] animate-spin shrink-0" />
+          )}
+          {telegramSendingId === detailTrade.id
+            ? t('در حال ارسال به تلگرام…', 'Sending to Telegram…')
+            : t('ارسال به کانال تلگرام', 'Send to Telegram channel')}
+        </button>
         <div className="flex gap-2">
           <button
             type="button"
@@ -7793,6 +7862,18 @@ export default function TradeJournal({
 
   return (
     <div className="space-y-4">
+      {telegramToast && (
+        <div
+          role="status"
+          className={`rounded-2xl px-4 py-3 text-xs font-bold leading-relaxed border ${
+            telegramToast.ok
+              ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+              : 'bg-red-500/15 border-red-500/30 text-red-300'
+          }`}
+        >
+          {telegramToast.text}
+        </div>
+      )}
       <div className="flex items-center gap-2">
         <button
           type="button"
