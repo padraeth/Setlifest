@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Scrollable grouped good-habits widget (5 wide x 3 tall
-     default, v1.3.4 minimal): fixed header bitmap (Jalali week
+<!-- Scrollable grouped good-habits widget (5 wide x 4 tall
+     default, v1.3.5 true-black): fixed header bitmap (Jalali week
      range + weekday letters) over a launcher-scrolled ListView
-     on a clean dark card. Rows are bitmaps from
+     on a true-black card. Rows are bitmaps from
      HabitsWidgetService: minimal group header (white divider
      line between groups, group name in its in-app colour) then
      one row per habit with its real in-app icon in its own
@@ -17,7 +17,7 @@
     <ImageView
         android:id="@+id/widget_habits_header"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
+        android:layout_height="46dp"
         android:scaleType="fitXY"
         android:contentDescription="عادت‌های خوب" />
     <ListView

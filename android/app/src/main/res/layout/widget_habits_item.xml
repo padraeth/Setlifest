@@ -3,7 +3,8 @@
      transparent tap cells lined up with it (name block 5/12, each
      day column 1/12, 16dp side padding — same geometry the bitmap
      is drawn with). Each cell carries its own fill-in intent, so
-     every day circle still ticks in place while the list scrolls. -->
+     every day circle still ticks in place while the list scrolls.
+     Borderless ripple on each cell = instant tap feedback. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content">
@@ -29,36 +30,43 @@
             android:id="@+id/widget_habits_row_cell_1"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless" />
         <TextView
             android:id="@+id/widget_habits_row_cell_2"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless" />
         <TextView
             android:id="@+id/widget_habits_row_cell_3"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless" />
         <TextView
             android:id="@+id/widget_habits_row_cell_4"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless" />
         <TextView
             android:id="@+id/widget_habits_row_cell_5"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless" />
         <TextView
             android:id="@+id/widget_habits_row_cell_6"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless" />
         <TextView
             android:id="@+id/widget_habits_row_cell_7"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1" />
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackgroundBorderless" />
     </LinearLayout>
 </FrameLayout>

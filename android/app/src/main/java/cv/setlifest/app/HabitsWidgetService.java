@@ -2,6 +2,7 @@ package cv.setlifest.app;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.widget.RemoteViews;
 import android.widget.RemoteViewsService;
 
@@ -10,7 +11,9 @@ import org.json.JSONObject;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Row factory for the scrollable grouped good-habits widget.
@@ -38,6 +41,10 @@ public class HabitsWidgetService extends RemoteViewsService {
         private final Context context;
         private final int widthDp;
         private final List<Row> rows = new ArrayList<>();
+        // Row bitmap cache (v1.3.5): a tap only redraws the one
+        // row whose logs changed; every other visible row reuses
+        // its bitmap, so ticking feels instant with no flicker.
+        private final Map<String, Bitmap> bitmapCache = new HashMap<>();
 
         HabitsFactory(Context context, int widthDp) {
             this.context = context;
@@ -57,6 +64,16 @@ public class HabitsWidgetService extends RemoteViewsService {
         @Override
         public void onDestroy() {
             rows.clear();
+            bitmapCache.clear();
+        }
+
+        private Bitmap cached(String key, java.util.function.Supplier<Bitmap> draw) {
+            Bitmap hit = bitmapCache.get(key);
+            if (hit != null) return hit;
+            if (bitmapCache.size() > 90) bitmapCache.clear();
+            Bitmap made = draw.get();
+            bitmapCache.put(key, made);
+            return made;
         }
 
         private void load() {
@@ -118,11 +135,15 @@ public class HabitsWidgetService extends RemoteViewsService {
             if (row.habit == null) {
                 views.setImageViewBitmap(
                     R.id.widget_habits_row_image,
-                    WidgetArt.habitsGroupRow(
-                        context,
-                        row.category,
-                        widthDp,
-                        row.firstGroup
+                    cached(
+                        "group:" + row.category + ":" + row.firstGroup +
+                            ":" + widthDp,
+                        () -> WidgetArt.habitsGroupRow(
+                            context,
+                            row.category,
+                            widthDp,
+                            row.firstGroup
+                        )
                     )
                 );
                 Intent open = new Intent();
@@ -136,9 +157,17 @@ public class HabitsWidgetService extends RemoteViewsService {
                 }
                 return views;
             }
+            JSONObject logs = row.habit.optJSONObject("logs");
             views.setImageViewBitmap(
                 R.id.widget_habits_row_image,
-                WidgetArt.habitsRow(context, row.habit, widthDp)
+                cached(
+                    "habit:" + row.habit.optString("id") + ":" +
+                        row.category + ":" + widthDp + ":" +
+                        WidgetArt.habitsDateKey(
+                            WidgetArt.habitsWeekDates()[0]
+                        ) + ":" + (logs == null ? "" : logs.toString()),
+                    () -> WidgetArt.habitsRow(context, row.habit, widthDp)
+                )
             );
             Intent open = new Intent();
             open.putExtra("open", true);
@@ -169,12 +198,17 @@ public class HabitsWidgetService extends RemoteViewsService {
 
         @Override
         public long getItemId(int position) {
-            return position;
+            if (position < 0 || position >= rows.size()) return position;
+            Row row = rows.get(position);
+            String key = row.habit == null
+                ? "group:" + row.category
+                : "habit:" + row.habit.optString("id");
+            return key.hashCode();
         }
 
         @Override
         public boolean hasStableIds() {
-            return false;
+            return true;
         }
     }
 }

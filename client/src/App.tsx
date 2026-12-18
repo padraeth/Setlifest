@@ -29571,7 +29571,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.3.4</span>
+        <span dir="ltr">1.3.5</span>
       </p>
     </div>
   );

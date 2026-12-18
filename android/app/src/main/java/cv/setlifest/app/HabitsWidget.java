@@ -16,12 +16,13 @@ import org.json.JSONObject;
 
 /**
  * «عادت‌های خوب» (good habits) widget, scrollable and grouped
- * (default 5 wide x 3 tall): a fixed header (Jalali week range,
+ * (default 5 wide x 4 tall, true black): a fixed header (Jalali week range,
  * Saturday leftmost to Friday rightmost) over a launcher-scrolled
  * list. Habits are grouped exactly like in-app (عادی/صبح/شب) with
  * a minimal group header (white divider line between
- * groups, name in the group's in-app colour) and each habit's
- * real in-app icon in its own colour. Only a few habits fit the first screen; swiping up
+ * groups) and each habit's real in-app icon — icons, circles
+ * and headers all in the GROUP colour (عادی blue, صبح yellow,
+ * شب violet), never per-habit colours. Swiping up
  * scrolls the rest in. Tapping a day circle ticks/unticks that
  * day in place (snapshot flips at once, change queued for the web
  * app); tapping a name/header opens عادت‌های خوب.
@@ -106,7 +107,11 @@ public class HabitsWidget extends AppWidgetProvider {
         } catch (JSONException ignored) {
             // keep the widget alive on bad data
         }
-        WidgetData.refreshAll(context);
+        // Instant, flicker-free feedback (v1.3.5): the snapshot
+        // above already flipped, so ONLY tell this widget's list
+        // its data changed. The old refreshAll() rebuilt every
+        // widget (header bitmap, adapter reset, scroll jump) on
+        // every tap — that was the lag he felt.
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int[] ids = manager.getAppWidgetIds(
             new android.content.ComponentName(context, HabitsWidget.class)
@@ -120,7 +125,7 @@ public class HabitsWidget extends AppWidgetProvider {
         int widgetId
     ) {
         JSONObject data = WidgetData.read(context);
-        int[] size = WidgetData.widgetSize(manager, widgetId, 380, 210);
+        int[] size = WidgetData.widgetSize(manager, widgetId, 380, 280);
 
         RemoteViews views = new RemoteViews(
             context.getPackageName(),

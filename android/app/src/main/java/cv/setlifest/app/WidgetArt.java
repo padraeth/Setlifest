@@ -1546,7 +1546,7 @@ final class WidgetArt {
      * columns 1/12, Saturday leftmost → Friday rightmost, exactly
      * like the reference design.
      */
-    static final int HABITS_HEADER_DP = 40;
+    static final int HABITS_HEADER_DP = 46;
     static final int HABITS_PAD_X_DP = 16;
     static final int HABITS_PAD_BOTTOM_DP = 12;
     /** Rows that carry per-circle tap targets in the layout. */
@@ -1577,7 +1577,7 @@ final class WidgetArt {
         );
     }
 
-    /** «۲۱ – ۲۷ آذر» / «۲۸ آذر – ۴ دی» for the Saturday→Friday week. */
+    /** «۲۱ تا ۲۷ آذر» / «۲۸ آذر تا ۴ دی» for the Saturday→Friday week. */
     private static String habitsWeekLabel(LocalDate[] days) {
         int[] first = toJalaali(
             days[0].getYear(),
@@ -1590,9 +1590,9 @@ final class WidgetArt {
             days[6].getDayOfMonth()
         );
         String label = first[1] == last[1]
-            ? first[2] + " – " + last[2] + " " + JALALI_MONTHS_FA[first[1] - 1]
+            ? first[2] + " تا " + last[2] + " " + JALALI_MONTHS_FA[first[1] - 1]
             : first[2] + " " + JALALI_MONTHS_FA[first[1] - 1] +
-                " – " + last[2] + " " + JALALI_MONTHS_FA[last[1] - 1];
+                " تا " + last[2] + " " + JALALI_MONTHS_FA[last[1] - 1];
         return WidgetData.digits(label, false);
     }
 
@@ -1850,28 +1850,32 @@ final class WidgetArt {
         float daysLeft = padX + nameW;
         LocalDate[] days = habitsWeekDates();
         LocalDate today = LocalDate.now();
-        Paint range = board.text(14.5f, alpha(Color.WHITE, 200), true);
+        // Clean, readable header (v1.3.5): «۲۱ تا ۲۷ آذر» in bold
+        // white on the left; weekday letters ش ی د س چ پ ج bold,
+        // bright and centred exactly over their day circles,
+        // today pure white with a blue dot beneath.
+        Paint range = board.text(16f, Color.WHITE, true);
         board.left(
             board.fit(habitsWeekLabel(days), nameW + cellW, range),
             padX,
-            26,
+            30,
             range
         );
         for (int col = 0; col < 7; col++) {
             boolean isToday = days[col].equals(today);
             Paint letter = board.text(
-                12.5f,
-                isToday ? Color.WHITE : alpha(Color.WHITE, 120),
-                isToday
+                15f,
+                isToday ? Color.WHITE : alpha(Color.WHITE, 185),
+                true
             );
             float cx = daysLeft + cellW * (col + 0.5f);
-            board.centre(HABIT_DAY_LETTERS[col], cx, 26, letter);
+            board.centre(HABIT_DAY_LETTERS[col], cx, 30, letter);
             if (isToday) {
                 Paint dot = board.paint;
                 dot.reset();
                 dot.setAntiAlias(true);
                 dot.setColor(Color.parseColor("#60A5FA"));
-                board.canvas.drawCircle(cx, 33.5f, 2.2f, dot);
+                board.canvas.drawCircle(cx, 39f, 2.6f, dot);
             }
         }
         return board.bitmap;
@@ -1925,10 +1929,10 @@ final class WidgetArt {
     }
 
     /**
-     * One habit row (v1.3.4 minimal): the habit's REAL in-app
-     * Lucide icon stroked in its own colour inside a soft tinted
-     * circle, full name, then the 7 day circles Saturday->Friday.
-     * No group tint wash; today gets a whisper band.
+     * One habit row (v1.3.5): the habit's REAL in-app
+     * Lucide icon stroked in the GROUP colour inside a soft tinted
+     * circle, full name, then the 7 day circles Saturday->Friday,
+     * all in the group colour on true black; today whisper band.
      */
     static Bitmap habitsRow(
         Context context,
@@ -1963,12 +1967,15 @@ final class WidgetArt {
             }
         }
 
-        int color;
-        try {
-            color = Color.parseColor(item.optString("color", "#38BDF8"));
-        } catch (IllegalArgumentException e) {
-            color = Color.parseColor("#38BDF8");
+        // GROUP colour only (v1.3.5, his words: «همه عادت های صبح
+        // زرده، اینجا هم زرد کن»): icon, circles and connectors
+        // all share the in-app group colour — عادی blue, صبح
+        // yellow/amber, شب violet. Per-habit colours are ignored.
+        String category = item.optString("category", "normal");
+        if (!"morning".equals(category) && !"night".equals(category)) {
+            category = "normal";
         }
+        int color = habitsGroupColor(category);
         JSONObject logs = item.optJSONObject("logs");
         boolean[] done = new boolean[7];
         for (int col = 0; col < 7; col++) {
