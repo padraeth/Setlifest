@@ -153,7 +153,9 @@ Sunrise,
 ChartCandlestick,
 LogOut,
 Menu,
-SquarePen
+SquarePen,
+Copy,
+RefreshCw
 } from 'lucide-react';
 import { api } from './api';
 import {
@@ -4642,10 +4644,10 @@ function salvageAiOperations(text) {
     }
     if (end === -1) { i = start + 1; continue; } // truncated outer object: scan inside it
     const chunk = src.slice(start, end + 1);
-    if (/"op"\s*:/.test(chunk)) {
+    if (/"(op|type|action)"\s*:/.test(chunk)) {
       try {
         const obj = JSON.parse(chunk.replace(/,\s*([}\]])/g, '$1'));
-        if (obj && typeof obj.op === 'string') ops.push(obj);
+        const nm = obj && (obj.op || obj.type || obj.action); if (typeof nm === 'string') ops.push({ ...obj, op: nm });
       } catch { /* skip malformed op */ }
       i = end + 1;
     } else {
@@ -4673,13 +4675,31 @@ function parseAiEnvelope(text) {
     for (const attempt of attempts) {
       try {
         const parsed = JSON.parse(attempt);
-        if (parsed && typeof parsed.reply === 'string') {
-          const ops = parsed.operations || parsed.ops || parsed.actions;
-          return {
-            reply: parsed.reply,
-            operations: Array.isArray(ops) ? ops : [],
-            parseFailed: false
-          };
+        if (parsed && typeof parsed === 'object') {
+          // Native tool-calling shapes some models emit instead of
+          // the envelope: {tool_calls:[{function:{name,arguments}}]}
+          // or {function_call:{name,arguments}}.
+          const calls = parsed.tool_calls || parsed.toolCalls ||
+            (parsed.function_call ? [parsed.function_call] : null);
+          if (Array.isArray(calls) && calls.length) {
+            const ops = calls.map((c) => {
+              const fn = c.function || c;
+              let args = fn.arguments ?? fn.args ?? fn.parameters ?? {};
+              if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+              return { ...(args || {}), op: fn.name || args?.op };
+            }).filter((o) => o.op);
+            if (ops.length) return { reply: parsed.reply || '', operations: ops, parseFailed: false, done: parsed.done };
+          }
+          const rawOps = parsed.operations || parsed.ops || parsed.actions || parsed.operation;
+          const ops = Array.isArray(rawOps) ? rawOps : rawOps && typeof rawOps === 'object' ? [rawOps] : [];
+          if (typeof parsed.reply === 'string' || ops.length) {
+            return {
+              reply: typeof parsed.reply === 'string' ? parsed.reply : '',
+              operations: ops,
+              parseFailed: false,
+              done: parsed.done
+            };
+          }
         }
       } catch { /* try next repair */ }
     }
@@ -4805,7 +4825,16 @@ const AI_OP_ALIASES = {
   set_session_colour: 'set_trade_session',
   set_trade_session_color: 'set_trade_session',
   set_trade_session_colour: 'set_trade_session',
-  set_trade_session_time: 'set_trade_session'
+  set_trade_session_time: 'set_trade_session',
+  set_field: 'patch_data',
+  set_value: 'patch_data',
+  update_field: 'patch_data',
+  patch: 'patch_data',
+  append_item: 'append_data',
+  push_item: 'append_data',
+  clear_section: 'clear_list',
+  delete_all: 'clear_list',
+  empty_list: 'clear_list'
 };
 
 function normalizeAiOpName(rawName) {
@@ -4870,7 +4899,7 @@ function expandAiOperations(operations) {
 function aiUserWantsChange(text) {
   const s = String(text || '');
   const fa =
-    /(بساز|ساخته|ایجاد کن|درست کن|اضافه کن|اضافه‌اش کن|بذار|بزار|بگذار|حذف کن|پاک کن|عوض کن|تغییر بده|تغییرش بده|تیک بزن|تیک بزنن|ثبت کن|وارد کن|بنویس تو|بفرست تو|رنگش کن|رنگ کن|اسمش رو|نامش رو|برگردون|ریست کن|شروع کن|متوقف کن|نگه دار|ببند|باز کن|نشون بده|نشان بده|قرار بده|بچین|مرتب کن|جابه‌جا کن|جابجا کن|وسط|وسط‌چین|وسط چین|بزرگ‌تر کن|بزرگتر کن|کوچیک‌تر کن|کوچک‌تر کن|چپ|راست|بالا|پایین)/;
+    /(بساز|ساخته|ایجاد کن|درست کن|اضافه کن|اضافه‌اش کن|بذار|بزار|بگذار|حذف کن|پاک کن|عوض کن|تغییر بده|تغییرش بده|تیک بزن|تیک بزنن|ثبت کن|وارد کن|بنویس تو|بفرست تو|رنگش کن|رنگ کن|اسمش رو|نامش رو|برگردون|ریست کن|شروع کن|متوقف کن|نگه دار|ببند|باز کن|نشون بده|نشان بده|قرار بده|بچین|مرتب کن|جابه‌جا کن|جابجا کن|وسط|وسط‌چین|وسط چین|بزرگ‌تر کن|بزرگتر کن|کوچیک‌تر کن|کوچک‌تر کن|چپ|راست|بالا|پایین|تنظیم کن|فعال کن|غیرفعال|روشن کن|خاموش کن|بفرست|کپی کن|همه رو|همش رو|کاملش کن|درستش کن|بچینش|تکمیل کن|ادامه بده)/;
   const en =
     /\b(add|create|make|delete|remove|rename|change|set|tick|check|uncheck|mark|put|insert|clear|reset|start|stop|pause|open|move|center|centre|align|resize|arrange|reorder|write .+ (in|to|into)|turn .+ (on|off))\b/i;
   return fa.test(s) || en.test(s);
@@ -4878,6 +4907,12 @@ function aiUserWantsChange(text) {
 
 // Does the reply CLAIM a change was made? (Persian past-tense
 // confirmations + English equivalents + the ✅ marker.)
+function aiReplyRefuses(reply) {
+  const s = String(reply || '');
+  return /(نمی‌تونم|نمیتونم|نمی‌توانم|دسترسی ندارم|دسترسی بهش ندارم|محدودیت|امکانش نیست|امکان پذیر نیست|قابل انجام نیست|از عهده|خودت باید|دستی انجام|در کد برنامه ثابت|قفل شده)/.test(s) ||
+    /\b(cannot|can't|can not|unable|not possible|no access|don't have access|limitation|fixed in (the )?code)\b/i.test(s);
+}
+
 function aiReplyClaimsDone(reply) {
   const s = String(reply || '');
   const fa =
@@ -5611,6 +5646,8 @@ function SetlifestCore() {
   const [aiSending, setAiSending] = useState(false);
   const [aiStreamText, setAiStreamText] = useState('');
   const [aiError, setAiError] = useState('');
+  const [aiEditingId, setAiEditingId] = useState(null);
+  const [aiCopiedId, setAiCopiedId] = useState(null);
   const [aiUndo, setAiUndo] = useState(null); // { snapshot } before last AI changes
   const [calendarSelectedKey, setCalendarSelectedKey] = useState(null);
   const [aiDraft, setAiDraft] = useState(
@@ -12251,6 +12288,7 @@ function SetlifestCore() {
       `Answer with ONLY a JSON object, no markdown fences: {"reply": "your message to the user", "operations": [ ... ]}.`,
       `When the user asks you to change something anywhere in the app, put the changes in "operations" and confirm them in "reply". When no change is asked, "operations" must be []. Never invent ids: use ids from the app data below for updates/deletes. You may combine operations from several sections in one reply.`,
       `CRITICAL: a change exists ONLY if it is in "operations". NEVER write in "reply" that something was created/added/deleted/changed (ساخته شد، اضافه شد، انجام شد...) unless the matching operations are in THIS SAME response. If the user asks for any change — create, add, delete, rename, tick, recolour — "operations" MUST be non-empty in your first reply; do not ask for confirmation, do not describe what you would do, just emit the operations. One operation per item: three things = three operations. Example: user asks for three roadmap boxes Trade/Study/Personal Growth -> operations: [{"op":"add_roadmap_box","title":"Trade — ترید"},{"op":"add_roadmap_box","title":"Study — درس"},{"op":"add_roadmap_box","title":"Personal Growth — رشد فردی"}]. A «باکس» in the roadmap section is a roadmap box (add_roadmap_box), NOT a goal and NOT a node; nodes go inside an existing box with add_roadmap_item.`,
+      `AGENT PROTOCOL: silently plan every step of the request first, then emit ALL operations for the whole request in ONE reply (multi-section, bulk, dependent steps included — later operations may reference items created earlier in the same reply by title). If the work is too large for one reply, emit the first batch and set "done":false; the app will send you an OBSERVATION of what applied and you then emit only the remaining operations. Set "done":true only when the whole request is covered. Never ask the user to repeat or split the request.`,
       `Supported operations (use exactly these shapes):`,
       `- {"op":"add_library_item","category":"courses|books|movies|series|shopping|moments|challenges|trips|finance","title":"..."} (movies=فیلم‌ها, series=سریال‌ها; for courses also optional: "description":"...","parts":0,"link":"...","status":"started|in_progress|ended" where started=شروع نشده/Not started, in_progress=شروع شده/Started, ended=پایان یافته/Ended; for books also optional: "author":"..."; for shopping also optional: "shoppingGroup":"self|big|like|previous" where self=برای خودم, big=خرید بزرگ, like=دوستش دارم, previous=خریدهای قبلی, and for previous also "purchaseSubject":"موضوع خرید","purchaseDate":"YYYY-MM-DD","purchaseLink":"..."; for challenges also optional: "description":"...","days":30,"startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","goal":"...","status":"started|in_progress|ended" where started=Not started, in_progress=Started, ended=Ended; trips is a plain bulleted list like moments (title only); for finance also: "kind":"income|expense","currency":"dollar" (دلاری, amount in dollars),"amount":250, and optional "financeDate":"YYYY-MM-DD","financeCategory":"...","description":"...")`,
       `- {"op":"update_library_item","category":"...","id":"...","title":"...","done":true|false} (for courses also optional description/parts/link/status as above; for books also optional author; for shopping also optional shoppingGroup/purchaseSubject/purchaseDate/purchaseLink as above; for challenges also optional description/days/startDate/endDate/goal/status as above; for finance also optional kind/amount/financeDate/financeCategory/description as above (currency is always dollar))`,
@@ -12302,6 +12340,7 @@ function SetlifestCore() {
       `- {"op":"reset_design"} (back to the default midnight-blue design)`,
       `- {"op":"rename_label","section":"home|tools|goalsTasks|library|financeGroup|challengeGroup|trade|habits|goodHabits|badHabits|roadmap|timer|calendar|calculator|goals|tasks|courses|challenges|books|moviesSeries|shopping|moments|trips|finance|settings|ai","title":"..."} (rename ANY section/tab/box title in the app; current titles are in sectionLabels in the app data. Example: «اسم بخش ترید رو بذار بازار» -> {"op":"rename_label","section":"trade","title":"بازار"})`,
       `- {"op":"reset_labels"} (restore all section titles to defaults)`,
+      `- {"op":"patch_data","path":"library.books.0.title","value":"..."} / {"op":"patch_data","patches":[{"path":"...","value":...}]} / {"op":"append_data","path":"tasks","item":{...}} / {"op":"delete_data","path":"library.moments","id":"..."} / {"op":"clear_list","list":"tasks|goals|goodHabits|badHabits|calendarNotes|tradeJournal|courses|books|movies|series|shopping|moments|challenges|trips|finance"} (GENERIC FULL ACCESS: every user-visible field in the app data is reachable by dotted path — language, profile, goodHabits, badHabits, goals, tasks, periods, weekTimes, library.*, calendarNotes, financeCategories, financeSavings, financeGoals, dollarBalanceAdjustment, tradeJournal, goalCategoryLabels, design, labelOverrides, roadmaps. Prefer the specific operations above; use patch_data for anything they do not cover. There is NO app surface you cannot reach this way — never say a field/section is inaccessible.)`,
       `You CAN do EVERYTHING the user can do inside this app: every section's data, topics and titles, the internal design, roadmap layout (text alignment and placement inside boxes, node position/size/font, connections, auto-layout), habit logs for any day, course chapters/parts, ordering of any list, finance balances, timer/pomodoro/alarms, trade-time and news settings, calculator, language and year periods. NEVER refuse an in-app capability and NEVER claim something is fixed in the code or beyond your access — find the operation above that does it and emit it in the same reply. The only things outside your reach are rewriting the app's compiled program code itself, the login password/account credentials, and connecting external accounts (Google sign-in) — for those alone, say so briefly and offer the closest in-app change instead.`
     ];
     lines.push(`Current app data — every section (JSON):`, buildAiSnapshot(dataRef.current));
@@ -12311,6 +12350,7 @@ function SetlifestCore() {
   // Apply validated operations to a clone of the data; returns applied labels.
   const applyAiOperations = (prev, operations) => {
     const applied = [];
+    const failedOps = [];
     const libraryLabels = {
       courses: t('دوره‌ها', 'Courses'),
       books: t('کتاب‌ها', 'Books'),
@@ -15046,7 +15086,76 @@ function SetlifestCore() {
               applied.push(t('باز کردن بخش خواسته‌شده', 'Opened the requested section'));
               break;
             }
+            case 'patch_data':
+            case 'append_data':
+            case 'delete_data':
+            case 'clear_list': {
+              // Generic full-access escape hatch (v1.5.3): any
+              // user-visible data field is reachable by path, so
+              // no surface is ever "not accessible". Credentials
+              // and secrets are the only forbidden paths.
+              const FORBIDDEN = /^(auth|password|passwd|token|api_?key|secret|bot_?token|google|credential)/i;
+              const TOP = ['language','profile','goodHabits','badHabits','goals','tasks','periods','weekTimes','library','calendarNotes','financeCategories','financeSavings','financeGoals','dollarBalanceAdjustment','tradeJournal','goalCategoryLabels','design','labelOverrides','roadmaps','roadmap','roadmapWorkspace'];
+              const parsePath = (raw) => {
+                const parts = String(raw || '').split('.').map((x) => x.trim()).filter(Boolean);
+                if (!parts.length || parts.length > 6) return null;
+                if (!TOP.includes(parts[0])) return null;
+                if (parts.some((x) => FORBIDDEN.test(x) || x === '__proto__' || x === 'constructor' || x === 'prototype')) return null;
+                return parts;
+              };
+              const resolveParent = (parts) => {
+                let cur = next;
+                for (let i = 0; i < parts.length - 1; i++) {
+                  const k = Array.isArray(cur) && /^\d+$/.test(parts[i]) ? Number(parts[i]) : parts[i];
+                  if (cur[k] === undefined || cur[k] === null) cur[k] = /^\d+$/.test(parts[i + 1]) ? [] : {};
+                  cur = cur[k];
+                  if (typeof cur !== 'object') return null;
+                }
+                return cur;
+              };
+              if (op === 'clear_list') {
+                const listMap = { tasks:'tasks', goals:'goals', goodHabits:'goodHabits', badHabits:'badHabits', calendarNotes:'calendarNotes', tradeJournal:'tradeJournal', financeSavings:'financeSavings', financeGoals:'financeGoals' };
+                const lib = { courses:'courses', books:'books', movies:'movies', series:'series', shopping:'shopping', moments:'moments', challenges:'challenges', trips:'trips', finance:'finance' };
+                const name = String(rawOp.list || rawOp.section || rawOp.category || '').trim();
+                if (listMap[name]) { next[listMap[name]] = []; applied.push(t('لیست خالی شد', 'List cleared')); }
+                else if (lib[name]) { next.library = { ...next.library, [lib[name]]: [] }; applied.push(t('لیست خالی شد', 'List cleared')); }
+                else failedOps.push(rawOpName);
+                break;
+              }
+              const patches = op === 'patch_data' && Array.isArray(rawOp.patches) ? rawOp.patches : [rawOp];
+              let didAny = false;
+              for (const patch of patches) {
+                const parts = parsePath(patch.path || patch.field || rawOp.path);
+                if (!parts) continue;
+                const parent = resolveParent(parts);
+                if (!parent) continue;
+                const last = parts[parts.length - 1];
+                const key = Array.isArray(parent) && /^\d+$/.test(last) ? Number(last) : last;
+                if (op === 'patch_data') {
+                  const value = patch.value !== undefined ? patch.value : patch.newValue;
+                  if (value === undefined) continue;
+                  parent[key] = value; didAny = true;
+                } else if (op === 'append_data') {
+                  if (!Array.isArray(parent[key])) parent[key] = [];
+                  const item = patch.item !== undefined ? patch.item : patch.value;
+                  if (item === undefined) continue;
+                  parent[key] = [...parent[key], (item && typeof item === 'object' && !item.id) ? { ...item, id: `ai-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` } : item];
+                  didAny = true;
+                } else if (op === 'delete_data') {
+                  const arr = parent[key];
+                  if (!Array.isArray(arr)) continue;
+                  const id = patch.id || patch.itemId;
+                  const idx = patch.index !== undefined ? Number(patch.index) : arr.findIndex((x) => x && (x.id === id || x.title === id || x.name === id));
+                  if (idx < 0 || idx >= arr.length) continue;
+                  parent[key] = arr.filter((_, i) => i !== idx); didAny = true;
+                }
+              }
+              if (didAny) applied.push(t('داده به‌روز شد', 'Data updated'));
+              else failedOps.push(rawOpName);
+              break;
+            }
             default:
+              failedOps.push(rawOpName);
               return;
           }
         } catch {
@@ -15059,7 +15168,7 @@ function SetlifestCore() {
     if (journalSettings) {
       storageWrites[JOURNAL_SETTINGS_KEY] = JSON.stringify(journalSettings);
     }
-    return { next, applied, nextTimer, storageWrites, navigateSection };
+    return { next, applied, failedOps, nextTimer, storageWrites, navigateSection };
   };
 
   // Which section the floating AI button was opened from. The chat sheet
@@ -15234,6 +15343,75 @@ function SetlifestCore() {
     }
   };
 
+  // Copy / edit / resend for chat messages (v1.5.2).
+  const handleCopyAiMessage = async (m) => {
+    const text = String(m.content || '');
+    if (!text) return;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch { ok = false; }
+    }
+    if (ok) {
+      setAiCopiedId(m.id);
+      setTimeout(() => setAiCopiedId((cur) => (cur === m.id ? null : cur)), 1600);
+    } else {
+      setAiError(t('کپی انجام نشد.', 'Copy failed.'));
+    }
+  };
+
+  const handleEditAiMessage = (m) => {
+    if (aiSending || m.role !== 'user') return;
+    setAiEditingId(m.id);
+    setAiInput(String(m.content || ''));
+    setAiAttachments(m.attachments || []);
+    setAiError('');
+    setTimeout(() => aiInputRef.current?.focus(), 60);
+  };
+
+  const handleCancelAiEdit = () => {
+    setAiEditingId(null);
+    setAiInput('');
+    setAiAttachments([]);
+  };
+
+  // Resend a user message, or regenerate an assistant reply: the
+  // conversation is truncated back to that user message and the
+  // turn runs again (ChatGPT-style), replacing what came after.
+  const handleResendAiMessage = (m) => {
+    if (aiSending) return;
+    const msgs = aiMessagesRef.current;
+    const idx = msgs.findIndex((x) => x.id === m.id);
+    if (idx < 0) return;
+    let userIdx = idx;
+    if (m.role === 'assistant') {
+      userIdx = -1;
+      for (let i = idx - 1; i >= 0; i--) {
+        if (msgs[i].role === 'user') { userIdx = i; break; }
+      }
+      if (userIdx < 0) return;
+    } else if (m.role !== 'user') return;
+    const userMsg = msgs[userIdx];
+    setAiEditingId(null);
+    runAiTurn({
+      text: String(userMsg.content || ''),
+      attachments: userMsg.attachments || [],
+      baseMessages: msgs.slice(0, userIdx),
+      snapshot: msgs
+    });
+  };
+
   const handleSendAiMessage = async (e) => {
     e?.preventDefault();
     const attachments = aiAttachments;
@@ -15242,6 +15420,20 @@ function SetlifestCore() {
       (attachments.length
         ? t('این عکس/فایل را بررسی کن.', 'Please look at this photo/file.')
         : '');
+    if (!text || aiSending) return;
+    if (aiEditingId) {
+      const msgs = aiMessagesRef.current;
+      const idx = msgs.findIndex((x) => x.id === aiEditingId);
+      setAiEditingId(null);
+      if (idx >= 0) {
+        runAiTurn({ text, attachments, baseMessages: msgs.slice(0, idx), snapshot: msgs });
+        return;
+      }
+    }
+    runAiTurn({ text, attachments, baseMessages: aiMessagesRef.current, snapshot: aiMessagesRef.current });
+  };
+
+  const runAiTurn = async ({ text, attachments, baseMessages, snapshot }) => {
     if (!text || aiSending) return;
     const cfg = loadAiConfig() || aiConfig;
     if (!cfg || validateAiConfig(cfg, isEn)) {
@@ -15259,14 +15451,14 @@ function SetlifestCore() {
       content: text,
       attachments: attachments.length ? attachments : undefined
     };
-    const history = aiMessages
+    const history = baseMessages
       .filter((m) => m.role === 'user' || m.role === 'assistant')
       .slice(-8)
       .map((m) => ({
         role: m.role,
         content: String(m.content || '').slice(0, 2000)
       }));
-    setAiMessages((prev) => [...prev, userMsg].slice(-80));
+    setAiMessages([...baseMessages, userMsg].slice(-80));
     setAiInput('');
     setAiAttachments([]);
     setAiError('');
@@ -15290,9 +15482,9 @@ function SetlifestCore() {
           },
           { timeoutMs: 30000, deadlineMs: 150000 }
         );
-      let { reply, operations, parseFailed } = parseAiEnvelope(
-        await askModel(text)
-      );
+      let parsed0 = parseAiEnvelope(await askModel(text));
+      let { reply, operations, parseFailed } = parsed0;
+      let modelDone = parsed0.done;
       let result =
         operations.length > 0
           ? applyAiOperations(dataRef.current, operations)
@@ -15304,7 +15496,7 @@ function SetlifestCore() {
       // corrective prompt before showing anything. Also retry
       // once when only SOME operations applied.
       const wantsChange = aiUserWantsChange(text);
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < 3; attempt++) {
         const appliedCount = result ? result.applied.length : 0;
         const expandedCount = expandAiOperations(operations).length;
         const nothingApplied =
@@ -15312,10 +15504,19 @@ function SetlifestCore() {
           (operations.length > 0 ||
             parseFailed ||
             wantsChange ||
+            aiReplyRefuses(reply) ||
             aiReplyClaimsDone(reply));
+        // Observation loop (v1.5.3): model said done:false, or a
+        // multi-part request partly applied — feed receipts back
+        // and let it emit only the remaining operations.
+        const needsContinuation =
+          attempt < 2 &&
+          appliedCount > 0 &&
+          (modelDone === false ||
+            (result.failedOps && result.failedOps.length > 0));
         const partlyApplied =
           appliedCount > 0 && expandedCount > appliedCount && attempt === 0;
-        if (!nothingApplied && !partlyApplied) break;
+        if (!nothingApplied && !partlyApplied && !needsContinuation) break;
         try {
           const retry = parseAiEnvelope(
             await askModel(
@@ -15327,30 +15528,35 @@ function SetlifestCore() {
                 '. The user asked: «' +
                 text.slice(0, 500) +
                 '». Reply again with the SAME reply text AND a non-empty "operations" array that actually performs it, using exactly the supported shapes from the system prompt, one operation per item. Remember: a roadmap box is {"op":"add_roadmap_box","title":"..."} (three boxes = three such operations); renaming an اهداف section is {"op":"rename_goal_category","category":"growth|finance|career","title":"..."}; centring roadmap text is {"op":"update_roadmap_item","targetTitle":"Trade","textAlign":"center","verticalAlign":"center"}. You can do every in-app capability — never refuse layout/design/data changes.' +
-                (partlyApplied
-                  ? ' These changes already applied, do NOT repeat them: ' +
+                (appliedCount > 0
+                  ? ' OBSERVATION — these changes ALREADY applied, do NOT repeat them: ' +
                     JSON.stringify(result.applied).slice(0, 800) +
-                    '. Emit ONLY the missing operations.'
-                  : ''),
+                    (result.failedOps && result.failedOps.length
+                      ? '. These operations FAILED (unknown/invalid): ' + JSON.stringify(result.failedOps).slice(0, 400) + ' — use a supported op or patch_data instead.'
+                      : '') +
+                    ' Check the original request against this observation: emit ONLY the still-missing operations; if everything is truly complete, operations=[] and done=true.'
+                  : '') +
+                ' You have FULL access via the operations and patch_data; a refusal or a claimed limitation is always wrong here.',
               [
                 { role: 'user', content: text },
                 { role: 'assistant', content: reply || '' }
               ]
             )
           );
-          if (retry.operations.length === 0) continue;
+          if (retry.operations.length === 0) { if (needsContinuation) break; continue; }
           // Partly-applied retries apply on top of the first
           // result; nothing-applied retries start from current.
           const base =
-            partlyApplied && result ? result.next : dataRef.current;
+            (partlyApplied || needsContinuation) && result ? result.next : dataRef.current;
           const retryResult = applyAiOperations(base, retry.operations);
           if (retryResult.applied.length > 0) {
             reply = retry.reply || reply;
-            operations = partlyApplied
+            operations = partlyApplied || needsContinuation
               ? [...operations, ...retry.operations]
               : retry.operations;
             parseFailed = false;
-            result = partlyApplied
+            modelDone = retry.done;
+            result = partlyApplied || needsContinuation
               ? {
                   ...retryResult,
                   applied: [...result.applied, ...retryResult.applied]
@@ -15429,8 +15635,8 @@ function SetlifestCore() {
         ].slice(-80)
       );
     } catch (err) {
-      setAiMessages((prev) => prev.filter((m) => m.id !== userMsg.id));
-      setAiInput(aiInput);
+      setAiMessages(snapshot);
+      setAiInput(text);
       setAiAttachments(attachments);
       setAiError(
         err?.message ||
@@ -15506,6 +15712,7 @@ function SetlifestCore() {
     setAiInput('');
     setAiAttachments([]);
     setAiError('');
+    setAiEditingId(null);
     setAiUndo(null);
     setTimeout(() => aiInputRef.current?.focus(), 60);
   };
@@ -15528,6 +15735,7 @@ function SetlifestCore() {
     setAiInput('');
     setAiAttachments([]);
     setAiError('');
+    setAiEditingId(null);
     setAiUndo(null);
   };
 
@@ -15550,6 +15758,7 @@ function SetlifestCore() {
     setAiInput('');
     setAiAttachments([]);
     setAiError('');
+    setAiEditingId(null);
     setAiUndo(null);
   };
 
@@ -30552,7 +30761,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.5.1</span>
+        <span dir="ltr">1.5.3</span>
       </p>
     </div>
   );
@@ -31807,6 +32016,68 @@ function SetlifestCore() {
                           ))}
                         </div>
                       )}
+                      <div
+                        className={`mt-2 flex items-center gap-1 ${
+                          m.role === 'user' ? 'justify-start' : 'justify-end'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleCopyAiMessage(m)}
+                          className={`p-1.5 rounded-lg transition ${
+                            m.role === 'user'
+                              ? 'text-white/70 hover:text-white hover:bg-white/15'
+                              : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
+                          }`}
+                          aria-label={t('کپی پیام', 'Copy message')}
+                          title={t('کپی', 'Copy')}
+                        >
+                          {aiCopiedId === m.id ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                        {aiCopiedId === m.id && (
+                          <span className="text-[10px] font-black text-emerald-400">
+                            {t('کپی شد', 'Copied')}
+                          </span>
+                        )}
+                        {m.role === 'user' && (
+                          <button
+                            type="button"
+                            disabled={aiSending}
+                            onClick={() => handleEditAiMessage(m)}
+                            className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/15 transition disabled:opacity-40"
+                            aria-label={t('ویرایش پیام', 'Edit message')}
+                            title={t('ویرایش', 'Edit')}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={aiSending}
+                          onClick={() => handleResendAiMessage(m)}
+                          className={`p-1.5 rounded-lg transition disabled:opacity-40 ${
+                            m.role === 'user'
+                              ? 'text-white/70 hover:text-white hover:bg-white/15'
+                              : 'text-white/45 hover:text-white hover:bg-white/[0.08]'
+                          }`}
+                          aria-label={
+                            m.role === 'user'
+                              ? t('ارسال دوباره', 'Resend')
+                              : t('تولید دوباره پاسخ', 'Regenerate reply')
+                          }
+                          title={
+                            m.role === 'user'
+                              ? t('ارسال دوباره', 'Resend')
+                              : t('تولید دوباره', 'Regenerate')
+                          }
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )
@@ -31869,6 +32140,25 @@ function SetlifestCore() {
             className="shrink-0 border-t border-white/[0.08] bg-[#0B0F17] px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
           >
             <div className={`max-w-3xl mx-auto rounded-[24px] p-2 space-y-2 ${ui.cardStrong}`}>
+              {aiEditingId && (
+                <div className="flex items-center gap-2 px-2 pt-1">
+                  <Edit3 className="w-3.5 h-3.5 text-[#60A5FA] shrink-0" />
+                  <span className="flex-1 text-[11px] font-black text-white/70">
+                    {t(
+                      'در حال ویرایش پیام — ارسال، پیام و پاسخ‌های بعدش را جایگزین می‌کند',
+                      'Editing message — sending replaces it and the replies after it'
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCancelAiEdit}
+                    className="p-1 rounded-lg text-white/55 hover:text-red-400 shrink-0"
+                    aria-label={t('لغو ویرایش', 'Cancel editing')}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
               {aiAttachments.length > 0 && (
                 <div className="flex flex-wrap gap-2 px-1 pt-1">
                   {aiAttachments.map((att) => (
