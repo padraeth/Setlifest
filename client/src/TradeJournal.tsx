@@ -1338,14 +1338,21 @@ export default function TradeJournal({
   );
 
   const pnlRows = entries.filter((x) => typeof x.pnl === 'number');
-  const best = pnlRows.reduce<TradeJournalEntry | null>(
-    (acc, x) => (!acc || (x.pnl || 0) > (acc.pnl || 0) ? x : acc),
-    null
-  );
-  const worst = pnlRows.reduce<TradeJournalEntry | null>(
-    (acc, x) => (!acc || (x.pnl || 0) < (acc.pnl || 0) ? x : acc),
-    null
-  );
+  // Best trade is only a profitable trade; with no profit there is no
+  // best trade yet (a losing trade must never show as best, in green).
+  // Worst trade likewise only exists once a trade actually lost money.
+  const best = pnlRows
+    .filter((x) => (x.pnl || 0) > 0)
+    .reduce<TradeJournalEntry | null>(
+      (acc, x) => (!acc || (x.pnl || 0) > (acc.pnl || 0) ? x : acc),
+      null
+    );
+  const worst = pnlRows
+    .filter((x) => (x.pnl || 0) < 0)
+    .reduce<TradeJournalEntry | null>(
+      (acc, x) => (!acc || (x.pnl || 0) < (acc.pnl || 0) ? x : acc),
+      null
+    );
 
   // A trade with several setups counts in each of them.
   const setupGroups = ((): GroupStat[] => {
@@ -1381,13 +1388,20 @@ export default function TradeJournal({
   }, [entries]);
   // Weekday performance shows Monday–Friday only (no Saturday/Sunday).
   const TRADING_WEEKDAYS = [2, 3, 4, 5, 6];
-  const bestWeekday = TRADING_WEEKDAYS.some((i) => (weekdayPnl.counts[i] || 0) > 0)
-    ? TRADING_WEEKDAYS.reduce((bestIdx, i) =>
-        (weekdayPnl.values[i] || 0) > (weekdayPnl.values[bestIdx] || 0)
-          ? i
-          : bestIdx
-      )
-    : -1;
+  // Best day only once a weekday is actually in profit; otherwise no
+  // weekday is crowned (a flat/losing week has no best day).
+  const bestWeekday = (() => {
+    const profitable = TRADING_WEEKDAYS.filter(
+      (i) => (weekdayPnl.values[i] || 0) > 0
+    );
+    return profitable.length
+      ? profitable.reduce((bestIdx, i) =>
+          (weekdayPnl.values[i] || 0) > (weekdayPnl.values[bestIdx] || 0)
+            ? i
+            : bestIdx
+        )
+      : -1;
+  })();
 
   // Challenge map numbers. Target/drawdowns are percents; the dollar
   // amounts below are derived from them.
@@ -2704,8 +2718,11 @@ export default function TradeJournal({
     <button
       key={entry.id}
       type="button"
-      onClick={() => openEdit(entry)}
-      aria-label={t(`ویرایش معامله ${entry.symbol}`, `Edit trade ${entry.symbol}`)}
+      onClick={() => setDetailTradeId(entry.id)}
+      aria-label={t(
+        `مشاهده اطلاعات معامله ${entry.symbol}`,
+        `View trade details ${entry.symbol}`
+      )}
       className="relative w-full rounded-2xl bg-[#11151F] border border-white/[0.08] px-3.5 py-3 text-start overflow-hidden"
     >
       <span
@@ -3680,9 +3697,6 @@ export default function TradeJournal({
         extra={
           entries.length ? (
             <span className="flex items-center gap-2">
-              <span dir="ltr" className={`text-sm font-black ${pnlCls(all.net)}`}>
-                {money(all.net)}
-              </span>
               <button
                 type="button"
                 onClick={() => setTab('trades')}
@@ -3912,41 +3926,43 @@ export default function TradeJournal({
                       return next;
                     })
                   }
-                  className={`w-full rounded-[22px] px-4 py-3.5 flex items-center gap-3 text-start ${card}`}
+                  className={`w-full rounded-[20px] px-3.5 py-3 text-start ${card}`}
                 >
-                  <span className="w-10 h-10 rounded-2xl bg-[#1D4ED8]/25 border border-[#3B82F6]/40 flex items-center justify-center shrink-0">
-                    <CalendarDays className="w-5 h-5 text-[#93C5FD]" aria-hidden="true" />
-                  </span>
-                  <span className="flex-1 min-w-0">
-                    <span className="flex items-center gap-2">
-                      <span className="text-[15px] font-black text-white break-words">
+                  <span className="flex items-center gap-2.5">
+                    <span className="w-9 h-9 rounded-xl bg-[#1D4ED8]/25 border border-[#3B82F6]/40 flex items-center justify-center shrink-0">
+                      <CalendarDays className="w-[18px] h-[18px] text-[#93C5FD]" aria-hidden="true" />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="whitespace-nowrap text-[15px] font-black leading-tight text-white">
                         {weekTitle}
                       </span>
                       {isCurrentWeek && (
-                        <span className="shrink-0 rounded-full bg-[#1D4ED8] px-2 py-0.5 text-[10px] font-black text-white">
+                        <span className="shrink-0 whitespace-nowrap rounded-full bg-[#1D4ED8] px-2 py-0.5 text-[10px] font-black leading-tight text-white">
                           {t('این هفته', 'This week')}
                         </span>
                       )}
                     </span>
-                    <span className="mt-0.5 block text-[11px] font-bold text-white/45">
-                      {rangeLabel}
-                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 shrink-0 text-white/50 transition-transform ${collapsed ? '-rotate-90' : ''}`}
+                      aria-hidden="true"
+                    />
                   </span>
-                  <span className="shrink-0 text-end">
-                    <span dir="ltr" className={`block text-base font-black ${pnlCls(groupStatsWeek.net)}`}>
-                      {money(groupStatsWeek.net)}
-                    </span>
-                    <span className="mt-0.5 block text-[11px] font-bold text-white/45">
+                  <span className="mt-2 flex items-center justify-between gap-3 ps-[46px]">
+                    <span className="min-w-0 text-[11px] font-bold leading-snug text-white/45">
+                      {rangeLabel}
+                      {' • '}
                       {t(
                         `${count(rows.length)} معامله • نرخ برد ${pct(groupStatsWeek.winRate)}`,
-                        `${count(rows.length)} trades • Win rate ${pct(groupStatsWeek.winRate)}`
+                        `${count(rows.length)} ${rows.length === 1 ? 'trade' : 'trades'} • Win rate ${pct(groupStatsWeek.winRate)}`
                       )}
                     </span>
+                    <span
+                      dir="ltr"
+                      className={`shrink-0 whitespace-nowrap text-[15px] font-black leading-tight ${pnlCls(groupStatsWeek.net)}`}
+                    >
+                      {money(groupStatsWeek.net)}
+                    </span>
                   </span>
-                  <ChevronDown
-                    className={`w-4 h-4 shrink-0 text-white/50 transition-transform ${collapsed ? '-rotate-90' : ''}`}
-                    aria-hidden="true"
-                  />
                 </button>
                 {!collapsed &&
                   rows.map((entry) => TradeCard({ entry }))}
@@ -3986,11 +4002,13 @@ export default function TradeJournal({
         ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
     const tradedSetups = allSetupStats.filter((g) => g.stats.count > 0);
-    const bestSetup = tradedSetups.length
-      ? tradedSetups.reduce((a, b) => (b.stats.net > a.stats.net ? b : a))
+    const profitableSetups = tradedSetups.filter((g) => g.stats.net > 0);
+    const bestSetup = profitableSetups.length
+      ? profitableSetups.reduce((a, b) => (b.stats.net > a.stats.net ? b : a))
       : null;
-    const worstSetup = tradedSetups.length
-      ? tradedSetups.reduce((a, b) => (b.stats.net < a.stats.net ? b : a))
+    const losingSetups = tradedSetups.filter((g) => g.stats.net < 0);
+    const worstSetup = losingSetups.length
+      ? losingSetups.reduce((a, b) => (b.stats.net < a.stats.net ? b : a))
       : null;
     const tradesWithSetup = entries.filter(
       (x) => setupsOf(x).length > 0
@@ -4012,13 +4030,13 @@ export default function TradeJournal({
       }
     }
     const detailBest = detailRows
-      .filter((x) => typeof x.pnl === 'number')
+      .filter((x) => typeof x.pnl === 'number' && (x.pnl || 0) > 0)
       .reduce<TradeJournalEntry | null>(
         (acc, x) => (!acc || (x.pnl || 0) > (acc.pnl || 0) ? x : acc),
         null
       );
     const detailWorst = detailRows
-      .filter((x) => typeof x.pnl === 'number')
+      .filter((x) => typeof x.pnl === 'number' && (x.pnl || 0) < 0)
       .reduce<TradeJournalEntry | null>(
         (acc, x) => (!acc || (x.pnl || 0) < (acc.pnl || 0) ? x : acc),
         null
