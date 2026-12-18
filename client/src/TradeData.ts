@@ -46,7 +46,8 @@ export type TradeJournalEntry = {
   psychology?: TradePsychology;
   tags?: string[];
   note?: string;
-  image?: string; // chart photo, downscaled data URL
+  image?: string; // first chart photo (mirror of images[0], older readers)
+  images?: string[]; // chart photos, data URLs (max 10)
   voice?: string; // voice note, data URL
   voiceDuration?: number; // seconds
 };
@@ -213,6 +214,34 @@ export function isUniformPixelSample(data: ArrayLike<number>): boolean {
   return samples > 0 && max - min < 8;
 }
 
+export const MAX_TRADE_PHOTOS = 10;
+
+// All photos of a trade: the images array, with the legacy single
+// image migrated in when the array is absent.
+export function tradePhotos(
+  entry: Pick<TradeJournalEntry, 'image' | 'images'>
+): string[] {
+  const list = Array.isArray(entry.images)
+    ? entry.images.filter((x) => typeof x === 'string' && x)
+    : [];
+  if (entry.image && !list.includes(entry.image)) list.unshift(entry.image);
+  return [...new Set(list)].slice(0, MAX_TRADE_PHOTOS);
+}
+
+function normalizeTradePhotos(x: Record<string, unknown>): string[] {
+  const raw = [
+    ...(Array.isArray(x.images) ? x.images : []),
+    ...(typeof x.image === 'string' ? [x.image] : [])
+  ];
+  const out: string[] = [];
+  for (const item of raw) {
+    const clean = normalizeMediaDataUrl(item, 'image', 2_000_000);
+    if (clean && !out.includes(clean)) out.push(clean);
+    if (out.length >= MAX_TRADE_PHOTOS) break;
+  }
+  return out;
+}
+
 export function normalizeTradeJournal(raw: unknown): TradeJournalEntry[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -278,7 +307,8 @@ export function normalizeTradeJournal(raw: unknown): TradeJournalEntry[] {
         typeof x.note === 'string' && x.note.trim()
           ? x.note.trim().slice(0, 1000)
           : undefined,
-      image: normalizeMediaDataUrl(x.image, 'image', 2_000_000),
+      image: normalizeTradePhotos(x)[0],
+      images: normalizeTradePhotos(x).length ? normalizeTradePhotos(x) : undefined,
       voice: normalizeMediaDataUrl(x.voice, 'audio', 4_000_000),
       voiceDuration:
         finiteNumber(x.voiceDuration) !== undefined &&

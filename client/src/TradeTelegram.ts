@@ -10,7 +10,7 @@
 // complete backup / Google sync, and it is never part of the AI
 // snapshot. Nothing here is hardcoded.
 
-import type { TradeJournalEntry } from './TradeData';
+import { tradePhotos, type TradeJournalEntry } from './TradeData';
 
 export const TELEGRAM_SETTINGS_KEY = 'setlifest_trade_telegram_v1';
 
@@ -357,6 +357,78 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes.buffer as ArrayBuffer], { type: mime });
 }
 
+function photoExt(blob: Blob): string {
+  return blob.type === 'image/png'
+    ? 'png'
+    : blob.type === 'image/webp'
+      ? 'webp'
+      : 'jpg';
+}
+
+async function sendOnePhoto(
+  settings: TradeTelegramSettings,
+  dataUrl: string,
+  caption?: string
+): Promise<TelegramSendResult> {
+  const blob = dataUrlToBlob(dataUrl);
+  const form = new FormData();
+  form.append('chat_id', normalizeChannel(settings.channel));
+  form.append('photo', blob, `trade.${photoExt(blob)}`);
+  if (caption) {
+    form.append('caption', caption);
+    form.append('parse_mode', 'HTML');
+  }
+  return telegramCall(settings.botToken, 'sendPhoto', form);
+}
+
+// Several photos go as one album (sendMediaGroup, caption on the
+// first photo); if the album is refused, fall back to sending the
+// photos one by one so they still arrive.
+async function sendPhotoAlbum(
+  settings: TradeTelegramSettings,
+  photos: string[],
+  caption?: string
+): Promise<TelegramSendResult> {
+  const form = new FormData();
+  form.append('chat_id', normalizeChannel(settings.channel));
+  const media = photos.map((dataUrl, i) => {
+    const blob = dataUrlToBlob(dataUrl);
+    form.append(`photo${i}`, blob, `trade-${i + 1}.${photoExt(blob)}`);
+    return {
+      type: 'photo',
+      media: `attach://photo${i}`,
+      ...(i === 0 && caption
+        ? { caption, parse_mode: 'HTML' }
+        : {})
+    };
+  });
+  form.append('media', JSON.stringify(media));
+  const album = await telegramCall(
+    settings.botToken,
+    'sendMediaGroup',
+    form
+  );
+  if (album.ok) return album;
+  let lastError = album.error || 'sendMediaGroup failed';
+  let sent = 0;
+  for (let i = 0; i < photos.length; i++) {
+    try {
+      const one = await sendOnePhoto(
+        settings,
+        photos[i] as string,
+        i === 0 ? caption : undefined
+      );
+      if (one.ok) sent++;
+      else lastError = one.error || lastError;
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : lastError;
+    }
+  }
+  return sent === photos.length
+    ? { ok: true }
+    : { ok: false, error: lastError };
+}
+
 export async function sendTradeToTelegram(
   settings: TradeTelegramSettings,
   entry: TradeJournalEntry,
@@ -365,35 +437,26 @@ export async function sendTradeToTelegram(
   if (!settings.botToken)
     return { ok: false, error: 'no-token' };
   const text = formatTradeTelegramMessage(entry, options);
-  if (entry.image) {
+  const photos = tradePhotos(entry).slice(0, 10);
+  if (photos.length) {
     let photoError = '';
     try {
-      const blob = dataUrlToBlob(entry.image);
-      const ext =
-        blob.type === 'image/png'
-          ? 'png'
-          : blob.type === 'image/webp'
-            ? 'webp'
-            : 'jpg';
-      const form = new FormData();
-      form.append('chat_id', normalizeChannel(settings.channel));
-      form.append('photo', blob, `trade.${ext}`);
-      // Caption cap is 1024: short posts ride with the photo, long
-      // ones go as photo first, then the full text right after.
-      if (text.length <= 1024) {
-        form.append('caption', text);
-        form.append('parse_mode', 'HTML');
-      }
-      const photo = await telegramCall(settings.botToken, 'sendPhoto', form);
-      if (!photo.ok) photoError = photo.error || 'sendPhoto failed';
-      else if (text.length > 1024) return sendLongText(settings, text);
-      else return photo;
+      // Caption cap is 1024: short posts ride with the photo(s),
+      // long ones go as photo(s) first, then the full text after.
+      const caption = text.length <= 1024 ? text : undefined;
+      const sent =
+        photos.length === 1
+          ? await sendOnePhoto(settings, photos[0] as string, caption)
+          : await sendPhotoAlbum(settings, photos, caption);
+      if (!sent.ok) photoError = sent.error || 'photo send failed';
+      else if (!caption) return sendLongText(settings, text);
+      else return sent;
     } catch (error) {
       photoError =
         error instanceof Error ? error.message : 'photo unreadable';
     }
-    // The photo failed: the text still goes out, but the result says
-    // so plainly instead of claiming full success.
+    // The photo(s) failed: the text still goes out, but the result
+    // says so plainly instead of claiming full success.
     const textResult = await sendLongText(settings, text);
     if (!textResult.ok) return textResult;
     return { ok: false, error: `photo: ${photoError}` };

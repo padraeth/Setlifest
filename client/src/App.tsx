@@ -3746,7 +3746,16 @@ function countBackupMedia(data, alarmMeta) {
     count(lib.challenges, 'logo') +
     count(data?.roadmaps, 'logo') +
     count(data?.financeSavings, 'cryptoLogo') +
-    count(data?.tradeJournal, 'image');
+    (Array.isArray(data?.tradeJournal) ? data.tradeJournal : []).reduce(
+      (sum, x) =>
+        sum +
+        (Array.isArray(x?.images) && x.images.length
+          ? x.images.length
+          : x?.image
+            ? 1
+            : 0),
+      0
+    );
   const voices =
     count(data?.tradeJournal, 'voice') +
     ALARM_SOUND_KINDS.filter((kind) => alarmMeta?.[kind]).length;
@@ -12152,9 +12161,10 @@ function SetlifestCore() {
         isEn
       ).map(({ logo, ...rest }) => ({ ...rest, hasLogo: Boolean(logo) })),
       tradeJournal: normalizeTradeJournal(d.tradeJournal).slice(-150).map(
-        ({ image, voice, ...rest }) => ({
+        ({ image, images, voice, ...rest }) => ({
           ...rest,
-          hasImage: Boolean(image),
+          hasImage: Boolean(image || images?.length),
+          photoCount: images?.length || (image ? 1 : 0),
           hasVoice: Boolean(voice)
         })
       ),
@@ -12245,7 +12255,7 @@ function SetlifestCore() {
       `- {"op":"add_library_item","category":"courses|books|movies|series|shopping|moments|challenges|trips|finance","title":"..."} (movies=فیلم‌ها, series=سریال‌ها; for courses also optional: "description":"...","parts":0,"link":"...","status":"started|in_progress|ended" where started=شروع نشده/Not started, in_progress=شروع شده/Started, ended=پایان یافته/Ended; for books also optional: "author":"..."; for shopping also optional: "shoppingGroup":"self|big|like|previous" where self=برای خودم, big=خرید بزرگ, like=دوستش دارم, previous=خریدهای قبلی, and for previous also "purchaseSubject":"موضوع خرید","purchaseDate":"YYYY-MM-DD","purchaseLink":"..."; for challenges also optional: "description":"...","days":30,"startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","goal":"...","status":"started|in_progress|ended" where started=Not started, in_progress=Started, ended=Ended; trips is a plain bulleted list like moments (title only); for finance also: "kind":"income|expense","currency":"dollar" (دلاری, amount in dollars),"amount":250, and optional "financeDate":"YYYY-MM-DD","financeCategory":"...","description":"...")`,
       `- {"op":"update_library_item","category":"...","id":"...","title":"...","done":true|false} (for courses also optional description/parts/link/status as above; for books also optional author; for shopping also optional shoppingGroup/purchaseSubject/purchaseDate/purchaseLink as above; for challenges also optional description/days/startDate/endDate/goal/status as above; for finance also optional kind/amount/financeDate/financeCategory/description as above (currency is always dollar))`,
       `- {"op":"add_calendar_note","date":"YYYY-MM-DD","title":"..."} / {"op":"update_calendar_note","id":"...","date":"YYYY-MM-DD","title":"..."} / {"op":"delete_calendar_note","id":"..."} (notes pinned to calendar days; ids come from calendarNotes in the app data; dates are Gregorian YYYY-MM-DD)`,
-      `- {"op":"add_trade_journal","symbol":"BTCUSDT","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"commission":0,"setup":"...","note":"..."} / {"op":"update_trade_journal","id":"...","symbol":"...","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"setup":"...","note":"..."} / {"op":"delete_trade_journal","id":"..."} (ترید journal trades; pnl is signed gross dollars before commission, commission is deducted to get the net result; ids come from tradeJournal in the app data)`,
+      `- {"op":"add_trade_journal","symbol":"BTCUSDT","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"commission":0,"setup":"...","note":"..."} / {"op":"update_trade_journal","id":"...","symbol":"...","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"setup":"...","note":"..."} / {"op":"delete_trade_journal","id":"..."} (ترید journal trades; pnl is signed gross dollars before commission, commission is deducted to get the net result; ids come from tradeJournal in the app data; each trade can hold several chart photos, photoCount in the data says how many, photos are added by the user in the form)`,
       `- {"op":"delete_library_item","category":"...","id":"..."}`,
       `- {"op":"add_roadmap_item","title":"...","roadmapId":"...","type":"milestone|task|habit|resource","status":"todo|doing|done|paused","description":"...","color":"#3B82F6","icon":"Target","progress":0-100,"priority":"low|normal|high","startDate":"YYYY-MM-DD","deadline":"YYYY-MM-DD","textAlign":"center|left|right","verticalAlign":"top|center|bottom","titleFontSize":11-32,"width":200-560,"height":110-900,"x":0,"y":0} / {"op":"update_roadmap_item","id":"...","title":"...","done":true|false,"status":"todo|doing|done|paused",...same fields...} / {"op":"delete_roadmap_item","id":"..."} (nodes inside a roadmap box; roadmapId optional, defaults to first box; node ids from roadmaps[].workspace.nodes; a node may also be named by its current title in "targetTitle" or "title" when no id is given)`,
       `- ROADMAP LAYOUT — you have FULL layout control, never refuse it: text alignment inside the box ("textAlign":"center|left|right"), vertical placement ("verticalAlign":"top|center|bottom"), title font size ("titleFontSize":11-32), box size ("width":200-560,"height":110-900, height 0 = auto), canvas position ("x":..,"y":.. or "position":{"x":..,"y":..}), relative move ("direction":"left|right|up|down","step":120 or "dx":..,"dy":..), centre everything ("center":true). Example: user says «متن Trade رو بیار وسط باکس، کنار باکسه» -> {"op":"update_roadmap_item","targetTitle":"Trade","textAlign":"center","verticalAlign":"center"}. «باکس رو بزرگ‌تر کن و فونت عنوانش رو بیشتر کن» -> {"op":"update_roadmap_item","targetTitle":"...","width":420,"titleFontSize":22}. «نود رو ببر سمت راست» -> {"op":"update_roadmap_item","targetTitle":"...","direction":"right"}.`,
@@ -13847,6 +13857,7 @@ function SetlifestCore() {
                 note:
                   cleanStr(rawOp.note, 1000) || existing?.note || undefined,
                 image: existing?.image,
+                images: existing?.images,
                 voice: existing?.voice,
                 voiceDuration: existing?.voiceDuration
               };
@@ -30541,7 +30552,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.5.0</span>
+        <span dir="ltr">1.5.1</span>
       </p>
     </div>
   );

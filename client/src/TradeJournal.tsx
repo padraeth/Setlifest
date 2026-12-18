@@ -34,7 +34,12 @@ TradeDirection,
 TradeJournalEntry,
 TradeStatus
 } from './TradeData';
-import { isUniformPixelSample, netPnl } from './TradeData';
+import {
+  isUniformPixelSample,
+  MAX_TRADE_PHOTOS,
+  netPnl,
+  tradePhotos
+} from './TradeData';
 import { CurrencyFlag } from './TradeSection';
 import {
   loadTelegramSettings,
@@ -922,7 +927,7 @@ type JournalForm = {
   psychAnswers: Record<string, boolean>;
   tags: string;
   note: string;
-  image: string;
+  images: string[];
   voice: string;
   voiceDuration: number;
   confirmDelete: boolean;
@@ -951,7 +956,7 @@ const emptyForm = (): JournalForm => ({
   psychAnswers: {},
   tags: '',
   note: '',
-  image: '',
+  images: [],
   voice: '',
   voiceDuration: 0,
   confirmDelete: false,
@@ -1074,8 +1079,8 @@ export default function TradeJournal({
       6000
     );
   };
-  const [photoFull, setPhotoFull] = useState(false);
-  const [photoBrokenId, setPhotoBrokenId] = useState<string | null>(null);
+  const [photoFull, setPhotoFull] = useState<number | null>(null);
+  const [photoBroken, setPhotoBroken] = useState<Record<string, boolean>>({});
   const [journalSettings, setJournalSettings] = useState<JournalSettings>(() =>
     loadJournalSettings(allEntries, isEn)
   );
@@ -1724,7 +1729,7 @@ export default function TradeJournal({
       system: true,
       psychology: hasPsychology,
       info: Boolean(
-        entry.note || entry.tags?.length || entry.image || entry.voice
+        entry.note || entry.tags?.length || tradePhotos(entry).length || entry.voice
       )
     });
     setForm({
@@ -1772,7 +1777,7 @@ export default function TradeJournal({
       psychAnswers: { ...(entry.psychology?.answers || {}) },
       tags: (entry.tags || []).join('، '),
       note: entry.note || '',
-      image: entry.image || '',
+      images: tradePhotos(entry),
       voice: entry.voice || '',
       voiceDuration: entry.voiceDuration || 0,
       confirmDelete: false,
@@ -1922,7 +1927,8 @@ export default function TradeJournal({
           : undefined,
       tags: tags.length ? tags : undefined,
       note: form.note.trim() ? form.note.trim().slice(0, 1000) : undefined,
-      image: form.image || undefined,
+      image: form.images[0] || undefined,
+      images: form.images.length ? form.images.slice(0, MAX_TRADE_PHOTOS) : undefined,
       voice: form.voice || undefined,
       voiceDuration: form.voice ? form.voiceDuration || undefined : undefined
     };
@@ -2249,19 +2255,12 @@ export default function TradeJournal({
   // canvas at all); only big photos go through canvas, and the
   // encoded result is pixel-checked for the flat-black signature,
   // falling back to the original file instead of storing black.
-  const onTradeImageChange = async (file: File | undefined) => {
-    if (!file) return;
+  const readTradePhoto = async (file: File): Promise<string | null> => {
     const looksLikeImage =
       file.type.startsWith('image/') ||
       (!file.type &&
         /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(file.name));
-    if (!looksLikeImage) {
-      setForm((prev) => ({
-        ...prev,
-        error: t('فایل انتخاب‌شده عکس نیست.', 'The chosen file is not an image.')
-      }));
-      return;
-    }
+    if (!looksLikeImage) return null;
     try {
       const original = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -2292,8 +2291,7 @@ export default function TradeJournal({
       // Typical chart screenshots land here: stored untouched, so
       // what he picked is exactly what shows and what Telegram gets.
       if (webSafe && original.length <= 1_200_000) {
-        setForm((prev) => ({ ...prev, image: original, error: '' }));
-        return;
+        return original;
       }
       let maxSide = 1280;
       let dataUrl = '';
@@ -2325,8 +2323,7 @@ export default function TradeJournal({
         }
         if (uniform) {
           if (webSafe && original.length <= 1_900_000) {
-            setForm((prev) => ({ ...prev, image: original, error: '' }));
-            return;
+            return original;
           }
           throw new Error('blank encode');
         }
@@ -2347,16 +2344,44 @@ export default function TradeJournal({
         probe.onerror = () => reject(new Error('decode'));
         probe.src = dataUrl;
       });
-      setForm((prev) => ({ ...prev, image: dataUrl, error: '' }));
+      return dataUrl;
     } catch {
+      return null;
+    }
+  };
+
+  // Several photos can be picked at once and more added later;
+  // each is read through the same bulletproof path and appended.
+  const onTradeImagesChange = async (files: FileList | null) => {
+    if (!files?.length) return;
+    const room = MAX_TRADE_PHOTOS - form.images.length;
+    if (room <= 0) {
       setForm((prev) => ({
         ...prev,
         error: t(
-          'این عکس خوانده نشد؛ یک عکس دیگر انتخاب کن.',
-          'This photo could not be read; choose another one.'
+          `حداکثر ${MAX_TRADE_PHOTOS} عکس برای هر ترید.`,
+          `At most ${MAX_TRADE_PHOTOS} photos per trade.`
         )
       }));
+      return;
     }
+    const picked = [...files].slice(0, room);
+    const added: string[] = [];
+    for (const file of picked) {
+      const dataUrl = await readTradePhoto(file);
+      if (dataUrl) added.push(dataUrl);
+    }
+    setForm((prev) => ({
+      ...prev,
+      images: [...prev.images, ...added].slice(0, MAX_TRADE_PHOTOS),
+      error:
+        added.length < picked.length
+          ? t(
+              'بعضی عکس‌ها خوانده نشدند؛ بقیه اضافه شدند.',
+              'Some photos could not be read; the rest were added.'
+            )
+          : ''
+    }));
   };
 
   // ثبت اطلاعات: voice note recorded in the form, with no time limit;
@@ -6199,7 +6224,7 @@ export default function TradeJournal({
             [
               form.note.trim() ? t('یادداشت', 'Note') : '',
               form.tags.trim() ? t('تگ', 'Tags') : '',
-              form.image ? t('عکس', 'Photo') : '',
+              form.images.length ? t(`عکس (${form.images.length})`, `Photos (${form.images.length})`) : '',
               form.voice ? t('ویس', 'Voice') : ''
             ]
               .filter(Boolean)
@@ -6242,57 +6267,54 @@ export default function TradeJournal({
 
         {formSettings.image && (
         <div>
-          <span className={fieldLabel}>{t('عکس', 'Photo')}</span>
-          {form.image ? (
-            <div className="space-y-2">
-              <img
-                src={form.image}
-                alt={t('عکس معامله', 'Trade photo')}
-                className="w-full max-h-72 object-contain bg-black rounded-2xl border border-white/[0.1]"
-              />
-              <div className="flex gap-2">
-                {/* The file input lives inside its label, like every
-                    other photo picker in the app — a label pointing
-                    at a separate hidden input does not reliably open
-                    the gallery in phone webviews. */}
-                <label className="flex-1 flex items-center justify-center gap-1.5 rounded-2xl bg-[#161B26] border border-white/[0.1] px-4 py-3 text-sm font-black text-white/80 cursor-pointer">
-                  <ImagePlus className="w-4 h-4" aria-hidden="true" />
-                  <span>{t('تغییر عکس', 'Change photo')}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    aria-label={t('ثبت عکس معامله', 'Add trade photo')}
-                    className="hidden"
-                    onChange={(e) => {
-                      onTradeImageChange(e.target.files?.[0]);
-                      e.target.value = '';
-                    }}
+          <span className={fieldLabel}>
+            {t('عکس‌ها', 'Photos')}
+            {form.images.length > 0 && (
+              <span className="text-white/40"> ({form.images.length}/{MAX_TRADE_PHOTOS})</span>
+            )}
+          </span>
+          {form.images.length > 0 && (
+            <div className="grid grid-cols-3 gap-2 mb-2">
+              {form.images.map((src, i) => (
+                <div key={i} className="relative">
+                  <img
+                    src={src}
+                    alt={t(`عکس معامله ${i + 1}`, `Trade photo ${i + 1}`)}
+                    className="w-full h-24 object-cover bg-black rounded-2xl border border-white/[0.1]"
                   />
-                </label>
-                <button
-                  type="button"
-                  aria-label={t('حذف عکس معامله', 'Delete trade photo')}
-                  onClick={() =>
-                    setForm((prev) => ({ ...prev, image: '' }))
-                  }
-                  className="flex items-center justify-center gap-1.5 rounded-2xl bg-red-500/10 border border-red-500/30 px-4 py-3 text-sm font-black text-red-300"
-                >
-                  <Trash2 className="w-4 h-4" aria-hidden="true" />
-                  {t('حذف عکس', 'Delete photo')}
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    aria-label={t(`حذف عکس ${i + 1}`, `Delete photo ${i + 1}`)}
+                    onClick={() =>
+                      setForm((prev) => ({
+                        ...prev,
+                        images: prev.images.filter((_, j) => j !== i)
+                      }))
+                    }
+                    className="absolute top-1.5 end-1.5 w-7 h-7 rounded-full bg-black/70 border border-white/25 flex items-center justify-center text-white"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
             </div>
-          ) : (
+          )}
+          {form.images.length < MAX_TRADE_PHOTOS && (
             <label className="w-full flex items-center justify-center gap-2 rounded-2xl border border-dashed border-[#3B82F6]/50 bg-[#1D4ED8]/10 px-4 py-4 text-sm font-black text-[#93C5FD] cursor-pointer">
               <ImagePlus className="w-5 h-5" aria-hidden="true" />
-              <span>{t('ثبت عکس', 'Add photo')}</span>
+              <span>
+                {form.images.length
+                  ? t('افزودن عکس بیشتر', 'Add more photos')
+                  : t('ثبت عکس (چندتا هم می‌شود)', 'Add photos (several at once)')}
+              </span>
               <input
                 type="file"
                 accept="image/*"
-                aria-label={t('ثبت عکس معامله', 'Add trade photo')}
+                multiple
+                aria-label={t('ثبت عکس معامله', 'Add trade photos')}
                 className="hidden"
                 onChange={(e) => {
-                  onTradeImageChange(e.target.files?.[0]);
+                  void onTradeImagesChange(e.target.files);
                   e.target.value = '';
                 }}
               />
@@ -7778,7 +7800,7 @@ export default function TradeJournal({
 
         {(detailTrade.note ||
           (detailTrade.tags && detailTrade.tags.length > 0) ||
-          detailTrade.image ||
+          tradePhotos(detailTrade).length > 0 ||
           detailTrade.voice) && (
           <section
             aria-label={t('ثبت اطلاعات', 'Recorded info')}
@@ -7811,37 +7833,59 @@ export default function TradeJournal({
                 </p>
               </div>
             )}
-            {/* The chart photo stays down here in ثبت اطلاعات, its
-                previous place — not up under the header. */}
-            {detailTrade.image && (
+            {/* The chart photos stay down here in ثبت اطلاعات. */}
+            {tradePhotos(detailTrade).length > 0 && (
               <div className="space-y-1.5">
-                <p className="text-xs font-black text-white/45">{t('عکس', 'Photo')}</p>
-                {photoBrokenId === detailTrade.id ? (
-                  <p className="rounded-2xl border border-white/[0.1] bg-black/40 px-4 py-3 text-xs font-bold leading-5 text-white/60">
-                    {t(
-                      'این عکس در گوشی نمایش داده نمی‌شود؛ از ویرایش، دوباره اضافه‌اش کن.',
-                      'This photo cannot be shown on the phone; add it again from Edit.'
-                    )}
-                  </p>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setPhotoFull(true)}
-                    aria-label={t('نمایش کامل عکس', 'View photo full screen')}
-                    className="block w-full cursor-pointer"
-                  >
-                    <img
-                      src={detailTrade.image}
-                      alt={t(
-                        `عکس معامله ${detailTrade.symbol}`,
-                        `Trade photo ${detailTrade.symbol}`
-                      )}
-                      decoding="async"
-                      onError={() => setPhotoBrokenId(detailTrade.id)}
-                      className="mx-auto w-auto max-w-full max-h-[45dvh] object-contain rounded-[22px] border border-white/[0.1] bg-black/40"
-                    />
-                  </button>
-                )}
+                <p className="text-xs font-black text-white/45">
+                  {t('عکس‌ها', 'Photos')} ({tradePhotos(detailTrade).length})
+                </p>
+                <div className={
+                  tradePhotos(detailTrade).length === 1
+                    ? ''
+                    : 'grid grid-cols-3 gap-2'
+                }>
+                  {tradePhotos(detailTrade).map((src, i) =>
+                    photoBroken[`${detailTrade.id}-${i}`] ? (
+                      <p
+                        key={i}
+                        className="rounded-2xl border border-white/[0.1] bg-black/40 px-3 py-3 text-[11px] font-bold leading-5 text-white/60"
+                      >
+                        {t(
+                          'این عکس نمایش داده نمی‌شود؛ از ویرایش دوباره اضافه‌اش کن.',
+                          'This photo cannot be shown; add it again from Edit.'
+                        )}
+                      </p>
+                    ) : (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => setPhotoFull(i)}
+                        aria-label={t('نمایش کامل عکس', 'View photo full screen')}
+                        className="block w-full cursor-pointer"
+                      >
+                        <img
+                          src={src}
+                          alt={t(
+                            `عکس معامله ${detailTrade.symbol} ${i + 1}`,
+                            `Trade photo ${detailTrade.symbol} ${i + 1}`
+                          )}
+                          decoding="async"
+                          onError={() =>
+                            setPhotoBroken((prev) => ({
+                              ...prev,
+                              [`${detailTrade.id}-${i}`]: true
+                            }))
+                          }
+                          className={
+                            tradePhotos(detailTrade).length === 1
+                              ? 'mx-auto w-auto max-w-full max-h-[45dvh] object-contain rounded-[22px] border border-white/[0.1] bg-black/40'
+                              : 'w-full h-24 object-cover rounded-2xl border border-white/[0.1] bg-black/40'
+                          }
+                        />
+                      </button>
+                    )
+                  )}
+                </div>
               </div>
             )}
             {detailTrade.voice && (
@@ -7916,27 +7960,57 @@ export default function TradeJournal({
     </div>
   );
 
-  const photoOverlay = photoFull && detailTrade?.image && (
+  const detailPhotos = detailTrade ? tradePhotos(detailTrade) : [];
+  const photoOverlay = photoFull !== null && detailPhotos.length > 0 && (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={t('عکس معامله', 'Trade photo')}
-      className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-3"
-      onClick={() => setPhotoFull(false)}
+      className="fixed inset-0 z-[60] bg-black/95"
     >
-      <img
-        src={detailTrade.image}
-        alt={t(
-          `عکس معامله ${detailTrade.symbol}`,
-          `Trade photo ${detailTrade.symbol}`
-        )}
-        decoding="async"
-        className="max-w-full max-h-full object-contain rounded-2xl"
-      />
+      <div
+        className="flex h-full overflow-x-auto snap-x snap-mandatory"
+        dir="ltr"
+        ref={(el) => {
+          if (el && photoFull !== null && !el.dataset.scrolled) {
+            el.dataset.scrolled = '1';
+            el.scrollLeft = photoFull * el.clientWidth;
+          }
+        }}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const i = Math.round(Math.abs(el.scrollLeft) / el.clientWidth);
+          if (i !== photoFull && i >= 0 && i < detailPhotos.length)
+            setPhotoFull(i);
+        }}
+      >
+        {detailPhotos.map((src, i) => (
+          <div
+            key={i}
+            className="snap-center shrink-0 w-full h-full flex items-center justify-center p-3"
+            onClick={() => setPhotoFull(null)}
+          >
+            <img
+              src={src}
+              alt={t(
+                `عکس معامله ${detailTrade?.symbol || ''} ${i + 1}`,
+                `Trade photo ${detailTrade?.symbol || ''} ${i + 1}`
+              )}
+              decoding="async"
+              className="max-w-full max-h-full object-contain rounded-2xl"
+            />
+          </div>
+        ))}
+      </div>
+      {detailPhotos.length > 1 && (
+        <span className="absolute bottom-5 start-1/2 -translate-x-1/2 rounded-full bg-white/10 border border-white/20 px-3 py-1 text-xs font-black text-white">
+          {photoFull + 1} / {detailPhotos.length}
+        </span>
+      )}
       <button
         type="button"
         aria-label={t('بستن عکس', 'Close photo')}
-        onClick={() => setPhotoFull(false)}
+        onClick={() => setPhotoFull(null)}
         className="absolute top-4 end-4 w-10 h-10 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white"
       >
         <X className="w-5 h-5" aria-hidden="true" />
