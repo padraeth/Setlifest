@@ -1201,6 +1201,14 @@ export default function TradeJournal({
         true,
         t('✅ ترید در کانال تلگرام ارسال شد.', '✅ Trade sent to the Telegram channel.')
       );
+    else if (result.error?.startsWith('photo:'))
+      showTelegramToast(
+        false,
+        t(
+          `متن ترید ارسال شد ولی عکس نرفت: ${result.error.slice(6).trim()}`,
+          `Trade text sent, but the photo failed: ${result.error.slice(6).trim()}`
+        )
+      );
     else
       showTelegramToast(
         false,
@@ -2276,6 +2284,16 @@ export default function TradeJournal({
         maxSide = Math.round(maxSide * 0.72);
       }
       if (!dataUrl || dataUrl.length > 900_000) throw new Error('too large');
+      // Prove the stored form itself renders before accepting it —
+      // a photo that only exists as undecodable data is what left
+      // the empty box in trade details and never reached Telegram.
+      await new Promise<void>((resolve, reject) => {
+        const probe = new Image();
+        probe.onload = () =>
+          probe.naturalWidth > 0 ? resolve() : reject(new Error('decode'));
+        probe.onerror = () => reject(new Error('decode'));
+        probe.src = dataUrl;
+      });
       setForm((prev) => ({ ...prev, image: dataUrl, error: '' }));
     } catch {
       setForm((prev) => ({

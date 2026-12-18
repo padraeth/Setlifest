@@ -154,9 +154,23 @@ function normalizeMediaDataUrl(
   if (!headerOk) return undefined;
   const head = raw.slice(comma + 1, comma + 65);
   const tail = raw.slice(-64);
-  return /^[A-Za-z0-9+/=]+$/.test(head) && /^[A-Za-z0-9+/=]+$/.test(tail)
-    ? raw
-    : undefined;
+  if (!/^[A-Za-z0-9+/=]+$/.test(head) || !/^[A-Za-z0-9+/=]+$/.test(tail))
+    return undefined;
+  // A photo whose payload does not match its declared type can
+  // never render (the huge empty box in trade details) and can
+  // never be sent — drop it instead of keeping broken data.
+  if (kind === 'image') {
+    const magic: Record<string, string> = {
+      'data:image/jpeg;base64': '/9j/',
+      'data:image/jpg;base64': '/9j/',
+      'data:image/png;base64': 'iVBORw0KGgo',
+      'data:image/gif;base64': 'R0lGOD',
+      'data:image/webp;base64': 'UklGR'
+    };
+    const expected = magic[header];
+    if (expected && !head.startsWith(expected)) return undefined;
+  }
+  return raw;
 }
 
 // A trade can carry several setups; older trades only have the single

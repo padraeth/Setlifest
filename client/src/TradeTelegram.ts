@@ -81,6 +81,22 @@ const SESSION_EN: Record<string, string> = {
   'خارج از سشن': 'Outside session'
 };
 
+// Telegram HTML parse_mode: bold is the biggest emphasis Telegram
+// offers (there is no font size), so section titles and field labels
+// are bold. Every user-supplied value is escaped, and tags are
+// opened and closed within a single line so long posts can still be
+// split safely on line boundaries.
+function esc(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+const DIVIDER = '━━━━━━━━━━━━━━━';
+const title = (text: string) => `<b>${esc(text)}</b>`;
+const field = (label: string, value: string) =>
+  `<b>${esc(label)} :</b> ${esc(value)}`;
+
 function money(value: number): string {
   const sign = value > 0 ? '+' : value < 0 ? '-' : '';
   return `${sign}${Math.abs(value).toFixed(2)}$`;
@@ -161,34 +177,42 @@ export function formatTradeTelegramMessage(
           ? t('سود', 'Win')
           : t('ضرر', 'Loss');
 
-  const lines: string[] = [
-    `${hashtag} ${symbol} — ${direction} ${arrow}${
-      entry.pnl !== undefined ? ` — ${money(entry.pnl)}` : ''
-    }`
-  ];
+  // Top line is only the symbol hashtag, nothing else.
+  const lines: string[] = [hashtag];
 
-  // ۱) مشخصات اصلی ترید
+  // ۱) مشخصات اصلی ترید (direction lives here now)
   const main: string[] = [
-    `${t('تاریخ', 'Date')} : ${dateLabel(entry, isEn)}${
-      entry.time ? ` — ${entry.time}` : ''
-    }`
+    field(
+      t('تاریخ', 'Date'),
+      `${dateLabel(entry, isEn)}${entry.time ? ` — ${entry.time}` : ''}`
+    ),
+    field(t('نوع معامله', 'Direction'), `${direction} ${arrow}`)
   ];
   if (entry.session)
     main.push(
-      `${t('سشن', 'Session')} : ${
+      field(
+        t('سشن', 'Session'),
         isEn ? SESSION_EN[entry.session] || entry.session : entry.session
-      }`
+      )
     );
   if (options.accountName)
-    main.push(`${t('حساب', 'Account')} : ${options.accountName}`);
+    main.push(field(t('حساب', 'Account'), options.accountName));
   if (entry.lot !== undefined)
-    main.push(`${t('حجم', 'Volume')} : ${entry.lot} ${t('لات', 'lots')}`);
+    main.push(
+      field(t('حجم', 'Volume'), `${entry.lot} ${t('لات', 'lots')}`)
+    );
   main.push(
-    `${t('نتیجه', 'Result')} : ${result}${
-      entry.pnl !== undefined ? ` (${money(entry.pnl)})` : ''
-    }`
+    field(
+      t('نتیجه', 'Result'),
+      `${result}${entry.pnl !== undefined ? ` (${money(entry.pnl)})` : ''}`
+    )
   );
-  lines.push('', `📊 ${t('مشخصات اصلی ترید', 'Main trade details')}`, ...main);
+  lines.push(
+    '',
+    DIVIDER,
+    title(`📊 ${t('مشخصات اصلی ترید', 'Main trade details')}`),
+    ...main
+  );
 
   // ۲) سیستم
   const setups = entry.setups?.length
@@ -198,9 +222,9 @@ export function formatTradeTelegramMessage(
       : [];
   const checklist = entry.checklist || [];
   if (setups.length || checklist.length) {
-    lines.push('', `🧩 ${t('سیستم', 'System')}`);
+    lines.push('', DIVIDER, title(`🧩 ${t('سیستم', 'System')}`));
     if (setups.length)
-      lines.push(`${t('ستاپ', 'Setup')} : ${setups.join('، ')}`);
+      lines.push(field(t('ستاپ', 'Setup'), setups.join('، ')));
     for (const group of ['setup', 'important', 'general'] as const) {
       const items = checklist.filter(
         (item) => (item.group || 'general') === group
@@ -215,9 +239,9 @@ export function formatTradeTelegramMessage(
             ? t('چک‌لیست‌های مهم', 'Important checklists')
             : t('چک‌لیست', 'Checklist');
       const doneCount = items.filter((item) => item.done).length;
-      lines.push(`${groupTitle} (${doneCount}/${items.length}) :`);
+      lines.push(title(`${groupTitle} (${doneCount}/${items.length}) :`));
       for (const item of items)
-        lines.push(`${item.done ? '✅' : '⬜'} ${item.text}`);
+        lines.push(`${item.done ? '✅' : '⬜'} ${esc(item.text)}`);
     }
   }
 
@@ -230,13 +254,14 @@ export function formatTradeTelegramMessage(
         (m) => m.key === psych.mood
       );
       psychLines.push(
-        `${t('حس و حال', 'Mood')} : ${
+        field(
+          t('حس و حال', 'Mood'),
           mood ? (isEn ? mood.en : mood.fa) : psych.mood
-        }`
+        )
       );
     }
     if (psych.focus)
-      psychLines.push(`${t('تمرکز', 'Focus')} : ${psych.focus} / 5`);
+      psychLines.push(field(t('تمرکز', 'Focus'), `${psych.focus} / 5`));
     const questions = options.psychologyQuestions?.length
       ? options.psychologyQuestions
       : DEFAULT_QUESTIONS;
@@ -244,24 +269,37 @@ export function formatTradeTelegramMessage(
       const answer = psych.answers?.[question.key];
       if (typeof answer !== 'boolean') continue;
       psychLines.push(
-        `${isEn ? question.en : question.fa} ${answer ? t('بله', 'Yes') : t('نه', 'No')}`
+        `<b>${esc(isEn ? question.en : question.fa)}</b> ${
+          answer ? t('بله', 'Yes') : t('نه', 'No')
+        }`
       );
     }
     if (psychLines.length)
-      lines.push('', `🧠 ${t('روانشناسی', 'Psychology')}`, ...psychLines);
+      lines.push(
+        '',
+        DIVIDER,
+        title(`🧠 ${t('روانشناسی', 'Psychology')}`),
+        ...psychLines
+      );
   }
 
   // ۴) ثبت اطلاعات
   const info: string[] = [];
-  if (entry.note) info.push(`${t('یادداشت', 'Note')} : ${entry.note}`);
+  if (entry.note) info.push(field(t('یادداشت', 'Note'), entry.note));
   if (entry.tags?.length)
     info.push(
-      `${t('تگ', 'Tags')} : ${entry.tags
-        .map((tag) => `#${tag.replace(/\s+/g, '_')}`)
-        .join(' ')}`
+      field(
+        t('تگ', 'Tags'),
+        entry.tags.map((tag) => `#${tag.replace(/\s+/g, '_')}`).join(' ')
+      )
     );
   if (info.length)
-    lines.push('', `📝 ${t('ثبت اطلاعات', 'Recorded info')}`, ...info);
+    lines.push(
+      '',
+      DIVIDER,
+      title(`📝 ${t('ثبت اطلاعات', 'Recorded info')}`),
+      ...info
+    );
 
   return lines.join('\n');
 }
@@ -322,6 +360,7 @@ function sendText(
     JSON.stringify({
       chat_id: normalizeChannel(settings.channel),
       text,
+      parse_mode: 'HTML',
       disable_web_page_preview: true
     }),
     { 'Content-Type': 'application/json' }
@@ -344,6 +383,28 @@ async function sendLongText(
   return sendText(settings, rest);
 }
 
+// Decode a stored photo data URL by hand. fetch(dataURL) throws in
+// some phone webviews, and the old catch then sent the text alone
+// and reported success — the photo silently never reached Telegram.
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) throw new Error('bad photo data');
+  const header = dataUrl.slice(0, comma);
+  const mime =
+    header.match(/^data:([^;,]+)/)?.[1]?.toLowerCase() || 'image/jpeg';
+  const payload = dataUrl.slice(comma + 1);
+  let bytes: Uint8Array;
+  if (/;base64$/i.test(header)) {
+    const binary = atob(payload.replace(/\s/g, ''));
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  } else {
+    bytes = new TextEncoder().encode(decodeURIComponent(payload));
+  }
+  if (!bytes.length) throw new Error('empty photo');
+  return new Blob([bytes.buffer as ArrayBuffer], { type: mime });
+}
+
 export async function sendTradeToTelegram(
   settings: TradeTelegramSettings,
   entry: TradeJournalEntry,
@@ -353,22 +414,37 @@ export async function sendTradeToTelegram(
     return { ok: false, error: 'no-token' };
   const text = formatTradeTelegramMessage(entry, options);
   if (entry.image) {
+    let photoError = '';
     try {
-      const blob = await (await fetch(entry.image)).blob();
+      const blob = dataUrlToBlob(entry.image);
+      const ext =
+        blob.type === 'image/png'
+          ? 'png'
+          : blob.type === 'image/webp'
+            ? 'webp'
+            : 'jpg';
       const form = new FormData();
       form.append('chat_id', normalizeChannel(settings.channel));
-      form.append('photo', blob, 'trade.jpg');
+      form.append('photo', blob, `trade.${ext}`);
       // Caption cap is 1024: short posts ride with the photo, long
       // ones go as photo first, then the full text right after.
-      if (text.length <= 1024) form.append('caption', text);
+      if (text.length <= 1024) {
+        form.append('caption', text);
+        form.append('parse_mode', 'HTML');
+      }
       const photo = await telegramCall(settings.botToken, 'sendPhoto', form);
-      if (!photo.ok) return photo;
-      if (text.length > 1024) return sendLongText(settings, text);
-      return photo;
-    } catch {
-      // Photo unreadable: the text still goes out.
-      return sendLongText(settings, text);
+      if (!photo.ok) photoError = photo.error || 'sendPhoto failed';
+      else if (text.length > 1024) return sendLongText(settings, text);
+      else return photo;
+    } catch (error) {
+      photoError =
+        error instanceof Error ? error.message : 'photo unreadable';
     }
+    // The photo failed: the text still goes out, but the result says
+    // so plainly instead of claiming full success.
+    const textResult = await sendLongText(settings, text);
+    if (!textResult.ok) return textResult;
+    return { ok: false, error: `photo: ${photoError}` };
   }
   return sendLongText(settings, text);
 }
