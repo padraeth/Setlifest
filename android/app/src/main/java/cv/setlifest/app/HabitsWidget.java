@@ -16,11 +16,12 @@ import org.json.JSONObject;
 
 /**
  * «عادت‌های خوب» (good habits) widget, scrollable and grouped
- * (v1.3.2, default 3x5): a fixed header (Jalali week range,
+ * (default 5 wide x 3 tall): a fixed header (Jalali week range,
  * Saturday leftmost to Friday rightmost) over a launcher-scrolled
  * list. Habits are grouped exactly like in-app (عادی/صبح/شب) with
- * a coloured group header and each group's in-app colour tinting
- * its rows. Only a few habits fit the first screen; swiping up
+ * a minimal group header (white divider line between
+ * groups, name in the group's in-app colour) and each habit's
+ * real in-app icon in its own colour. Only a few habits fit the first screen; swiping up
  * scrolls the rest in. Tapping a day circle ticks/unticks that
  * day in place (snapshot flips at once, change queued for the web
  * app); tapping a name/header opens عادت‌های خوب.
@@ -119,7 +120,7 @@ public class HabitsWidget extends AppWidgetProvider {
         int widgetId
     ) {
         JSONObject data = WidgetData.read(context);
-        int[] size = WidgetData.widgetSize(manager, widgetId, 250, 420);
+        int[] size = WidgetData.widgetSize(manager, widgetId, 380, 210);
 
         RemoteViews views = new RemoteViews(
             context.getPackageName(),

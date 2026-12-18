@@ -4685,6 +4685,228 @@ function parseAiEnvelope(text) {
   return { reply: raw.trim(), operations: [], parseFailed: false };
 }
 
+// ---- AI reliability helpers (v1.3.4) ----
+// The model once replied «سه باکس در نقشه راه ساخته شد» with ZERO
+// operations, so nothing was created and the user had to ask 3-4
+// times. These pure helpers (unit-tested by extraction) make the
+// first attempt land: tolerant op names (create_roadmap etc.),
+// bulk arrays expanded to one op per item, and detection of a
+// change request / a reply that claims a change, so the sender
+// can auto-retry with a corrective prompt before showing anything.
+// [ai-helpers-start]
+const AI_OP_ALIASES = {
+  rename_section: 'rename_label',
+  rename_tab: 'rename_label',
+  rename_box: 'rename_label',
+  set_label: 'rename_label',
+  change_design: 'set_design',
+  set_theme: 'set_design',
+  change_theme: 'set_design',
+  set_color: 'set_design',
+  set_colour: 'set_design',
+  change_color: 'set_design',
+  rename_goal_section: 'rename_goal_category',
+  update_goal_category: 'rename_goal_category',
+  rename_category: 'rename_goal_category',
+  set_goal_category_label: 'rename_goal_category',
+  add_habit: 'add_good_habit',
+  update_habit: 'update_good_habit',
+  rename_habit: 'update_good_habit',
+  delete_habit: 'delete_good_habit',
+  remove_habit: 'delete_good_habit',
+  add_course: 'add_library_item',
+  add_book: 'add_library_item',
+  add_movie: 'add_library_item',
+  add_series: 'add_library_item',
+  add_challenge: 'add_library_item',
+  add_trip: 'add_library_item',
+  add_moment: 'add_library_item',
+  add_shopping_item: 'add_library_item',
+  rename_task: 'update_task',
+  rename_goal: 'update_goal',
+  rename_roadmap_box: 'update_roadmap_box',
+  rename_roadmap_item: 'update_roadmap_item',
+  rename_library_item: 'update_library_item',
+  // Roadmap boxes/nodes: the names a model naturally invents.
+  create_roadmap: 'add_roadmap_box',
+  add_roadmap: 'add_roadmap_box',
+  new_roadmap: 'add_roadmap_box',
+  make_roadmap: 'add_roadmap_box',
+  create_roadmap_box: 'add_roadmap_box',
+  new_roadmap_box: 'add_roadmap_box',
+  add_box: 'add_roadmap_box',
+  create_box: 'add_roadmap_box',
+  new_box: 'add_roadmap_box',
+  add_roadmap_boxes: 'add_roadmap_box',
+  create_roadmap_boxes: 'add_roadmap_box',
+  add_node: 'add_roadmap_item',
+  create_node: 'add_roadmap_item',
+  add_roadmap_node: 'add_roadmap_item',
+  create_roadmap_node: 'add_roadmap_item',
+  update_node: 'update_roadmap_item',
+  delete_node: 'delete_roadmap_item',
+  remove_roadmap_box: 'delete_roadmap_box',
+  remove_roadmap_item: 'delete_roadmap_item'
+};
+
+function normalizeAiOpName(rawName) {
+  let op = String(rawName || '')
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[\s-]+/g, '_')
+    .toLowerCase();
+  if (AI_OP_ALIASES[op]) return AI_OP_ALIASES[op];
+  // Generic verb variants: create_/new_/make_/insert_ -> add_,
+  // remove_ -> delete_ (create_task, remove_goal, new_habit...).
+  op = op.replace(/^(create|new|make|insert)_/, 'add_');
+  op = op.replace(/^remove_/, 'delete_');
+  if (AI_OP_ALIASES[op]) return AI_OP_ALIASES[op];
+  return op;
+}
+
+// One op carrying an array («boxes»:["Trade","Study",...] or
+// «items»:[{...},{...}]) becomes one op per element, so a single
+// bulk op the model invents still creates every item.
+function expandAiOperations(operations) {
+  const out = [];
+  const arrayFields = [
+    'boxes',
+    'roadmaps',
+    'nodes',
+    'items',
+    'titles',
+    'names',
+    'tasks',
+    'habits',
+    'goals',
+    'courses',
+    'entries'
+  ];
+  for (const rawOp of Array.isArray(operations) ? operations : []) {
+    if (!rawOp || typeof rawOp !== 'object') continue;
+    const op = normalizeAiOpName(rawOp.op || rawOp.type || rawOp.action);
+    // set_setup_checklist legitimately carries items:["...", ...].
+    const field =
+      op.startsWith('add_') &&
+      arrayFields.find(
+        (f) => Array.isArray(rawOp[f]) && rawOp[f].length > 0
+      );
+    if (!field) {
+      out.push(rawOp);
+      continue;
+    }
+    for (const element of rawOp[field]) {
+      const { [field]: _dropped, ...rest } = rawOp;
+      if (typeof element === 'string') {
+        out.push({ ...rest, title: element, name: element });
+      } else if (element && typeof element === 'object') {
+        out.push({ ...rest, ...element, op: rawOp.op || op });
+      }
+    }
+  }
+  return out;
+}
+
+// Did the user actually ask for a change (vs a question/chat)?
+function aiUserWantsChange(text) {
+  const s = String(text || '');
+  const fa =
+    /(بساز|ساخته|ایجاد کن|درست کن|اضافه کن|اضافه‌اش کن|بذار|بزار|بگذار|حذف کن|پاک کن|عوض کن|تغییر بده|تغییرش بده|تیک بزن|تیک بزنن|ثبت کن|وارد کن|بنویس تو|بفرست تو|رنگش کن|رنگ کن|اسمش رو|نامش رو|برگردون|ریست کن|شروع کن|متوقف کن|نگه دار|ببند|باز کن|نشون بده|نشان بده|قرار بده|بچین|مرتب کن|جابه‌جا کن|جابجا کن)/;
+  const en =
+    /\b(add|create|make|delete|remove|rename|change|set|tick|check|uncheck|mark|put|insert|clear|reset|start|stop|pause|open|move|write .+ (in|to|into)|turn .+ (on|off))\b/i;
+  return fa.test(s) || en.test(s);
+}
+
+// Does the reply CLAIM a change was made? (Persian past-tense
+// confirmations + English equivalents + the ✅ marker.)
+function aiReplyClaimsDone(reply) {
+  const s = String(reply || '');
+  const fa =
+    /(ساخته شد|ایجاد شد|اضافه شد|انجام شد|حذف شد|پاک شد|ثبت شد|تغییر کرد|عوض شد|گذاشته شد|ساختم|اضافه کردم|گذاشتم|حذف کردم|پاک کردم|تغییر دادم|تیک زدم|درست شد|آماده شد|قرار گرفت|نوشته شد)/;
+  const en =
+    /\b(done|created|added|deleted|removed|renamed|updated|changed|saved|ticked|checked|cleared|reset)\b/i;
+  return fa.test(s) || en.test(s) || s.includes('✅');
+}
+// [ai-helpers-end]
+
+// Minimal, safe markdown for AI bubbles (v1.3.4): **bold**, *italic*,
+// `code`, # headings, - / * bullets and 1. numbered lists render
+// properly instead of showing raw **. Everything is React text
+// nodes — model output can never inject HTML.
+function renderAiInline(text, keyPrefix) {
+  const parts = String(text).split(/(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g);
+  return parts.map((part, i) => {
+    const key = `${keyPrefix}-${i}`;
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={key} className="font-black text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <em key={key}>{part.slice(1, -1)}</em>;
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code
+          key={key}
+          dir="ltr"
+          className="px-1 py-0.5 rounded bg-black/30 text-[12px] font-bold"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={key}>{part}</span>;
+  });
+}
+
+function AiMarkdown({ text }) {
+  const lines = String(text || '').split('\n');
+  return (
+    <div dir="auto" className="text-sm leading-relaxed break-words text-start">
+      {lines.map((line, i) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={i} className="h-2" />;
+        const heading = trimmed.match(/^#{1,4}\s+(.*)$/);
+        if (heading) {
+          return (
+            <p key={i} dir="auto" className="font-black text-white mt-1">
+              {renderAiInline(heading[1], `h${i}`)}
+            </p>
+          );
+        }
+        const bullet = trimmed.match(/^[-*•]\s+(.*)$/);
+        if (bullet) {
+          return (
+            <p key={i} dir="auto" className="flex gap-1.5 ps-1">
+              <span className="text-[#60A5FA] shrink-0">•</span>
+              <span>{renderAiInline(bullet[1], `b${i}`)}</span>
+            </p>
+          );
+        }
+        const numbered = trimmed.match(/^(\d{1,3})[.)]\s+(.*)$/);
+        if (numbered) {
+          return (
+            <p key={i} dir="auto" className="flex gap-1.5 ps-1">
+              <span className="text-[#60A5FA] font-black shrink-0">
+                {numbered[1]}.
+              </span>
+              <span>{renderAiInline(numbered[2], `n${i}`)}</span>
+            </p>
+          );
+        }
+        return (
+          <p key={i} dir="auto">
+            {renderAiInline(line, `p${i}`)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 // ============================================================================
 // MAIN CORE APPLICATION
 // ============================================================================
@@ -11914,6 +12136,7 @@ function SetlifestCore() {
         : `Always reply in ${langName} — the language of the user's latest message — briefly and helpfully.`,
       `Answer with ONLY a JSON object, no markdown fences: {"reply": "your message to the user", "operations": [ ... ]}.`,
       `When the user asks you to change something anywhere in the app, put the changes in "operations" and confirm them in "reply". When no change is asked, "operations" must be []. Never invent ids: use ids from the app data below for updates/deletes. You may combine operations from several sections in one reply.`,
+      `CRITICAL: a change exists ONLY if it is in "operations". NEVER write in "reply" that something was created/added/deleted/changed (ساخته شد، اضافه شد، انجام شد...) unless the matching operations are in THIS SAME response. If the user asks for any change — create, add, delete, rename, tick, recolour — "operations" MUST be non-empty in your first reply; do not ask for confirmation, do not describe what you would do, just emit the operations. One operation per item: three things = three operations. Example: user asks for three roadmap boxes Trade/Study/Personal Growth -> operations: [{"op":"add_roadmap_box","title":"Trade — ترید"},{"op":"add_roadmap_box","title":"Study — درس"},{"op":"add_roadmap_box","title":"Personal Growth — رشد فردی"}]. A «باکس» in the roadmap section is a roadmap box (add_roadmap_box), NOT a goal and NOT a node; nodes go inside an existing box with add_roadmap_item.`,
       `Supported operations (use exactly these shapes):`,
       `- {"op":"add_library_item","category":"courses|books|movies|series|shopping|moments|challenges|trips|finance","title":"..."} (movies=فیلم‌ها, series=سریال‌ها; for courses also optional: "description":"...","parts":0,"link":"...","status":"started|in_progress|ended" where started=شروع نشده/Not started, in_progress=شروع شده/Started, ended=پایان یافته/Ended; for books also optional: "author":"..."; for shopping also optional: "shoppingGroup":"self|big|like|previous" where self=برای خودم, big=خرید بزرگ, like=دوستش دارم, previous=خریدهای قبلی, and for previous also "purchaseSubject":"موضوع خرید","purchaseDate":"YYYY-MM-DD","purchaseLink":"..."; for challenges also optional: "description":"...","days":30,"startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","goal":"...","status":"started|in_progress|ended" where started=Not started, in_progress=Started, ended=Ended; trips is a plain bulleted list like moments (title only); for finance also: "kind":"income|expense","currency":"dollar" (دلاری, amount in dollars),"amount":250, and optional "financeDate":"YYYY-MM-DD","financeCategory":"...","description":"...")`,
       `- {"op":"update_library_item","category":"...","id":"...","title":"...","done":true|false} (for courses also optional description/parts/link/status as above; for books also optional author; for shopping also optional shoppingGroup/purchaseSubject/purchaseDate/purchaseLink as above; for challenges also optional description/days/startDate/endDate/goal/status as above; for finance also optional kind/amount/financeDate/financeCategory/description as above (currency is always dollar))`,
@@ -12083,47 +12306,54 @@ function SetlifestCore() {
         ? 'monthly'
         : 'general';
 
-    (Array.isArray(operations) ? operations.slice(0, 500) : []).forEach(
-      (rawOp, i) => {
+    expandAiOperations(operations)
+      .slice(0, 500)
+      .forEach((rawOp, i) => {
         if (!rawOp || typeof rawOp !== 'object') return;
-        // Tolerant op names: models emit variants (rename-section,
-        // updateGoalCategory, add_habit...) — normalise and alias
-        // them onto the real operations instead of dropping them.
-        let op = String(rawOp.op || rawOp.type || rawOp.action || '')
+        // Tolerant op names: models emit variants (create_roadmap,
+        // rename-section, updateGoalCategory, add_habit...) —
+        // normalise and alias them onto the real operations
+        // instead of dropping them.
+        const rawOpName = String(rawOp.op || rawOp.type || rawOp.action || '')
           .trim()
           .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
           .replace(/[\s-]+/g, '_')
           .toLowerCase();
-        const OP_ALIASES = {
-          rename_section: 'rename_label',
-          rename_tab: 'rename_label',
-          rename_box: 'rename_label',
-          set_label: 'rename_label',
-          change_design: 'set_design',
-          set_theme: 'set_design',
-          change_theme: 'set_design',
-          set_color: 'set_design',
-          set_colour: 'set_design',
-          change_color: 'set_design',
-          rename_goal_section: 'rename_goal_category',
-          update_goal_category: 'rename_goal_category',
-          rename_category: 'rename_goal_category',
-          set_goal_category_label: 'rename_goal_category',
-          add_habit: 'add_good_habit',
-          update_habit: 'update_good_habit',
-          rename_habit: 'update_good_habit',
-          delete_habit: 'delete_good_habit',
-          add_course: 'add_library_item',
-          add_book: 'add_library_item',
-          add_movie: 'add_library_item',
-          add_series: 'add_library_item',
-          rename_task: 'update_task',
-          rename_goal: 'update_goal',
-          rename_roadmap_box: 'update_roadmap_box',
-          rename_roadmap_item: 'update_roadmap_item',
-          rename_library_item: 'update_library_item'
+        let op = normalizeAiOpName(rawOpName);
+        // add_course/add_book/... carry their library category in
+        // the op name; singular/Persian categories normalise too.
+        const LIBRARY_CATEGORY_ALIASES = {
+          course: 'courses',
+          book: 'books',
+          movie: 'movies',
+          film: 'movies',
+          series_item: 'series',
+          challenge: 'challenges',
+          trip: 'trips',
+          moment: 'moments',
+          shopping_item: 'shopping',
+          'دوره': 'courses',
+          'دوره‌ها': 'courses',
+          'کتاب': 'books',
+          'کتاب‌ها': 'books',
+          'فیلم': 'movies',
+          'فیلم‌ها': 'movies',
+          'سریال': 'series',
+          'سریال‌ها': 'series',
+          'چلنج': 'challenges',
+          'سفر': 'trips',
+          'سفرها': 'trips',
+          'خرید': 'shopping'
         };
-        if (OP_ALIASES[op]) op = OP_ALIASES[op];
+        if (op === 'add_library_item' || op === 'update_library_item' || op === 'delete_library_item') {
+          const fromName = rawOpName.replace(/^(add|create|new|make|insert|update|delete|remove)_/, '');
+          if (!LIBRARY_KEYS.includes(rawOp.category)) {
+            rawOp.category =
+              LIBRARY_CATEGORY_ALIASES[String(rawOp.category || '').trim()] ||
+              LIBRARY_CATEGORY_ALIASES[fromName] ||
+              rawOp.category;
+          }
+        }
         // Field-name variants models commonly emit.
         if (!rawOp.title)
           rawOp.title =
@@ -14086,37 +14316,68 @@ function SetlifestCore() {
         operations.length > 0
           ? applyAiOperations(dataRef.current, operations)
           : null;
-      if (operations.length > 0 && (!result || result.applied.length === 0)) {
-        // Self-check: the model claimed a change but nothing
-        // applied (unknown op / wrong fields). Retry ONCE with a
-        // corrective message naming the failed operations and the
-        // exact shapes, instead of making the user ask again.
+      // Self-check (v1.3.4): the user must never have to ask 3-4
+      // times. If nothing applied but the user asked for a change,
+      // the reply CLAIMS a change, operations were emitted but
+      // dropped, or parsing failed — retry up to TWICE with a
+      // corrective prompt before showing anything. Also retry
+      // once when only SOME operations applied.
+      const wantsChange = aiUserWantsChange(text);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const appliedCount = result ? result.applied.length : 0;
+        const expandedCount = expandAiOperations(operations).length;
+        const nothingApplied =
+          appliedCount === 0 &&
+          (operations.length > 0 ||
+            parseFailed ||
+            wantsChange ||
+            aiReplyClaimsDone(reply));
+        const partlyApplied =
+          appliedCount > 0 && expandedCount > appliedCount && attempt === 0;
+        if (!nothingApplied && !partlyApplied) break;
         try {
           const retry = parseAiEnvelope(
             await askModel(
-              'Your previous operations were NOT applied by the app: ' +
-                JSON.stringify(operations).slice(0, 1500) +
-                '. Re-emit ONLY valid operations using exactly the supported shapes from the system prompt (for renaming an اهداف section use {"op":"rename_goal_category","category":"growth|finance|career","title":"..."}). Keep the same reply text.',
+              'STOP. Your previous reply did NOT change anything in the app' +
+                (operations.length > 0
+                  ? ': these operations were not applied: ' +
+                    JSON.stringify(operations).slice(0, 1500)
+                  : ' because "operations" was empty, even though the user asked for a change and/or your reply claimed it was done') +
+                '. The user asked: «' +
+                text.slice(0, 500) +
+                '». Reply again with the SAME reply text AND a non-empty "operations" array that actually performs it, using exactly the supported shapes from the system prompt, one operation per item. Remember: a roadmap box is {"op":"add_roadmap_box","title":"..."} (three boxes = three such operations); renaming an اهداف section is {"op":"rename_goal_category","category":"growth|finance|career","title":"..."}.' +
+                (partlyApplied
+                  ? ' These changes already applied, do NOT repeat them: ' +
+                    JSON.stringify(result.applied).slice(0, 800) +
+                    '. Emit ONLY the missing operations.'
+                  : ''),
               [
                 { role: 'user', content: text },
                 { role: 'assistant', content: reply || '' }
               ]
             )
           );
-          if (retry.operations.length > 0) {
-            const retryResult = applyAiOperations(
-              dataRef.current,
-              retry.operations
-            );
-            if (retryResult.applied.length > 0) {
-              reply = retry.reply || reply;
-              operations = retry.operations;
-              parseFailed = false;
-              result = retryResult;
-            }
+          if (retry.operations.length === 0) continue;
+          // Partly-applied retries apply on top of the first
+          // result; nothing-applied retries start from current.
+          const base =
+            partlyApplied && result ? result.next : dataRef.current;
+          const retryResult = applyAiOperations(base, retry.operations);
+          if (retryResult.applied.length > 0) {
+            reply = retry.reply || reply;
+            operations = partlyApplied
+              ? [...operations, ...retry.operations]
+              : retry.operations;
+            parseFailed = false;
+            result = partlyApplied
+              ? {
+                  ...retryResult,
+                  applied: [...result.applied, ...retryResult.applied]
+                }
+              : retryResult;
           }
         } catch {
-          /* keep the first result; the warning below explains */
+          break; /* keep the current result; the warning explains */
         }
       }
       let applied = [];
@@ -14174,7 +14435,10 @@ function SetlifestCore() {
                     `\n✅ ${applied.length} تغییر اعمال شد.`,
                     `\n✅ ${applied.length} change(s) applied.`
                   )
-                : operations.length > 0 || parseFailed
+                : operations.length > 0 ||
+                    parseFailed ||
+                    wantsChange ||
+                    aiReplyClaimsDone(reply)
                   ? /[\u0600-\u06FF]/.test(text)
                     ? '\n⚠️ تغییرها اعمال نشدند؛ دوباره بگو تا انجام دهم.'
                     : '\n⚠️ The changes were not applied; ask again and I will do them.'
@@ -29307,7 +29571,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.3.3</span>
+        <span dir="ltr">1.3.4</span>
       </p>
     </div>
   );
@@ -30419,12 +30683,16 @@ function SetlifestCore() {
                           )}
                         </div>
                       )}
-                      <p
-                        dir="auto"
-                        className="text-sm leading-relaxed whitespace-pre-wrap break-words text-start"
-                      >
-                        {m.content}
-                      </p>
+                      {m.role === 'assistant' ? (
+                        <AiMarkdown text={m.content} />
+                      ) : (
+                        <p
+                          dir="auto"
+                          className="text-sm leading-relaxed whitespace-pre-wrap break-words text-start"
+                        >
+                          {m.content}
+                        </p>
+                      )}
                       {m.applied && m.applied.length > 0 && (
                         <div className="mt-2.5 pt-2.5 border-t border-white/[0.12] space-y-1">
                           <p className="text-[11px] font-black text-emerald-400">
@@ -30450,13 +30718,8 @@ function SetlifestCore() {
                   <div
                     className={`max-w-[88%] rounded-[22px] rounded-es-md px-4 py-3 text-white/90 ${ui.card}`}
                   >
-                    <p
-                      dir="auto"
-                      className="text-sm leading-relaxed whitespace-pre-wrap break-words text-start"
-                    >
-                      {aiStreamText}
-                      <span className="animate-pulse text-[#60A5FA]"> ▍</span>
-                    </p>
+                    <AiMarkdown text={aiStreamText} />
+                    <span className="animate-pulse text-[#60A5FA]"> ▍</span>
                   </div>
                 </div>
               )}

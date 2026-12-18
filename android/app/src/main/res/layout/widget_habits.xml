@@ -1,21 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Scrollable grouped good-habits widget (3x5 default): fixed
-     header bitmap (Jalali week range + weekday letters) over a
-     launcher-scrolled ListView. Rows are bitmaps from
-     HabitsWidgetService: a coloured group header (normal/morning/
-     night, in-app colours) then one row per habit on the group
-     tint. Only a few habits fit the first screen; swiping up
-     scrolls the rest in with the launcher's own animation. -->
+<!-- Scrollable grouped good-habits widget (5 wide x 3 tall
+     default, v1.3.4 minimal): fixed header bitmap (Jalali week
+     range + weekday letters) over a launcher-scrolled ListView
+     on a clean dark card. Rows are bitmaps from
+     HabitsWidgetService: minimal group header (white divider
+     line between groups, group name in its in-app colour) then
+     one row per habit with its real in-app icon in its own
+     colour. Swiping up scrolls the rest in smoothly. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_habits_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#1C1C1F">
+    android:background="@drawable/widget_habits_bg"
+    android:paddingBottom="8dp">
     <ImageView
         android:id="@+id/widget_habits_header"
         android:layout_width="match_parent"
-        android:layout_height="46dp"
+        android:layout_height="40dp"
         android:scaleType="fitXY"
         android:contentDescription="عادت‌های خوب" />
     <ListView
@@ -25,7 +27,10 @@
         android:layout_weight="1"
         android:divider="@null"
         android:dividerHeight="0dp"
-        android:scrollbars="none" />
+        android:scrollbars="none"
+        android:fadingEdge="vertical"
+        android:fadingEdgeLength="18dp"
+        android:requiresFadingEdge="vertical" />
     <TextView
         android:id="@+id/widget_habits_empty"
         android:layout_width="match_parent"

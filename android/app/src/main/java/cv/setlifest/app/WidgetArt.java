@@ -1546,8 +1546,8 @@ final class WidgetArt {
      * columns 1/12, Saturday leftmost → Friday rightmost, exactly
      * like the reference design.
      */
-    static final int HABITS_HEADER_DP = 46;
-    static final int HABITS_PAD_X_DP = 18;
+    static final int HABITS_HEADER_DP = 40;
+    static final int HABITS_PAD_X_DP = 16;
     static final int HABITS_PAD_BOTTOM_DP = 12;
     /** Rows that carry per-circle tap targets in the layout. */
     static final int HABITS_MAX_TAP_ROWS = 20;
@@ -1819,8 +1819,8 @@ final class WidgetArt {
     // full-card widget: name block 5/12, day columns 1/12 each,
     // Saturday leftmost -> Friday rightmost, today highlighted.
 
-    static final int HABITS_ROW_DP = 46;
-    static final int HABITS_GROUP_DP = 34;
+    static final int HABITS_ROW_DP = 44;
+    static final int HABITS_GROUP_DP = 32;
 
     static String habitsGroupLabel(String category) {
         if ("morning".equals(category)) return "عادات صبح";
@@ -1835,10 +1835,14 @@ final class WidgetArt {
         return Color.parseColor("#3B82F6");
     }
 
-    /** Header strip bitmap: Jalali week range + weekday letters. */
+    /**
+     * Header strip bitmap (v1.3.4 minimal): Jalali week range on
+     * the left, weekday letters over their columns, today in
+     * white with a small dot under it. Transparent — the card
+     * background drawable shows through.
+     */
     static Bitmap habitsHeader(Context context, int widthDp) {
         Board board = new Board(context, widthDp, HABITS_HEADER_DP, true);
-        background(board, false, false, true);
         float padX = HABITS_PAD_X_DP;
         float innerW = board.w - padX * 2;
         float nameW = innerW * 5f / 12f;
@@ -1846,71 +1850,92 @@ final class WidgetArt {
         float daysLeft = padX + nameW;
         LocalDate[] days = habitsWeekDates();
         LocalDate today = LocalDate.now();
-        Paint range = board.text(16.5f, alpha(Color.WHITE, 215), false);
+        Paint range = board.text(14.5f, alpha(Color.WHITE, 200), true);
         board.left(
             board.fit(habitsWeekLabel(days), nameW + cellW, range),
             padX,
-            31,
+            26,
             range
         );
         for (int col = 0; col < 7; col++) {
             boolean isToday = days[col].equals(today);
             Paint letter = board.text(
-                13,
-                isToday ? Color.WHITE : alpha(Color.WHITE, 140),
+                12.5f,
+                isToday ? Color.WHITE : alpha(Color.WHITE, 120),
                 isToday
             );
-            board.centre(
-                HABIT_DAY_LETTERS[col],
-                daysLeft + cellW * (col + 0.5f),
-                31,
-                letter
-            );
+            float cx = daysLeft + cellW * (col + 0.5f);
+            board.centre(HABIT_DAY_LETTERS[col], cx, 26, letter);
+            if (isToday) {
+                Paint dot = board.paint;
+                dot.reset();
+                dot.setAntiAlias(true);
+                dot.setColor(Color.parseColor("#60A5FA"));
+                board.canvas.drawCircle(cx, 33.5f, 2.2f, dot);
+            }
         }
         return board.bitmap;
     }
 
-    /** Group header row: group name on its in-app colour tint. */
+    /**
+     * Group header row (v1.3.4): minimal — a white divider line
+     * separating the groups, the group name in its in-app colour
+     * with a small colour dot. No tinted band (that read as
+     * bookish); the card stays clean dark.
+     */
     static Bitmap habitsGroupRow(
         Context context,
         String category,
-        int widthDp
+        int widthDp,
+        boolean first
     ) {
         Board board = new Board(context, widthDp, HABITS_GROUP_DP, true);
         int group = habitsGroupColor(category);
-        Paint bg = board.paint;
-        bg.reset();
-        bg.setAntiAlias(true);
-        bg.setColor(alpha(group, 46));
-        board.canvas.drawRect(0, 0, board.w, board.h, bg);
-        bg.setColor(alpha(group, 160));
-        board.canvas.drawRect(0, board.h - 1.5f, board.w, board.h, bg);
-        Paint label = board.text(14, Color.WHITE, true);
-        // Persian label reads right-aligned like the in-app tabs.
-        board.right(
-            habitsGroupLabel(category),
-            board.w - HABITS_PAD_X_DP,
-            board.h / 2 + 5,
-            label
+        if (!first) {
+            Paint line = board.paint;
+            line.reset();
+            line.setAntiAlias(true);
+            line.setColor(alpha(Color.WHITE, 200));
+            line.setStrokeWidth(1.4f);
+            line.setStrokeCap(Paint.Cap.ROUND);
+            board.canvas.drawLine(
+                HABITS_PAD_X_DP,
+                1.2f,
+                board.w - HABITS_PAD_X_DP,
+                1.2f,
+                line
+            );
+        }
+        Paint label = board.text(13.5f, brighten(group), true);
+        String text = habitsGroupLabel(category);
+        float labelW = board.measure(text, label);
+        float right = board.w - HABITS_PAD_X_DP;
+        board.right(text, right, board.h / 2 + 7, label);
+        Paint dot = board.paint;
+        dot.reset();
+        dot.setAntiAlias(true);
+        dot.setColor(group);
+        board.canvas.drawCircle(
+            right - labelW - 10,
+            board.h / 2 + 2.5f,
+            3.4f,
+            dot
         );
         return board.bitmap;
     }
 
-    /** One habit row on its group tint, with the 7 day circles. */
+    /**
+     * One habit row (v1.3.4 minimal): the habit's REAL in-app
+     * Lucide icon stroked in its own colour inside a soft tinted
+     * circle, full name, then the 7 day circles Saturday->Friday.
+     * No group tint wash; today gets a whisper band.
+     */
     static Bitmap habitsRow(
         Context context,
         JSONObject item,
         int widthDp
     ) {
         Board board = new Board(context, widthDp, HABITS_ROW_DP, true);
-        String category = item.optString("category", "normal");
-        int group = habitsGroupColor(category);
-        Paint bg = board.paint;
-        bg.reset();
-        bg.setAntiAlias(true);
-        bg.setColor(alpha(group, 26));
-        board.canvas.drawRect(0, 0, board.w, board.h, bg);
-
         float padX = HABITS_PAD_X_DP;
         float innerW = board.w - padX * 2;
         float nameW = innerW * 5f / 12f;
@@ -1920,13 +1945,13 @@ final class WidgetArt {
         LocalDate[] days = habitsWeekDates();
         LocalDate today = LocalDate.now();
 
-        // Today column band.
+        // Today column whisper band.
         for (int col = 0; col < 7; col++) {
             if (days[col].equals(today)) {
                 Paint band = board.paint;
                 band.reset();
                 band.setAntiAlias(true);
-                band.setColor(alpha(Color.WHITE, 16));
+                band.setColor(alpha(Color.WHITE, 14));
                 board.roundRect(
                     daysLeft + cellW * col + 1.5f,
                     3,
@@ -1951,31 +1976,23 @@ final class WidgetArt {
                 logs.optBoolean(habitsDateKey(days[col]));
         }
 
-        float chip = Math.min(32, nameW * 0.34f);
+        // Real habit icon in a soft circle of the habit colour.
+        float chipR = Math.min(15f, nameW * 0.17f);
+        float chipCx = padX + chipR;
         Paint chipPaint = board.paint;
         chipPaint.reset();
         chipPaint.setAntiAlias(true);
-        chipPaint.setColor(alpha(color, 52));
-        board.roundRect(
-            padX,
-            cy - chip / 2,
-            padX + chip,
-            cy + chip / 2,
-            chip * 0.3f,
-            chipPaint
+        chipPaint.setColor(alpha(color, 40));
+        board.canvas.drawCircle(chipCx, cy, chipR, chipPaint);
+        drawHabitIcon(
+            board,
+            item.optString("icon", "Star"),
+            chipCx,
+            cy,
+            chipR * 1.15f,
+            brighten(color)
         );
-        Paint emojiPaint = board.paint;
-        emojiPaint.reset();
-        emojiPaint.setAntiAlias(true);
-        emojiPaint.setTypeface(Typeface.DEFAULT);
-        emojiPaint.setTextSize(chip * 0.56f);
-        board.centre(
-            item.optString("emoji", "⭐"),
-            padX + chip / 2,
-            cy + chip * 0.2f,
-            emojiPaint
-        );
-        float nameLeft = padX + chip + 10;
+        float nameLeft = padX + chipR * 2 + 9;
         drawHabitName(
             board,
             item.optString("name"),
@@ -1985,13 +2002,13 @@ final class WidgetArt {
             board.h
         );
 
-        float radius = Math.max(6f, Math.min(cellW * 0.37f, 15f));
+        float radius = Math.max(6f, Math.min(cellW * 0.36f, 13.5f));
         Paint line = board.paint;
         line.reset();
         line.setAntiAlias(true);
         line.setStrokeCap(Paint.Cap.ROUND);
-        line.setStrokeWidth(Math.max(2f, radius * 0.34f));
-        line.setColor(alpha(color, 215));
+        line.setStrokeWidth(Math.max(2f, radius * 0.32f));
+        line.setColor(alpha(color, 200));
         for (int col = 0; col < 6; col++) {
             if (done[col] && done[col + 1]) {
                 board.canvas.drawLine(
@@ -2024,11 +2041,51 @@ final class WidgetArt {
                 circle.setStyle(Paint.Style.FILL);
             } else {
                 boolean future = days[col].isAfter(today);
-                circle.setColor(alpha(color, future ? 34 : 54));
-                board.canvas.drawCircle(cx, cy, radius, circle);
+                circle.setStyle(Paint.Style.STROKE);
+                circle.setStrokeWidth(1.6f);
+                circle.setColor(alpha(color, future ? 70 : 130));
+                board.canvas.drawCircle(cx, cy, radius - 0.8f, circle);
+                circle.setStyle(Paint.Style.FILL);
+                circle.setColor(alpha(color, future ? 18 : 34));
+                board.canvas.drawCircle(cx, cy, radius - 0.8f, circle);
             }
         }
         return board.bitmap;
+    }
+
+    /** Stroke the habit's Lucide icon (24 grid) centred at cx,cy. */
+    private static void drawHabitIcon(
+        Board board,
+        String iconKey,
+        float cx,
+        float cy,
+        float size,
+        int color
+    ) {
+        Paint p = board.paint;
+        p.reset();
+        p.setAntiAlias(true);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(2f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setColor(color);
+        float scale = size / 24f;
+        board.canvas.save();
+        board.canvas.translate(cx - size / 2, cy - size / 2);
+        board.canvas.scale(scale, scale);
+        for (String d : HabitIcons.paths(iconKey)) {
+            try {
+                Path path =
+                    androidx.core.graphics.PathParser
+                        .createPathFromPathData(d);
+                if (path != null) board.canvas.drawPath(path, p);
+            } catch (Exception ignored) {
+                // a bad path never breaks the widget
+            }
+        }
+        board.canvas.restore();
+        p.setStyle(Paint.Style.FILL);
     }
 
     private static void drawHabitName(

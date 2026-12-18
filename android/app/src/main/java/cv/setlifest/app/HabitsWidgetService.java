@@ -31,6 +31,7 @@ public class HabitsWidgetService extends RemoteViewsService {
     private static final class Row {
         String category; // group header when habit == null
         JSONObject habit;
+        boolean firstGroup; // no white divider above the first group
     }
 
     private static final class HabitsFactory implements RemoteViewsFactory {
@@ -81,6 +82,7 @@ public class HabitsWidgetService extends RemoteViewsService {
                 if (group.isEmpty()) continue;
                 Row header = new Row();
                 header.category = category;
+                header.firstGroup = rows.isEmpty();
                 rows.add(header);
                 for (JSONObject item : group) {
                     Row row = new Row();
@@ -116,7 +118,12 @@ public class HabitsWidgetService extends RemoteViewsService {
             if (row.habit == null) {
                 views.setImageViewBitmap(
                     R.id.widget_habits_row_image,
-                    WidgetArt.habitsGroupRow(context, row.category, widthDp)
+                    WidgetArt.habitsGroupRow(
+                        context,
+                        row.category,
+                        widthDp,
+                        row.firstGroup
+                    )
                 );
                 Intent open = new Intent();
                 open.putExtra("open", true);
