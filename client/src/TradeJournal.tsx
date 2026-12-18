@@ -34,6 +34,7 @@ TradeDirection,
 TradeJournalEntry,
 TradeStatus
 } from './TradeData';
+import { isUniformPixelSample, netPnl } from './TradeData';
 import { CurrencyFlag } from './TradeSection';
 import {
   loadTelegramSettings,
@@ -910,6 +911,7 @@ type JournalForm = {
   sessionAuto: boolean;
   lot: string;
   pnl: string;
+  commission: string;
   // The نتیجه: سود or ضرر, picked with the two buttons under نتیجه.
   // Neither picked means the trade is still open.
   pnlSign: 'profit' | 'loss' | null;
@@ -940,6 +942,7 @@ const emptyForm = (): JournalForm => ({
   sessionAuto: false,
   lot: '',
   pnl: '',
+  commission: '',
   pnlSign: null,
   setups: [],
   checklist: [],
@@ -1740,10 +1743,18 @@ export default function TradeJournal({
           : OUTSIDE_SESSION,
       sessionAuto: false,
       lot: entry.lot !== undefined ? String(entry.lot) : '',
-      pnl: entry.pnl !== undefined ? String(entry.pnl) : '',
+      pnl:
+        entry.pnl !== undefined
+          ? String(
+              Math.round((entry.pnl + (entry.commission || 0)) * 100) / 100
+            )
+          : '',
+      commission:
+        entry.commission !== undefined ? String(entry.commission) : '',
       pnlSign:
-        entry.pnl !== undefined && entry.pnl !== 0
-          ? entry.pnl < 0
+        entry.pnl !== undefined &&
+        entry.pnl + (entry.commission || 0) !== 0
+          ? entry.pnl + (entry.commission || 0) < 0
             ? 'loss'
             : 'profit'
           : entry.status === 'win'
@@ -1817,8 +1828,22 @@ export default function TradeJournal({
             ? Math.abs(pnlRaw)
             : pnlRaw;
     const lot = form.lot.trim() ? parseSignedInput(form.lot) : null;
+    const commissionRaw = form.commission.trim()
+      ? parseSignedInput(form.commission)
+      : null;
+    const commission =
+      commissionRaw === null ? 0 : Math.abs(commissionRaw);
+    // Stored pnl is the NET result: commission comes off a profit
+    // and is added onto a loss.
+    const net =
+      pnl !== null
+        ? netPnl(pnl, commission)
+        : commission > 0
+          ? -commission
+          : null;
     if (
       (form.pnl.trim() && pnl === null) ||
+      (form.commission.trim() && commissionRaw === null) ||
       (form.lot.trim() && (lot === null || lot <= 0))
     ) {
       setForm((prev) => ({
@@ -1833,17 +1858,17 @@ export default function TradeJournal({
     // نتیجه is just سود / ضرر now: neither picked (and no amount)
     // keeps the trade open; a zero amount is breakeven.
     const status: TradeStatus =
-      form.pnlSign === 'profit'
-        ? 'win'
-        : form.pnlSign === 'loss'
-          ? 'loss'
-          : pnl === null
-            ? 'open'
-            : pnl > 0
-              ? 'win'
-              : pnl < 0
-                ? 'loss'
-                : 'breakeven';
+      net !== null
+        ? net > 0
+          ? 'win'
+          : net < 0
+            ? 'loss'
+            : 'breakeven'
+        : form.pnlSign === 'profit'
+          ? 'win'
+          : form.pnlSign === 'loss'
+            ? 'loss'
+            : 'open';
     const chosenSetups = [
       ...new Set(
         form.setups.map((s) => s.trim().slice(0, 200)).filter(Boolean)
@@ -1870,7 +1895,8 @@ export default function TradeJournal({
         ? form.session
         : OUTSIDE_SESSION,
       lot: lot !== null ? lot : undefined,
-      pnl: pnl !== null ? pnl : undefined,
+      pnl: net !== null ? net : undefined,
+      commission: commission > 0 ? commission : undefined,
       setup: chosenSetups[0],
       setups: chosenSetups.length ? chosenSetups : undefined,
       checklist: form.checklist.length
@@ -2213,11 +2239,18 @@ export default function TradeJournal({
     }));
   };
 
-  // ثبت اطلاعات: chart photo, downscaled so the app data stays light.
+  // ثبت اطلاعات: chart photo. Bulletproof path, learned the hard
+  // way: createImageBitmap in phone webviews can hand back a bitmap
+  // that draws as solid black on canvas (blank preview in the form,
+  // black photo in Telegram) while every size/decode check passes.
+  // So: read the file as a data URL and decode it with an Image
+  // element — the same path every working photo picker in the app
+  // uses. A reasonably sized JPEG/PNG/WebP is stored as-is (no
+  // canvas at all); only big photos go through canvas, and the
+  // encoded result is pixel-checked for the flat-black signature,
+  // falling back to the original file instead of storing black.
   const onTradeImageChange = async (file: File | undefined) => {
     if (!file) return;
-    // Some phone galleries hand over screenshots with an empty MIME
-    // type; the extension (and the decode below) decides instead.
     const looksLikeImage =
       file.type.startsWith('image/') ||
       (!file.type &&
@@ -2229,41 +2262,39 @@ export default function TradeJournal({
       }));
       return;
     }
-    // Decode straight from the file (bitmap, else an object URL) —
-    // never through a multi-megabyte data URL — then store one
-    // downscaled JPEG. Keeping the stored photo small is what keeps
-    // saving, syncing and opening the trade fast; storing an
-    // original the webview cannot decode (some HEIC files) is what
-    // left a huge empty box in the trade details.
-    let bitmap: ImageBitmap | null = null;
-    let objectUrl = '';
     try {
-      let source: CanvasImageSource;
-      let width = 0;
-      let height = 0;
-      if (typeof createImageBitmap === 'function') {
-        try {
-          bitmap = await createImageBitmap(file);
-          source = bitmap;
-          width = bitmap.width;
-          height = bitmap.height;
-        } catch {
-          bitmap = null;
-        }
+      const original = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('read'));
+        reader.onerror = () => reject(new Error('read'));
+        reader.readAsDataURL(file);
+      });
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('decode'));
+        el.src = original;
+      });
+      try {
+        await img.decode();
+      } catch {
+        // onload already proved it decodes; decode() is a bonus.
       }
-      if (!bitmap) {
-        objectUrl = URL.createObjectURL(file);
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error('decode'));
-          el.src = objectUrl;
-        });
-        source = img;
-        width = img.naturalWidth;
-        height = img.naturalHeight;
-      }
+      const width = img.naturalWidth;
+      const height = img.naturalHeight;
       if (!width || !height) throw new Error('decode');
+      const webSafe = /^data:image\/(jpeg|jpg|png|webp);base64,/.test(
+        original
+      );
+      // Typical chart screenshots land here: stored untouched, so
+      // what he picked is exactly what shows and what Telegram gets.
+      if (webSafe && original.length <= 1_200_000) {
+        setForm((prev) => ({ ...prev, image: original, error: '' }));
+        return;
+      }
       let maxSide = 1280;
       let dataUrl = '';
       for (let attempt = 0; attempt < 5; attempt++) {
@@ -2271,22 +2302,44 @@ export default function TradeJournal({
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(width * scale));
         canvas.height = Math.max(1, Math.round(height * scale));
-        const ctx2d = canvas.getContext('2d');
+        const ctx2d = canvas.getContext('2d', {
+          willReadFrequently: true
+        });
         if (!ctx2d) throw new Error('no canvas');
         ctx2d.fillStyle = '#11151F';
         ctx2d.fillRect(0, 0, canvas.width, canvas.height);
-        ctx2d.drawImage(source!, 0, 0, canvas.width, canvas.height);
+        ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height);
+        // Flat-colour canvas = the draw silently produced black.
+        // Never store that: fall back to the original file.
+        let uniform = false;
+        try {
+          const px = ctx2d.getImageData(
+            0,
+            0,
+            canvas.width,
+            canvas.height
+          ).data;
+          uniform = isUniformPixelSample(px);
+        } catch {
+          uniform = false;
+        }
+        if (uniform) {
+          if (webSafe && original.length <= 1_900_000) {
+            setForm((prev) => ({ ...prev, image: original, error: '' }));
+            return;
+          }
+          throw new Error('blank encode');
+        }
         dataUrl = canvas.toDataURL(
           'image/jpeg',
-          attempt === 0 ? 0.8 : attempt === 1 ? 0.68 : 0.55
+          attempt === 0 ? 0.82 : attempt === 1 ? 0.7 : 0.56
         );
-        if (dataUrl.length <= 520_000) break;
+        if (dataUrl.length > 2_000 && dataUrl.length <= 520_000) break;
+        if (dataUrl.length <= 2_000) throw new Error('blank encode');
         maxSide = Math.round(maxSide * 0.72);
       }
       if (!dataUrl || dataUrl.length > 900_000) throw new Error('too large');
-      // Prove the stored form itself renders before accepting it —
-      // a photo that only exists as undecodable data is what left
-      // the empty box in trade details and never reached Telegram.
+      // Prove the exact stored string renders before accepting it.
       await new Promise<void>((resolve, reject) => {
         const probe = new Image();
         probe.onload = () =>
@@ -2303,9 +2356,6 @@ export default function TradeJournal({
           'This photo could not be read; choose another one.'
         )
       }));
-    } finally {
-      bitmap?.close();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     }
   };
 
@@ -5719,6 +5769,43 @@ export default function TradeJournal({
           )}
         </div>
         )}
+        {formSettings.pnl && (
+        <div>
+          <label htmlFor="trade-commission" className={fieldLabel}>
+            {t('کمیسیون ($)', 'Commission ($)')}
+          </label>
+          <input
+            id="trade-commission"
+            inputMode="decimal"
+            dir="ltr"
+            value={form.commission}
+            onChange={(e) =>
+              setForm((prev) => ({ ...prev, commission: e.target.value }))
+            }
+            placeholder={t('مثلاً: 2.5', 'e.g. 2.5')}
+            className={`${fieldInput} text-center`}
+          />
+          {form.pnl.trim() && form.commission.trim() && (
+            <p className="mt-1.5 text-center text-[11px] font-bold text-white/45">
+              {t('نتیجه خالص بعد از کمیسیون: ', 'Net after commission: ')}
+              <span dir="ltr" className="font-black text-white/80">
+                {(() => {
+                  const gross = parseSignedInput(form.pnl);
+                  const comm = parseSignedInput(form.commission);
+                  if (gross === null || comm === null) return '—';
+                  const signed =
+                    form.pnlSign === 'loss'
+                      ? -Math.abs(gross)
+                      : form.pnlSign === 'profit'
+                        ? Math.abs(gross)
+                        : gross;
+                  return money(netPnl(signed, comm));
+                })()}
+              </span>
+            </p>
+          )}
+        </div>
+        )}
 
             </>
           )
@@ -6161,7 +6248,7 @@ export default function TradeJournal({
               <img
                 src={form.image}
                 alt={t('عکس معامله', 'Trade photo')}
-                className="w-full max-h-60 object-cover rounded-2xl border border-white/[0.1]"
+                className="w-full max-h-72 object-contain bg-black rounded-2xl border border-white/[0.1]"
               />
               <div className="flex gap-2">
                 {/* The file input lives inside its label, like every
@@ -7482,8 +7569,33 @@ export default function TradeJournal({
                   </span>
                 </p>
               ))}
+            {detailTrade.commission !== undefined &&
+              detailTrade.pnl !== undefined && (
+                <>
+                  <p className="flex items-baseline justify-between gap-3">
+                    <span className="text-white/45 shrink-0">
+                      {t('سود/ضرر', 'Profit/loss')}
+                    </span>
+                    <span dir="ltr" className="font-black text-white/90">
+                      {money(detailTrade.pnl + detailTrade.commission)}
+                    </span>
+                  </p>
+                  <p className="flex items-baseline justify-between gap-3">
+                    <span className="text-white/45 shrink-0">
+                      {t('کمیسیون', 'Commission')}
+                    </span>
+                    <span dir="ltr" className="font-black text-white/90">
+                      {money(-detailTrade.commission)}
+                    </span>
+                  </p>
+                </>
+              )}
             <p className="flex items-baseline justify-between gap-3">
-              <span className="text-white/45 shrink-0">{t('نتیجه', 'Result')}</span>
+              <span className="text-white/45 shrink-0">
+                {detailTrade.commission !== undefined
+                  ? t('نتیجه خالص', 'Net result')
+                  : t('نتیجه', 'Result')}
+              </span>
               <span
                 dir="ltr"
                 className={`text-sm font-black ${

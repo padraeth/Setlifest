@@ -38,7 +38,8 @@ export type TradeJournalEntry = {
   time?: string; // HH:MM
   session?: string;
   lot?: number;
-  pnl?: number; // dollars, signed
+  pnl?: number; // dollars, signed NET result (after commission)
+  commission?: number; // dollars, >= 0; gross = pnl + commission
   setup?: string; // first setup, kept as a mirror for older readers
   setups?: string[]; // every setup chosen for this trade
   checklist?: TradeChecklistItem[]; // this trade's own checklist snapshot
@@ -188,6 +189,30 @@ function normalizeSetups(x: Record<string, unknown>): string[] {
     .slice(0, 20);
 }
 
+// Net result after broker commission: profit shrinks, loss grows.
+export function netPnl(gross: number, commission: number): number {
+  return Math.round((gross - Math.abs(commission)) * 100) / 100;
+}
+
+// True when sampled canvas pixels are (nearly) one flat colour — the
+// signature of a canvas encode that drew nothing (black photo bug).
+export function isUniformPixelSample(data: ArrayLike<number>): boolean {
+  let min = 255;
+  let max = 0;
+  let samples = 0;
+  const stride = Math.max(4, Math.floor(data.length / 4 / 2000) * 4);
+  for (let i = 0; i + 2 < data.length; i += stride) {
+    const lum =
+      0.2126 * (data[i] || 0) +
+      0.7152 * (data[i + 1] || 0) +
+      0.0722 * (data[i + 2] || 0);
+    if (lum < min) min = lum;
+    if (lum > max) max = lum;
+    samples++;
+  }
+  return samples > 0 && max - min < 8;
+}
+
 export function normalizeTradeJournal(raw: unknown): TradeJournalEntry[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -234,6 +259,10 @@ export function normalizeTradeJournal(raw: unknown): TradeJournalEntry[] {
       pnl:
         x.pnl === 0 || finiteNumber(x.pnl) !== undefined
           ? Number(x.pnl)
+          : undefined,
+      commission:
+        finiteNumber(x.commission) !== undefined && Number(x.commission) > 0
+          ? Math.round(Math.abs(Number(x.commission)) * 100) / 100
           : undefined,
       setup: normalizeSetups(x)[0],
       setups: normalizeSetups(x).length ? normalizeSetups(x) : undefined,

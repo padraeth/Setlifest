@@ -201,9 +201,20 @@ export function formatTradeTelegramMessage(
     main.push(
       field(t('حجم', 'Volume'), `${entry.lot} ${t('لات', 'lots')}`)
     );
+  if (entry.commission !== undefined && entry.pnl !== undefined) {
+    main.push(
+      field(
+        t('سود/ضرر', 'Profit/loss'),
+        money(entry.pnl + entry.commission)
+      ),
+      field(t('کمیسیون', 'Commission'), money(-entry.commission))
+    );
+  }
   main.push(
     field(
-      t('نتیجه', 'Result'),
+      entry.commission !== undefined
+        ? t('نتیجه خالص', 'Net result')
+        : t('نتیجه', 'Result'),
       `${result}${entry.pnl !== undefined ? ` (${money(entry.pnl)})` : ''}`
     )
   );
