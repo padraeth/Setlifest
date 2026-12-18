@@ -1049,6 +1049,8 @@ export default function TradeJournal({
   const [collapsedWeeks, setCollapsedWeeks] = useState<Set<string>>(new Set());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [detailTradeId, setDetailTradeId] = useState<string | null>(null);
+  const [photoFull, setPhotoFull] = useState(false);
+  const [photoBrokenId, setPhotoBrokenId] = useState<string | null>(null);
   const [journalSettings, setJournalSettings] = useState<JournalSettings>(() =>
     loadJournalSettings(allEntries, isEn)
   );
@@ -2134,10 +2136,7 @@ export default function TradeJournal({
   };
 
   // ثبت اطلاعات: chart photo, downscaled so the app data stays light.
-  // The stored data URL is kept well under the size the journal
-  // normalizer accepts, so a saved photo can never be silently
-  // dropped on the next load.
-  const onTradeImageChange = (file: File | undefined) => {
+  const onTradeImageChange = async (file: File | undefined) => {
     if (!file) return;
     // Some phone galleries hand over screenshots with an empty MIME
     // type; the extension (and the decode below) decides instead.
@@ -2152,75 +2151,74 @@ export default function TradeJournal({
       }));
       return;
     }
-    const reader = new FileReader();
-    reader.onerror = () =>
+    // Decode straight from the file (bitmap, else an object URL) —
+    // never through a multi-megabyte data URL — then store one
+    // downscaled JPEG. Keeping the stored photo small is what keeps
+    // saving, syncing and opening the trade fast; storing an
+    // original the webview cannot decode (some HEIC files) is what
+    // left a huge empty box in the trade details.
+    let bitmap: ImageBitmap | null = null;
+    let objectUrl = '';
+    try {
+      let source: CanvasImageSource;
+      let width = 0;
+      let height = 0;
+      if (typeof createImageBitmap === 'function') {
+        try {
+          bitmap = await createImageBitmap(file);
+          source = bitmap;
+          width = bitmap.width;
+          height = bitmap.height;
+        } catch {
+          bitmap = null;
+        }
+      }
+      if (!bitmap) {
+        objectUrl = URL.createObjectURL(file);
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('decode'));
+          el.src = objectUrl;
+        });
+        source = img;
+        width = img.naturalWidth;
+        height = img.naturalHeight;
+      }
+      if (!width || !height) throw new Error('decode');
+      let maxSide = 1280;
+      let dataUrl = '';
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const scale = Math.min(1, maxSide / Math.max(width, height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        const ctx2d = canvas.getContext('2d');
+        if (!ctx2d) throw new Error('no canvas');
+        ctx2d.fillStyle = '#11151F';
+        ctx2d.fillRect(0, 0, canvas.width, canvas.height);
+        ctx2d.drawImage(source!, 0, 0, canvas.width, canvas.height);
+        dataUrl = canvas.toDataURL(
+          'image/jpeg',
+          attempt === 0 ? 0.8 : attempt === 1 ? 0.68 : 0.55
+        );
+        if (dataUrl.length <= 520_000) break;
+        maxSide = Math.round(maxSide * 0.72);
+      }
+      if (!dataUrl || dataUrl.length > 900_000) throw new Error('too large');
+      setForm((prev) => ({ ...prev, image: dataUrl, error: '' }));
+    } catch {
       setForm((prev) => ({
         ...prev,
-        error: t('عکس خوانده نشد.', 'The image could not be read.')
+        error: t(
+          'این عکس خوانده نشد؛ یک عکس دیگر انتخاب کن.',
+          'This photo could not be read; choose another one.'
+        )
       }));
-    reader.onload = () => {
-      const src = reader.result;
-      if (typeof src !== 'string') return;
-      // Keep the original bytes only when they are small enough to
-      // survive storage as they are.
-      const keepOriginal = () => {
-        if (src.startsWith('data:image/') && src.length <= 1_500_000) {
-          setForm((prev) => ({ ...prev, image: src, error: '' }));
-          return true;
-        }
-        return false;
-      };
-      const img = new Image();
-      img.onload = () => {
-        try {
-          let maxSide = 1024;
-          let dataUrl = '';
-          for (let attempt = 0; attempt < 4; attempt++) {
-            const scale = Math.min(
-              1,
-              maxSide / Math.max(img.width, img.height, 1)
-            );
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.max(1, Math.round(img.width * scale));
-            canvas.height = Math.max(1, Math.round(img.height * scale));
-            const ctx2d = canvas.getContext('2d');
-            if (!ctx2d) throw new Error('no canvas');
-            ctx2d.fillStyle = '#11151F';
-            ctx2d.fillRect(0, 0, canvas.width, canvas.height);
-            ctx2d.drawImage(img, 0, 0, canvas.width, canvas.height);
-            dataUrl = canvas.toDataURL(
-              'image/jpeg',
-              attempt === 0 ? 0.82 : attempt === 1 ? 0.68 : 0.55
-            );
-            if (dataUrl.length <= 1_400_000) break;
-            maxSide = Math.round(maxSide * 0.7);
-          }
-          if (!dataUrl || dataUrl.length > 1_900_000) {
-            throw new Error('too large');
-          }
-          setForm((prev) => ({ ...prev, image: dataUrl, error: '' }));
-        } catch {
-          if (!keepOriginal()) {
-            setForm((prev) => ({
-              ...prev,
-              error: t('این عکس خیلی بزرگ است.', 'This image is too large.')
-            }));
-          }
-        }
-      };
-      img.onerror = () => {
-        // A format the canvas cannot decode may still display as an
-        // <img> (for example HEIC on some phones); keep it then.
-        if (!keepOriginal()) {
-          setForm((prev) => ({
-            ...prev,
-            error: t('عکس خوانده نشد.', 'The image could not be read.')
-          }));
-        }
-      };
-      img.src = src;
-    };
-    reader.readAsDataURL(file);
+    } finally {
+      bitmap?.close();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }
   };
 
   // ثبت اطلاعات: voice note recorded in the form, with no time limit;
@@ -2792,10 +2790,62 @@ export default function TradeJournal({
       const y = h - ((value - lo) / (hi - lo)) * h;
       return [x, y] as const;
     });
-    const line = points.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
     const rising = currentBalance >= challenge.initialBalance;
     const stroke = rising ? GREEN : RED;
     const initialY = h - ((challenge.initialBalance - lo) / (hi - lo)) * h;
+    // Glowing beam between the starting-balance line and the equity
+    // line: green where the curve is above it (profit), red where it
+    // is below (loss). Segments are split exactly where the curve
+    // crosses the baseline, and consecutive same-colour stretches are
+    // merged into one run so the fill has no seams.
+    type GlowRun = { profit: boolean; pts: Array<readonly [number, number]> };
+    const runs: GlowRun[] = [];
+    const flats: Array<
+      readonly [readonly [number, number], readonly [number, number]]
+    > = [];
+    const pushRun = (
+      profit: boolean,
+      from: readonly [number, number],
+      to: readonly [number, number]
+    ) => {
+      const last = runs[runs.length - 1];
+      const lastPt = last?.pts[last.pts.length - 1];
+      if (
+        last &&
+        last.profit === profit &&
+        lastPt &&
+        Math.abs(lastPt[0] - from[0]) < 0.01 &&
+        Math.abs(lastPt[1] - from[1]) < 0.01
+      ) {
+        last.pts.push(to);
+      } else {
+        runs.push({ profit, pts: [from, to] });
+      }
+    };
+    for (let i = 0; i + 1 < points.length; i += 1) {
+      const from = points[i];
+      const to = points[i + 1];
+      if (!from || !to) continue;
+      const dFrom = (equity[i] ?? challenge.initialBalance) - challenge.initialBalance;
+      const dTo =
+        (equity[i + 1] ?? challenge.initialBalance) - challenge.initialBalance;
+      if (dFrom === 0 && dTo === 0) {
+        flats.push([from, to]);
+        continue;
+      }
+      if ((dFrom > 0 && dTo < 0) || (dFrom < 0 && dTo > 0)) {
+        const frac = Math.abs(dFrom) / (Math.abs(dFrom) + Math.abs(dTo));
+        const cross = [
+          from[0] + (to[0] - from[0]) * frac,
+          initialY
+        ] as const;
+        pushRun(dFrom > 0, from, cross);
+        pushRun(dTo > 0, cross, to);
+      } else {
+        pushRun(dFrom > 0 || dTo > 0, from, to);
+      }
+    }
+    const glowId = `equity-glow-${height}`;
     return (
       <svg
         viewBox={`0 0 ${w} ${h}`}
@@ -2804,6 +2854,34 @@ export default function TradeJournal({
         preserveAspectRatio="none"
         aria-hidden="true"
       >
+        <defs>
+          {/* Brightest at the equity line, fading into the baseline. */}
+          <linearGradient id={`${glowId}-profit`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={GREEN} stopOpacity="0.45" />
+            <stop offset="100%" stopColor={GREEN} stopOpacity="0.04" />
+          </linearGradient>
+          <linearGradient id={`${glowId}-loss`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={RED} stopOpacity="0.04" />
+            <stop offset="100%" stopColor={RED} stopOpacity="0.45" />
+          </linearGradient>
+        </defs>
+        {runs.map((run, i) => {
+          const first = run.pts[0];
+          const lastPt = run.pts[run.pts.length - 1];
+          if (!first || !lastPt) return null;
+          const area = [
+            ...run.pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`),
+            `${lastPt[0].toFixed(1)},${initialY.toFixed(1)}`,
+            `${first[0].toFixed(1)},${initialY.toFixed(1)}`
+          ].join(' ');
+          return (
+            <polygon
+              key={`glow-${i}`}
+              points={area}
+              fill={`url(#${glowId}-${run.profit ? 'profit' : 'loss'})`}
+            />
+          );
+        })}
         <line
           x1="0"
           x2={w}
@@ -2813,15 +2891,52 @@ export default function TradeJournal({
           strokeDasharray="4 4"
           strokeWidth="1"
         />
-        <polyline
-          points={line}
-          fill="none"
-          stroke={stroke}
-          strokeWidth="2.5"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          vectorEffect="non-scaling-stroke"
-        />
+        {flats.map(([from, to], i) => (
+          <line
+            key={`flat-${i}`}
+            x1={from[0]}
+            y1={from[1]}
+            x2={to[0]}
+            y2={to[1]}
+            stroke="rgba(255,255,255,0.45)"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        ))}
+        {runs.length ? (
+          runs.map((run, i) => (
+            <polyline
+              key={`line-${i}`}
+              points={run.pts
+                .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
+                .join(' ')}
+              fill="none"
+              stroke={run.profit ? GREEN : RED}
+              strokeWidth="2.5"
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+              style={{
+                filter: `drop-shadow(0 0 5px ${
+                  run.profit ? 'rgba(52,211,153,0.55)' : 'rgba(248,113,113,0.55)'
+                })`
+              }}
+            />
+          ))
+        ) : (
+          <polyline
+            points={points
+              .map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`)
+              .join(' ')}
+            fill="none"
+            stroke={stroke}
+            strokeWidth="2.5"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        )}
         {points[0] && (
           <circle cx={points[0][0]} cy={points[0][1]} r="3.5" fill="#fff" />
         )}
@@ -2880,25 +2995,36 @@ export default function TradeJournal({
 
   const dashboard = (
     <div className="space-y-4">
-      {/* Current balance, above every other box */}
+      {/* Balance, above every other box: account name, the balance
+          on its own line, then the since-start result as a pill
+          under it — nothing overlaps at phone width. */}
       <div
-        className={`rounded-[26px] p-5 flex items-center gap-3.5 ${cardStrong}`}
+        className={`rounded-[26px] p-5 flex items-start gap-3.5 ${cardStrong}`}
         aria-label={t('موجودی فعلی', 'Current balance')}
       >
         <span className="w-12 h-12 rounded-2xl bg-[#1D4ED8]/25 border border-[#3B82F6]/40 flex items-center justify-center shrink-0">
           <Wallet className="w-6 h-6 text-[#93C5FD]" aria-hidden="true" />
         </span>
         <div className="flex-1 min-w-0">
-          <p className="text-xs font-black text-white/55">
-            {t('موجودی فعلی', 'Current balance')}
-            {' • '}
-            <span dir="auto">{activeAccount.name}</span>
+          <p dir="auto" className="text-xs font-black text-white/55 truncate">
+            {activeAccount.name}
           </p>
-          <p dir="ltr" className="mt-0.5 text-[32px] leading-none font-black text-white text-start">
+          <p
+            dir="ltr"
+            className="mt-1 text-[clamp(24px,8vw,34px)] leading-none font-black text-white text-start whitespace-nowrap"
+          >
             {money(currentBalance, false)}
           </p>
+          <p className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#161B26] border border-white/[0.08] px-3 py-1">
+            <span dir="ltr" className={`text-xs font-black ${pnlCls(all.net)}`}>
+              {money(all.net)}
+            </span>
+            <span className="text-[11px] font-bold text-white/45">
+              {t('از شروع', 'since start')}
+            </span>
+          </p>
           {totalWithdrawn > 0 && (
-            <p className="mt-1.5 flex items-center gap-1 text-[11px] font-bold text-white/50">
+            <p className="mt-2 flex items-center gap-1 text-[11px] font-bold text-white/50">
               <ArrowDownToLine className="w-3.5 h-3.5 text-[#93C5FD]" aria-hidden="true" />
               {t(
                 `برداشت‌ها: ${count(accountWithdrawals.length)} برداشت • `,
@@ -2910,14 +3036,6 @@ export default function TradeJournal({
             </p>
           )}
         </div>
-        <span className="shrink-0 rounded-2xl bg-[#161B26] border border-white/[0.08] px-3.5 py-2 text-center">
-          <span dir="ltr" className={`block text-sm font-black ${pnlCls(all.net)}`}>
-            {money(all.net)}
-          </span>
-          <span className="block text-[11px] font-bold text-white/45">
-            {t('از شروع', 'since start')}
-          </span>
-        </span>
       </div>
 
       {/* Performance donut */}
@@ -3480,10 +3598,10 @@ export default function TradeJournal({
           <button
             type="button"
             onClick={() => openSetupsDashboard(null)}
-            aria-label={t('داشبورد ستاپ‌ها', 'Setups dashboard')}
+            aria-label={t('داشبورد', 'Dashboard')}
             className="flex items-center gap-1 rounded-full bg-[#1D4ED8]/25 border border-[#3B82F6]/40 px-3 py-1.5 text-[11px] font-black text-[#93C5FD] hover:text-white transition shrink-0"
           >
-            {t('داشبورد ستاپ‌ها', 'Setups dashboard')}
+            {t('داشبورد', 'Dashboard')}
             {isEn ? (
               <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
             ) : (
@@ -4037,7 +4155,7 @@ export default function TradeJournal({
           </button>
           <div className="flex-1 min-w-0">
             <h3 className="text-base font-black text-white break-words">
-              {t('داشبورد ستاپ‌ها', 'Setups dashboard')}
+              {t('داشبورد', 'Dashboard')}
             </h3>
             <p className="text-[11px] font-bold text-white/45">
               <span dir="auto">{activeAccount.name}</span>
@@ -7206,24 +7324,26 @@ export default function TradeJournal({
         )}
         className={`w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain touch-pan-y rounded-[28px] p-5 space-y-3 ${cardStrong}`}
       >
-        <div className="flex items-center gap-2 px-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 px-1">
           <SymbolFlags symbol={detailTrade.symbol} />
-          <span dir="ltr" className="text-lg font-black text-white break-words">
+          <span
+            dir="ltr"
+            className="min-w-0 text-lg font-black text-white break-words"
+          >
             {detailTrade.symbol.toUpperCase()}
           </span>
           <BuySellChip direction={detailTrade.direction} />
           {(detailTrade.status === 'open' ||
             detailTrade.status === 'breakeven') && (
             <span
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-black ${statusMeta[detailTrade.status].cls}`}
+              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-black ${statusMeta[detailTrade.status].cls}`}
             >
               {t(statusMeta[detailTrade.status].fa, statusMeta[detailTrade.status].en)}
             </span>
           )}
-          <span className="flex-1" />
           <span
             dir="ltr"
-            className={`text-lg font-black ${
+            className={`ms-auto shrink-0 whitespace-nowrap text-lg font-black ${
               detailTrade.pnl === undefined
                 ? 'text-white/40'
                 : pnlCls(detailTrade.pnl)
@@ -7502,14 +7622,32 @@ export default function TradeJournal({
             {detailTrade.image && (
               <div className="space-y-1.5">
                 <p className="text-xs font-black text-white/45">{t('عکس', 'Photo')}</p>
-                <img
-                  src={detailTrade.image}
-                  alt={t(
-                    `عکس معامله ${detailTrade.symbol}`,
-                    `Trade photo ${detailTrade.symbol}`
-                  )}
-                  className="w-full max-h-[60dvh] object-contain rounded-[22px] border border-white/[0.1] bg-black/40"
-                />
+                {photoBrokenId === detailTrade.id ? (
+                  <p className="rounded-2xl border border-white/[0.1] bg-black/40 px-4 py-3 text-xs font-bold leading-5 text-white/60">
+                    {t(
+                      'این عکس در گوشی نمایش داده نمی‌شود؛ از ویرایش، دوباره اضافه‌اش کن.',
+                      'This photo cannot be shown on the phone; add it again from Edit.'
+                    )}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setPhotoFull(true)}
+                    aria-label={t('نمایش کامل عکس', 'View photo full screen')}
+                    className="block w-full cursor-pointer"
+                  >
+                    <img
+                      src={detailTrade.image}
+                      alt={t(
+                        `عکس معامله ${detailTrade.symbol}`,
+                        `Trade photo ${detailTrade.symbol}`
+                      )}
+                      decoding="async"
+                      onError={() => setPhotoBrokenId(detailTrade.id)}
+                      className="mx-auto w-auto max-w-full max-h-[45dvh] object-contain rounded-[22px] border border-white/[0.1] bg-black/40"
+                    />
+                  </button>
+                )}
               </div>
             )}
             {detailTrade.voice && (
@@ -7568,6 +7706,34 @@ export default function TradeJournal({
           </button>
         </div>
       </div>
+    </div>
+  );
+
+  const photoOverlay = photoFull && detailTrade?.image && (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('عکس معامله', 'Trade photo')}
+      className="fixed inset-0 z-[60] bg-black/95 flex items-center justify-center p-3"
+      onClick={() => setPhotoFull(false)}
+    >
+      <img
+        src={detailTrade.image}
+        alt={t(
+          `عکس معامله ${detailTrade.symbol}`,
+          `Trade photo ${detailTrade.symbol}`
+        )}
+        decoding="async"
+        className="max-w-full max-h-full object-contain rounded-2xl"
+      />
+      <button
+        type="button"
+        aria-label={t('بستن عکس', 'Close photo')}
+        onClick={() => setPhotoFull(false)}
+        className="absolute top-4 end-4 w-10 h-10 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-white"
+      >
+        <X className="w-5 h-5" aria-hidden="true" />
+      </button>
     </div>
   );
 
@@ -7759,6 +7925,7 @@ export default function TradeJournal({
       {setupChecklistModal}
       {accountsModal}
       {tradeDetailModal}
+      {photoOverlay}
     </div>
   );
 }

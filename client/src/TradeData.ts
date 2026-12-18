@@ -140,11 +140,23 @@ function normalizeMediaDataUrl(
   maxLength: number
 ): string | undefined {
   if (typeof raw !== 'string' || raw.length > maxLength) return undefined;
-  const pattern =
+  // Fast header check only: this runs on every journal render (the
+  // page re-renders each second), and a regex over megabytes of
+  // base64 photo data made the whole section lag. The payload is
+  // only sanity-checked at its two ends.
+  const comma = raw.indexOf(',');
+  if (comma < 0 || comma > 120 || raw.length - comma < 16) return undefined;
+  const header = raw.slice(0, comma).toLowerCase();
+  const headerOk =
     kind === 'image'
-      ? /^data:image\/[a-z0-9.+-]+(;charset=[a-z0-9-]+)?;base64,[A-Za-z0-9+/=]+$/i
-      : /^data:audio\/[a-z0-9.+-]+(;codecs=[a-z0-9.,-]+)?;base64,[A-Za-z0-9+/=]+$/i;
-  return pattern.test(raw) ? raw : undefined;
+      ? /^data:image\/[a-z0-9.+-]+(;charset=[a-z0-9-]+)?;base64$/.test(header)
+      : /^data:audio\/[a-z0-9.+-]+(;codecs=[a-z0-9.,-]+)?;base64$/.test(header);
+  if (!headerOk) return undefined;
+  const head = raw.slice(comma + 1, comma + 65);
+  const tail = raw.slice(-64);
+  return /^[A-Za-z0-9+/=]+$/.test(head) && /^[A-Za-z0-9+/=]+$/.test(tail)
+    ? raw
+    : undefined;
 }
 
 // A trade can carry several setups; older trades only have the single
