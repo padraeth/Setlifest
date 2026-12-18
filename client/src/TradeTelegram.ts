@@ -1,7 +1,7 @@
 // Trade → Telegram channel automation.
 //
 // When a new trade is added in the journal (or the manual button in
-// trade detail is tapped), the full trade — all four journal boxes,
+// trade detail is tapped), the full trade — the journal boxes (no psychology),
 // only the filled fields, plus its chart photo — is posted to the
 // user's Telegram channel through their own bot.
 //
@@ -93,9 +93,10 @@ function esc(value: string): string {
     .replace(/>/g, '&gt;');
 }
 const DIVIDER = '━━━━━━━━━━━━━━━';
-const title = (text: string) => `<b>${esc(text)}</b>`;
+const title = (text: string) => `<b>${esc(text.toUpperCase())}</b>`;
+// Every field line: bullet, ALL-CAPS bold label (• DATE : …).
 const field = (label: string, value: string) =>
-  `<b>${esc(label)} :</b> ${esc(value)}`;
+  `• <b>${esc(label.toUpperCase())} :</b> ${esc(value)}`;
 
 function money(value: number): string {
   const sign = value > 0 ? '+' : value < 0 ? '-' : '';
@@ -125,37 +126,8 @@ function dateLabel(entry: TradeJournalEntry, isEn: boolean): string {
   }).format(date);
 }
 
-const DEFAULT_QUESTIONS = [
-  { key: 'calm', fa: 'قبل از ورود آرام بودم؟', en: 'Was I calm before entering?' },
-  {
-    key: 'followedPlan',
-    fa: 'طبق پلن و ستاپ وارد شدم؟',
-    en: 'Did I enter by the plan and setup?'
-  },
-  { key: 'fomo', fa: 'فومو داشتم؟', en: 'Did I have FOMO?' },
-  { key: 'revenge', fa: 'معامله انتقامی بود؟', en: 'Was this a revenge trade?' },
-  {
-    key: 'respectedStop',
-    fa: 'به حد ضرر پایبند ماندم؟',
-    en: 'Did I respect the stop loss?'
-  },
-  {
-    key: 'riskOk',
-    fa: 'حجم و ریسک طبق مدیریت سرمایه بود؟',
-    en: 'Were volume and risk within money management?'
-  }
-];
-const DEFAULT_MOODS = [
-  { key: 'calm', fa: 'آرام', en: 'Calm' },
-  { key: 'confident', fa: 'مطمئن', en: 'Confident' },
-  { key: 'anxious', fa: 'مضطرب', en: 'Anxious' },
-  { key: 'rushed', fa: 'عجول', en: 'Rushed' },
-  { key: 'fearful', fa: 'ترسیده', en: 'Fearful' },
-  { key: 'tired', fa: 'خسته', en: 'Tired' }
-];
-
 // Clean channel post, in the shape of his example channel: hashtag
-// symbol first, then the four journal boxes separated by headers,
+// symbol first, then the journal boxes separated by headers (psychology excluded),
 // only filled fields.
 export function formatTradeTelegramMessage(
   entry: TradeJournalEntry,
@@ -250,51 +222,20 @@ export function formatTradeTelegramMessage(
             ? t('چک‌لیست‌های مهم', 'Important checklists')
             : t('چک‌لیست', 'Checklist');
       const doneCount = items.filter((item) => item.done).length;
-      lines.push(title(`${groupTitle} (${doneCount}/${items.length}) :`));
-      for (const item of items)
-        lines.push(`${item.done ? '✅' : '⬜'} ${esc(item.text)}`);
-    }
-  }
-
-  // ۳) روانشناسی
-  const psych = entry.psychology;
-  if (psych && (psych.mood || psych.focus || psych.answers)) {
-    const psychLines: string[] = [];
-    if (psych.mood) {
-      const mood = (options.moods || DEFAULT_MOODS).find(
-        (m) => m.key === psych.mood
-      );
-      psychLines.push(
-        field(
-          t('حس و حال', 'Mood'),
-          mood ? (isEn ? mood.en : mood.fa) : psych.mood
-        )
-      );
-    }
-    if (psych.focus)
-      psychLines.push(field(t('تمرکز', 'Focus'), `${psych.focus} / 5`));
-    const questions = options.psychologyQuestions?.length
-      ? options.psychologyQuestions
-      : DEFAULT_QUESTIONS;
-    for (const question of questions) {
-      const answer = psych.answers?.[question.key];
-      if (typeof answer !== 'boolean') continue;
-      psychLines.push(
-        `<b>${esc(isEn ? question.en : question.fa)}</b> ${
-          answer ? t('بله', 'Yes') : t('نه', 'No')
-        }`
-      );
-    }
-    if (psychLines.length)
       lines.push(
-        '',
-        DIVIDER,
-        title(`🧠 ${t('روانشناسی', 'Psychology')}`),
-        ...psychLines
+        `• ${title(`${groupTitle} (${doneCount}/${items.length}) :`)}`
       );
+      for (const item of items)
+        // Bullet first, tick at the very end of the line. The bidi
+        // isolate keeps Persian text intact so the tick renders at
+        // the visual end instead of jumping to the start.
+        lines.push(
+          `• \u2068${esc(item.text)}\u2069 ${item.done ? '✅' : '⬜'}`
+        );
+    }
   }
 
-  // ۴) ثبت اطلاعات
+  // ۳) ثبت اطلاعات (روانشناسی در پست تلگرام نمی‌آید)
   const info: string[] = [];
   if (entry.note) info.push(field(t('یادداشت', 'Note'), entry.note));
   if (entry.tags?.length)
