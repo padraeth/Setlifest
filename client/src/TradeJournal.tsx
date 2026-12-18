@@ -7415,20 +7415,10 @@ export default function TradeJournal({
               {t(statusMeta[detailTrade.status].fa, statusMeta[detailTrade.status].en)}
             </span>
           )}
-          <span
-            dir="ltr"
-            className={`ms-auto shrink-0 whitespace-nowrap text-lg font-black ${
-              detailTrade.pnl === undefined
-                ? 'text-white/40'
-                : pnlCls(detailTrade.pnl)
-            }`}
-          >
-            {detailTrade.pnl === undefined ? '—' : money(detailTrade.pnl)}
-          </span>
           <button
             type="button"
             onClick={() => setDetailTradeId(null)}
-            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white shrink-0"
+            className="ms-auto w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white shrink-0"
             aria-label={t('بستن', 'Close')}
           >
             <X className="w-5 h-5" aria-hidden="true" />
