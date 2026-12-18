@@ -103,7 +103,9 @@ export function roadmapNodeHeight(node) {
     ? wrappedLineCount(desc, (milestone ? 38 : 42) * widthScale)
     : 0;
   const showSubs = caps.checklist;
-  const shownSubs = showSubs ? subs.slice(0, 4) : [];
+  // Every subtask is shown on the card (no cap), so the height
+  // estimate counts them all.
+  const shownSubs = showSubs ? subs : [];
   let checklistHeight = 0;
   if (showSubs && subs.length > 0) {
     const rowsHeight = shownSubs.reduce(
@@ -114,8 +116,7 @@ export function roadmapNodeHeight(node) {
     checklistHeight =
       10 +
       rowsHeight +
-      Math.max(0, shownSubs.length - 1) * 4 +
-      (subs.length > shownSubs.length ? 4 + 26 : 0);
+      Math.max(0, shownSubs.length - 1) * 4;
   }
   const showBar = caps.progress && node?.showProgressBar !== false;
   const showFooter =

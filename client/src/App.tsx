@@ -12250,6 +12250,7 @@ function SetlifestCore() {
       `- {"op":"add_roadmap_item","title":"...","roadmapId":"...","type":"milestone|task|habit|resource","status":"todo|doing|done|paused","description":"...","color":"#3B82F6","icon":"Target","progress":0-100,"priority":"low|normal|high","startDate":"YYYY-MM-DD","deadline":"YYYY-MM-DD","textAlign":"center|left|right","verticalAlign":"top|center|bottom","titleFontSize":11-32,"width":200-560,"height":110-900,"x":0,"y":0} / {"op":"update_roadmap_item","id":"...","title":"...","done":true|false,"status":"todo|doing|done|paused",...same fields...} / {"op":"delete_roadmap_item","id":"..."} (nodes inside a roadmap box; roadmapId optional, defaults to first box; node ids from roadmaps[].workspace.nodes; a node may also be named by its current title in "targetTitle" or "title" when no id is given)`,
       `- ROADMAP LAYOUT — you have FULL layout control, never refuse it: text alignment inside the box ("textAlign":"center|left|right"), vertical placement ("verticalAlign":"top|center|bottom"), title font size ("titleFontSize":11-32), box size ("width":200-560,"height":110-900, height 0 = auto), canvas position ("x":..,"y":.. or "position":{"x":..,"y":..}), relative move ("direction":"left|right|up|down","step":120 or "dx":..,"dy":..), centre everything ("center":true). Example: user says «متن Trade رو بیار وسط باکس، کنار باکسه» -> {"op":"update_roadmap_item","targetTitle":"Trade","textAlign":"center","verticalAlign":"center"}. «باکس رو بزرگ‌تر کن و فونت عنوانش رو بیشتر کن» -> {"op":"update_roadmap_item","targetTitle":"...","width":420,"titleFontSize":22}. «نود رو ببر سمت راست» -> {"op":"update_roadmap_item","targetTitle":"...","direction":"right"}.`,
       `- {"op":"add_roadmap_edge","roadmapId":"...","sourceId":"...","targetId":"...","label":"..."} / {"op":"delete_roadmap_edge","sourceId":"...","targetId":"..."} (connect/disconnect nodes; sourceTitle/targetTitle also accepted) / {"op":"auto_layout_roadmap","roadmapId":"..."} (tidy auto-layout of the whole canvas) / {"op":"set_roadmap_view","roadmapId":"...","theme":"dark|light","zoom":0.15-2.5,"x":0,"y":0}`,
+      `- ROADMAP CHECKLISTS SHOW IN FULL: a node card displays ALL its subtasks, however many (12 months, 30 items — all visible, tickable on the canvas); the box height grows automatically to fit them. There is NO 4-row limit and NO "+more subtasks" collapse — never claim such a limitation or offer to split items across cards to work around it; just add every subtask to the one node the user asked for.`,
       `- {"op":"add_roadmap_subtask","nodeId":"...","title":"..."} / {"op":"update_roadmap_subtask","nodeId":"...","subtaskId":"...","newTitle":"...","done":true|false} / {"op":"delete_roadmap_subtask","nodeId":"...","subtaskId":"..."} (node checklist items; nodeTitle/subtaskTitle also accepted)`,
       `- {"op":"add_task","title":"..."} (important tasks)`,
       `- {"op":"update_task","id":"...","title":"...","done":true|false}`,
@@ -30540,7 +30541,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.4.8</span>
+        <span dir="ltr">1.4.9</span>
       </p>
     </div>
   );

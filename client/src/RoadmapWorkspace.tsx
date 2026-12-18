@@ -1279,7 +1279,9 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
     const py = height / 2;
     const caps = roadmapNodeCaps(node.type);
     const showChecklistBox = caps.checklist;
-    const shownSubs = showChecklistBox ? node.subtasks.slice(0, 4) : [];
+    // ALL subtasks show on the card — no row cap, no '+more' line;
+    // the box grows to fit however many there are.
+    const shownSubs = showChecklistBox ? node.subtasks : [];
     // The progress bar is the user's choice per node (editor toggle).
     const showBar = caps.progress && node.showProgressBar !== false;
     const showFooter =
@@ -1530,15 +1532,6 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                     </span>
                   </button>
                 ))}
-                {node.subtasks.length > shownSubs.length && (
-                  <div
-                    className="h-[26px] flex items-center ps-[26px] text-[11px] font-black"
-                    style={{ color: C.dim }}
-                  >
-                    +{node.subtasks.length - shownSubs.length}{' '}
-                    {t('زیرکار دیگر', 'more subtasks')}
-                  </div>
-                )}
               </div>
             )}
             {linkedHabits.length > 0 && (
