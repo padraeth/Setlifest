@@ -78,6 +78,8 @@ roadmapNodeCustomHeight,
 ROADMAP_TITLE_FONT_MIN,
 ROADMAP_TITLE_FONT_MAX,
 roadmapNodeTitleFontSize,
+roadmapNodeTextAlign,
+roadmapNodeVerticalAlign,
 roadmapNodeHabitIds,
 newRoadmapNodeId,
 roadmapNodeProgress,
@@ -1293,6 +1295,8 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
           }))
         : [];
     const customHeight = roadmapNodeCustomHeight(node);
+    const textAlign = roadmapNodeTextAlign(node);
+    const verticalAlign = roadmapNodeVerticalAlign(node);
     const toggleSub = (sub) => {
       if (locked) return;
       updateNode(
@@ -1402,8 +1406,24 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
             style={{ backgroundColor: node.color }}
             aria-hidden="true"
           />
-          <div className="p-3.5 flex flex-col flex-1 w-full">
-            <div className="flex items-center gap-2">
+          <div
+            className="p-3.5 flex flex-col flex-1 w-full"
+            style={{
+              justifyContent:
+                verticalAlign === 'center'
+                  ? 'center'
+                  : verticalAlign === 'bottom'
+                  ? 'flex-end'
+                  : 'flex-start'
+            }}
+          >
+            <div
+              className="flex items-center gap-2"
+              style={{
+                justifyContent:
+                  textAlign === 'center' ? 'center' : undefined
+              }}
+            >
               <span
                 className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
                 style={{ backgroundColor: `${node.color}26`, color: node.color }}
@@ -1429,8 +1449,9 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                 (هدف اصلی) keeps its slightly larger type. */}
             <div
               dir="auto"
-              className="mt-2.5 font-black whitespace-pre-wrap break-words text-start"
+              className="mt-2.5 font-black whitespace-pre-wrap break-words w-full"
               style={{
+                textAlign,
                 fontSize: roadmapNodeTitleFontSize(node),
                 lineHeight: `${Math.round(
                   roadmapNodeTitleFontSize(node) * 1.75
@@ -1454,12 +1475,13 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
             {node.description && (
               <div
                 dir="auto"
-                className={`font-bold whitespace-pre-wrap break-words text-start ${
+                className={`font-bold whitespace-pre-wrap break-words w-full ${
                   isMilestone
                     ? 'mt-2 text-[13px] leading-6'
                     : 'mt-1.5 text-xs leading-5'
                 }`}
                 style={{
+                  textAlign,
                   color: isMilestone ? C.text : C.dim,
                   opacity: isMilestone ? 0.85 : 1
                 }}
@@ -2054,6 +2076,7 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                 <div
                   className="flex-1 min-w-0 font-black whitespace-pre-wrap break-words"
                   style={{
+                    textAlign: roadmapNodeTextAlign(node),
                     fontSize: titleFontSize,
                     lineHeight: `${Math.round(titleFontSize * 1.75)}px`,
                     // A completed goal title stays normal here too —
@@ -2693,7 +2716,7 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                   type="button"
                   aria-label={`${t('آیکون', 'Icon')} ${name}`}
                   onClick={() => updateNode(node.id, { icon: name })}
-                  className="aspect-square rounded-lg flex items-center justify-center transition"
+                  className="w-full min-w-0 min-h-0 aspect-square rounded-lg flex items-center justify-center transition"
                   style={{
                     backgroundColor:
                       node.icon === name ? `${node.color}33` : C.input,

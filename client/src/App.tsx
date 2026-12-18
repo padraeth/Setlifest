@@ -2944,7 +2944,6 @@ const HOME_GROUP_OF_SUBVIEW = {
 // Weekly Consistency Chart (placed ABOVE habit boxes in Good & Bad sections)
 function WeeklyConsistencyChart({
   title,
-  subtitle,
   data,
   accentHex = '#3B82F6',
   isEn = false
@@ -2956,9 +2955,6 @@ function WeeklyConsistencyChart({
           <BarChart2 className="w-4 h-4 text-white/70" />
           <h3 className="text-sm font-extrabold text-white">{title}</h3>
         </div>
-        <span className="text-[11px] text-white/50 font-medium">
-          {subtitle}
-        </span>
       </div>
       <div className="grid grid-cols-7 gap-2 items-end h-24 pt-2">
         {data.map((item) => (
@@ -4746,7 +4742,50 @@ const AI_OP_ALIASES = {
   update_node: 'update_roadmap_item',
   delete_node: 'delete_roadmap_item',
   remove_roadmap_box: 'delete_roadmap_box',
-  remove_roadmap_item: 'delete_roadmap_item'
+  remove_roadmap_item: 'delete_roadmap_item',
+  // Roadmap layout (v1.3.8): every name a model invents for moving,
+  // centring, aligning or resizing a node/box.
+  set_roadmap_node_layout: 'update_roadmap_item',
+  set_node_layout: 'update_roadmap_item',
+  move_node: 'update_roadmap_item',
+  move_roadmap_item: 'update_roadmap_item',
+  move_roadmap_node: 'update_roadmap_item',
+  resize_node: 'update_roadmap_item',
+  resize_roadmap_item: 'update_roadmap_item',
+  align_node: 'update_roadmap_item',
+  align_roadmap_item: 'update_roadmap_item',
+  center_node: 'update_roadmap_item',
+  centre_node: 'update_roadmap_item',
+  center_node_text: 'update_roadmap_item',
+  centre_node_text: 'update_roadmap_item',
+  center_text: 'update_roadmap_item',
+  centre_text: 'update_roadmap_item',
+  set_text_align: 'update_roadmap_item',
+  set_node_position: 'update_roadmap_item',
+  set_node_size: 'update_roadmap_item',
+  set_node_font_size: 'update_roadmap_item',
+  auto_layout: 'auto_layout_roadmap',
+  autolayout: 'auto_layout_roadmap',
+  layout_roadmap: 'auto_layout_roadmap',
+  arrange_roadmap: 'auto_layout_roadmap',
+  connect_nodes: 'add_roadmap_edge',
+  add_edge: 'add_roadmap_edge',
+  delete_edge: 'delete_roadmap_edge',
+  disconnect_nodes: 'delete_roadmap_edge',
+  log_good_habit: 'set_good_habit_log',
+  log_bad_habit: 'set_bad_habit_log',
+  set_habit_log: 'set_good_habit_log',
+  reorder: 'reorder_items',
+  move_item: 'reorder_items',
+  set_balance: 'set_dollar_balance',
+  adjust_balance: 'set_dollar_balance',
+  clear_calculator: 'set_calculator',
+  set_news_filter: 'set_news_filters',
+  set_session_color: 'set_trade_session',
+  set_session_colour: 'set_trade_session',
+  set_trade_session_color: 'set_trade_session',
+  set_trade_session_colour: 'set_trade_session',
+  set_trade_session_time: 'set_trade_session'
 };
 
 function normalizeAiOpName(rawName) {
@@ -4811,9 +4850,9 @@ function expandAiOperations(operations) {
 function aiUserWantsChange(text) {
   const s = String(text || '');
   const fa =
-    /(بساز|ساخته|ایجاد کن|درست کن|اضافه کن|اضافه‌اش کن|بذار|بزار|بگذار|حذف کن|پاک کن|عوض کن|تغییر بده|تغییرش بده|تیک بزن|تیک بزنن|ثبت کن|وارد کن|بنویس تو|بفرست تو|رنگش کن|رنگ کن|اسمش رو|نامش رو|برگردون|ریست کن|شروع کن|متوقف کن|نگه دار|ببند|باز کن|نشون بده|نشان بده|قرار بده|بچین|مرتب کن|جابه‌جا کن|جابجا کن)/;
+    /(بساز|ساخته|ایجاد کن|درست کن|اضافه کن|اضافه‌اش کن|بذار|بزار|بگذار|حذف کن|پاک کن|عوض کن|تغییر بده|تغییرش بده|تیک بزن|تیک بزنن|ثبت کن|وارد کن|بنویس تو|بفرست تو|رنگش کن|رنگ کن|اسمش رو|نامش رو|برگردون|ریست کن|شروع کن|متوقف کن|نگه دار|ببند|باز کن|نشون بده|نشان بده|قرار بده|بچین|مرتب کن|جابه‌جا کن|جابجا کن|وسط|وسط‌چین|وسط چین|بزرگ‌تر کن|بزرگتر کن|کوچیک‌تر کن|کوچک‌تر کن|چپ|راست|بالا|پایین)/;
   const en =
-    /\b(add|create|make|delete|remove|rename|change|set|tick|check|uncheck|mark|put|insert|clear|reset|start|stop|pause|open|move|write .+ (in|to|into)|turn .+ (on|off))\b/i;
+    /\b(add|create|make|delete|remove|rename|change|set|tick|check|uncheck|mark|put|insert|clear|reset|start|stop|pause|open|move|center|centre|align|resize|arrange|reorder|write .+ (in|to|into)|turn .+ (on|off))\b/i;
   return fa.test(s) || en.test(s);
 }
 
@@ -11985,7 +12024,9 @@ function SetlifestCore() {
       return {
         id: h.id,
         name: h.name,
-        ...(isBad ? {} : { category: h.category || 'normal' }),
+        ...(isBad
+          ? { triggers: h.triggers || [] }
+          : { category: h.category || 'normal' }),
         icon: h.icon,
         loggedDays: Object.keys(logs).length,
         today: logs[todayKey] || null,
@@ -12050,6 +12091,7 @@ function SetlifestCore() {
         })
       ),
       financeGoals: normalizeFinanceGoals(d.financeGoals),
+      dollarBalanceAdjustment: Number(d.dollarBalanceAdjustment) || 0,
       roadmaps: normalizeRoadmaps(
         d.roadmaps,
         d.roadmapWorkspace,
@@ -12143,7 +12185,10 @@ function SetlifestCore() {
       `- {"op":"add_calendar_note","date":"YYYY-MM-DD","title":"..."} / {"op":"update_calendar_note","id":"...","date":"YYYY-MM-DD","title":"..."} / {"op":"delete_calendar_note","id":"..."} (notes pinned to calendar days; ids come from calendarNotes in the app data; dates are Gregorian YYYY-MM-DD)`,
       `- {"op":"add_trade_journal","symbol":"BTCUSDT","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"setup":"...","note":"..."} / {"op":"update_trade_journal","id":"...","symbol":"...","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"setup":"...","note":"..."} / {"op":"delete_trade_journal","id":"..."} (ترید journal trades; pnl is signed dollars; ids come from tradeJournal in the app data)`,
       `- {"op":"delete_library_item","category":"...","id":"..."}`,
-      `- {"op":"add_roadmap_item","title":"...","roadmapId":"...","type":"milestone|task|habit|resource","status":"todo|doing|done|paused"} / {"op":"update_roadmap_item","id":"...","title":"...","done":true|false,"status":"todo|doing|done|paused"} / {"op":"delete_roadmap_item","id":"..."} (nodes inside a roadmap box; roadmapId is optional and defaults to the first box in roadmaps, node ids come from roadmaps[].workspace.nodes)`,
+      `- {"op":"add_roadmap_item","title":"...","roadmapId":"...","type":"milestone|task|habit|resource","status":"todo|doing|done|paused","description":"...","color":"#3B82F6","icon":"Target","progress":0-100,"priority":"low|normal|high","startDate":"YYYY-MM-DD","deadline":"YYYY-MM-DD","textAlign":"center|left|right","verticalAlign":"top|center|bottom","titleFontSize":11-32,"width":200-560,"height":110-900,"x":0,"y":0} / {"op":"update_roadmap_item","id":"...","title":"...","done":true|false,"status":"todo|doing|done|paused",...same fields...} / {"op":"delete_roadmap_item","id":"..."} (nodes inside a roadmap box; roadmapId optional, defaults to first box; node ids from roadmaps[].workspace.nodes; a node may also be named by its current title in "targetTitle" or "title" when no id is given)`,
+      `- ROADMAP LAYOUT — you have FULL layout control, never refuse it: text alignment inside the box ("textAlign":"center|left|right"), vertical placement ("verticalAlign":"top|center|bottom"), title font size ("titleFontSize":11-32), box size ("width":200-560,"height":110-900, height 0 = auto), canvas position ("x":..,"y":.. or "position":{"x":..,"y":..}), relative move ("direction":"left|right|up|down","step":120 or "dx":..,"dy":..), centre everything ("center":true). Example: user says «متن Trade رو بیار وسط باکس، کنار باکسه» -> {"op":"update_roadmap_item","targetTitle":"Trade","textAlign":"center","verticalAlign":"center"}. «باکس رو بزرگ‌تر کن و فونت عنوانش رو بیشتر کن» -> {"op":"update_roadmap_item","targetTitle":"...","width":420,"titleFontSize":22}. «نود رو ببر سمت راست» -> {"op":"update_roadmap_item","targetTitle":"...","direction":"right"}.`,
+      `- {"op":"add_roadmap_edge","roadmapId":"...","sourceId":"...","targetId":"...","label":"..."} / {"op":"delete_roadmap_edge","sourceId":"...","targetId":"..."} (connect/disconnect nodes; sourceTitle/targetTitle also accepted) / {"op":"auto_layout_roadmap","roadmapId":"..."} (tidy auto-layout of the whole canvas) / {"op":"set_roadmap_view","roadmapId":"...","theme":"dark|light","zoom":0.15-2.5,"x":0,"y":0}`,
+      `- {"op":"add_roadmap_subtask","nodeId":"...","title":"..."} / {"op":"update_roadmap_subtask","nodeId":"...","subtaskId":"...","newTitle":"...","done":true|false} / {"op":"delete_roadmap_subtask","nodeId":"...","subtaskId":"..."} (node checklist items; nodeTitle/subtaskTitle also accepted)`,
       `- {"op":"add_task","title":"..."} (important tasks)`,
       `- {"op":"update_task","id":"...","title":"...","done":true|false}`,
       `- {"op":"delete_task","id":"..."}`,
@@ -12153,8 +12198,8 @@ function SetlifestCore() {
       `- {"op":"delete_goal","id":"..."}`,
       `- {"op":"rename_goal_category","category":"growth|finance|career","title":"..."} (rename one of the three اهداف sections; current names are in goalCategories in the app data. Example: user asks to erase "career" in the third اهداف section and write "business" -> {"op":"rename_goal_category","category":"career","title":"business"})`,
       `- {"op":"add_sub_item","goalId":"...","title":"..."} / {"op":"update_sub_item","goalId":"...","id":"...","title":"...","done":true|false} / {"op":"delete_sub_item","goalId":"...","id":"..."}`,
-      `- {"op":"add_good_habit","name":"...","category":"normal|morning|night"} / {"op":"update_good_habit","id":"...","name":"...","category":"..."} / {"op":"delete_good_habit","id":"..."} / {"op":"set_good_habit_today","id":"...","done":true|false}`,
-      `- {"op":"add_bad_habit","name":"..."} / {"op":"update_bad_habit","id":"...","name":"..."} / {"op":"delete_bad_habit","id":"..."} / {"op":"set_bad_habit_today","id":"...","status":"clean"|"slip"|null}`,
+      `- {"op":"add_good_habit","name":"...","category":"normal|morning|night","icon":"Star"} / {"op":"update_good_habit","id":"...","name":"...","category":"...","icon":"..."} / {"op":"delete_good_habit","id":"..."} / {"op":"set_good_habit_today","id":"...","done":true|false} / {"op":"set_good_habit_log","id":"...","date":"YYYY-MM-DD","done":true|false} (log/unlog ANY day, past days included; habit may be named instead of id)`,
+      `- {"op":"add_bad_habit","name":"...","icon":"Shield"} / {"op":"update_bad_habit","id":"...","name":"...","icon":"...","triggers":["..."]} / {"op":"delete_bad_habit","id":"..."} / {"op":"set_bad_habit_today","id":"...","status":"clean"|"slip"|null} / {"op":"set_bad_habit_log","id":"...","date":"YYYY-MM-DD","status":"clean"|"slip"|null}`,
       `- {"op":"set_week_time","month":1-12,"week":1-4,"start":"...","end":"..."} / {"op":"clear_week_time","month":1-12,"week":1-4}`,
       `- {"op":"set_language","language":"fa"|"en"}`,
       `- {"op":"add_finance_saving","title":"...","kind":"deposit|withdraw","amountToman":1000000,"amountUsd":25,"date":"YYYY-MM-DD","note":"...","cryptoSymbol":"BTC"} / {"op":"update_finance_saving","id":"...",...same fields} / {"op":"delete_finance_saving","id":"..."} (پس‌انداز savings entries; amountToman is تومان, amountUsd/cryptoSymbol optional; ids from financeSavings)`,
@@ -12173,13 +12218,18 @@ function SetlifestCore() {
       `- {"op":"add_trade_setup","name":"..."} / {"op":"delete_trade_setup","name":"..."} / {"op":"set_setup_checklist","setup":"...","items":["...","..."]} / {"op":"add_trade_symbol","symbol":"BTCUSDT"} / {"op":"delete_trade_symbol","symbol":"..."} (journal setups, their checklists, saved symbols)`,
       `- {"op":"add_withdrawal","amount":250,"date":"YYYY-MM-DD","accountId":"...","note":"..."} / {"op":"delete_withdrawal","id":"..."} (account withdrawals; ids from tradeJournalSettings.withdrawals)`,
       `- {"op":"set_challenge_settings","accountId":"...","initialBalance":1000,"target":10,"maxDrawdown":10,"dailyDrawdown":5,"dailyMode":"daily|initial"} (prop challenge settings per account; target/drawdowns are percents, null removes that limit)`,
+      `- {"op":"add_course_chapter","courseId":"...","title":"...","parts":["..."]} / {"op":"update_course_chapter","courseId":"...","chapterId":"...","title":"..."} / {"op":"delete_course_chapter","courseId":"...","chapterId":"..."} / {"op":"add_course_part","courseId":"...","chapterId":"...","title":"..."} / {"op":"update_course_part","courseId":"...","partId":"...","newTitle":"...","done":true|false,"watchedDate":"YYYY-MM-DD"} / {"op":"delete_course_part","courseId":"...","partId":"..."} / {"op":"add_course_link","courseId":"...","url":"..."} / {"op":"delete_course_link","courseId":"...","linkId":"..."} (course chapters/parts/links; courseTitle/chapterTitle/partTitle also accepted)`,
+      `- {"op":"reorder_items","list":"courses|books|movies|series|shopping|moments|challenges|trips|finance|tasks|goals|goodHabits|badHabits|roadmaps|roadmapNodes|subItems","id":"...","toIndex":0} (move an item in any ordered list; or "direction":"up|down|first|last"; roadmapNodes also takes roadmapId, subItems also takes goalId)`,
+      `- {"op":"set_dollar_balance","balance":1250} (set the shown دلاری balance) / {"op":"update_withdrawal","id":"...","amount":250,"date":"YYYY-MM-DD","note":"..."} / {"op":"set_challenge_days","challengeId":"...","doneCount":10} (or "dayChecks":[true,false,...] or "done":true for all days)`,
+      `- {"op":"set_calculator","clearHistory":true,"clearMemory":true,"memory":42} / {"op":"set_trade_session","selected":["london-close","newyork","london","asia"],"sessionId":"newyork","color":"#60A5FA","start":"14:30","end":"21:00"} (زمان ترید sessions shown/colours/custom times; "resetTime":true restores a session) / {"op":"set_news_filters","period":"daily|weekly","selectedDay":"YYYY-MM-DD"|null,"currencies":["USD","EUR"],"impacts":["high","medium","low"]}`,
+      `- {"op":"switch_period","id":"..."} / {"op":"rename_period","id":"...","newLabel":"..."} (year periods; ids/labels from periods in the app data) / {"op":"remove_avatar"} (remove profile photo)`,
       `- {"op":"navigate","section":"home|calculator|trade|trade-journal|trade-time|trade-news|habits|good-habits|bad-habits|roadmap|time|pomodoro|alarm|calendar|tasks|goals|library|courses|challenges|books|movies|shopping|moments|trips|finance|settings"} (open that section for the user, e.g. after applying a change there)`,
       `- {"op":"set_design","preset":"midnight|violet|emerald|rose|amber|teal|graphite|ocean","accent":"#7C3AED","background":"#0A0614","surface":"#1B1430","radius":16,"fontScale":1.1} (change the app's internal design/theme instantly: theme preset and/or colours as #RRGGBB hex or a colour name, corner radius 0-36, font scale 0.8-1.4; every field optional, combine freely. Example: user says «رنگ برنامه رو بنفش کن» -> {"op":"set_design","preset":"violet"}; «گوشه‌ها رو گردتر و فونت رو بزرگ‌تر کن» -> {"op":"set_design","radius":28,"fontScale":1.15})`,
       `- {"op":"set_section_accent","section":"trade|habits|roadmap|library|courses|finance|goals|calendar|timer","color":"#F59E0B"} (accent colour for one section)`,
       `- {"op":"reset_design"} (back to the default midnight-blue design)`,
       `- {"op":"rename_label","section":"home|tools|goalsTasks|library|financeGroup|challengeGroup|trade|habits|goodHabits|badHabits|roadmap|timer|calendar|calculator|goals|tasks|courses|challenges|books|moviesSeries|shopping|moments|trips|finance|settings|ai","title":"..."} (rename ANY section/tab/box title in the app; current titles are in sectionLabels in the app data. Example: «اسم بخش ترید رو بذار بازار» -> {"op":"rename_label","section":"trade","title":"بازار"})`,
       `- {"op":"reset_labels"} (restore all section titles to defaults)`,
-      `You CAN change the app's topics, section titles and internal design (theme, colours, corner radius, font size) with the design/label operations above — they apply instantly inside the app. NEVER claim a title or the design is fixed in the code or that you cannot change it. The only thing you cannot do is rewrite the app's compiled program code itself; everything the user sees (data, topics, titles, design) is yours to change when asked.`
+      `You CAN do EVERYTHING the user can do inside this app: every section's data, topics and titles, the internal design, roadmap layout (text alignment and placement inside boxes, node position/size/font, connections, auto-layout), habit logs for any day, course chapters/parts, ordering of any list, finance balances, timer/pomodoro/alarms, trade-time and news settings, calculator, language and year periods. NEVER refuse an in-app capability and NEVER claim something is fixed in the code or beyond your access — find the operation above that does it and emit it in the same reply. The only things outside your reach are rewriting the app's compiled program code itself, the login password/account credentials, and connecting external accounts (Google sign-in) — for those alone, say so briefly and offer the closest in-app change instead.`
     ];
     lines.push(`Current app data — every section (JSON):`, buildAiSnapshot(dataRef.current));
     return lines.join('\n');
@@ -12305,6 +12355,260 @@ function SetlifestCore() {
         : /^m\d{1,2}:/.test(catId)
         ? 'monthly'
         : 'general';
+
+    // ---- v1.3.8 full-capability helpers ----
+    // The AI must be able to do EVERYTHING the user can do in the
+    // app (Abolfazl: «همه قابلیت های سایت رو بتونه انجام بده» and
+    // «بازم دسترسی کامل نداره» after it refused to centre the
+    // «Trade» text in its roadmap box). Items are found by id OR by
+    // title/name, so a request naming the thing («متن Trade رو بیار
+    // وسط باکس») works even without an id.
+    const clampNum = (v, min, max) =>
+      Math.max(min, Math.min(max, Math.round(Number(v))));
+    const findByIdOrTitle = (list, rawOp, titleKeys = ['title', 'name']) => {
+      const items = Array.isArray(list) ? list : [];
+      const id = rawOp.id || rawOp.itemId || rawOp.nodeId;
+      if (id) {
+        const byId = items.find((x) => x.id === id);
+        if (byId) return byId;
+      }
+      const wanted = String(
+        rawOp.targetTitle || rawOp.target || rawOp.from || ''
+      ).trim().toLowerCase();
+      const names = (x) =>
+        titleKeys.map((k) => String(x?.[k] || '').trim().toLowerCase());
+      if (wanted) {
+        const hit =
+          items.find((x) => names(x).includes(wanted)) ||
+          items.find((x) => names(x).some((n) => n && n.includes(wanted)));
+        if (hit) return hit;
+      }
+      // A layout/move op often carries only the item's current title.
+      const titleWanted = String(rawOp.title || rawOp.name || '')
+        .trim()
+        .toLowerCase();
+      if (titleWanted)
+        return (
+          items.find((x) => names(x).includes(titleWanted)) ||
+          items.find((x) =>
+            names(x).some((n) => n && (n.includes(titleWanted) || titleWanted.includes(n)))
+          )
+        );
+      return undefined;
+    };
+    const findRoadmapBox = (rawOp) =>
+      next.roadmaps.find(
+        (r) => r.id === (rawOp.roadmapId || rawOp.boxId)
+      ) ||
+      findByIdOrTitle(next.roadmaps, {
+        ...rawOp,
+        id: rawOp.roadmapId || rawOp.boxId,
+        targetTitle: rawOp.roadmapTitle || rawOp.boxTitle
+      }) ||
+      next.roadmaps[0];
+    const findRoadmapNode = (rawOp) => {
+      const boxes = rawOp.roadmapId || rawOp.boxId || rawOp.roadmapTitle
+        ? [findRoadmapBox(rawOp)].filter(Boolean)
+        : next.roadmaps;
+      for (const box of boxes) {
+        const node = findByIdOrTitle(box.workspace.nodes, rawOp);
+        if (node) return { box, node };
+      }
+      return { box: boxes[0], node: undefined };
+    };
+    const parseAlign = (v) => {
+      const a = String(v || '').trim().toLowerCase();
+      if (['center', 'centre', 'middle', 'وسط', 'وسط‌چین', 'وسط چین'].includes(a))
+        return 'center';
+      if (['left', 'چپ'].includes(a)) return 'left';
+      if (['right', 'راست'].includes(a)) return 'right';
+      if (['start', 'ابتدا'].includes(a)) return 'start';
+      return undefined;
+    };
+    const parseVertical = (v) => {
+      const a = String(v || '').trim().toLowerCase();
+      if (['center', 'centre', 'middle', 'وسط'].includes(a)) return 'center';
+      if (['top', 'بالا'].includes(a)) return 'top';
+      if (['bottom', 'پایین'].includes(a)) return 'bottom';
+      return undefined;
+    };
+    // Apply EVERY editable node field, layout included. Returns true
+    // when something actually changed.
+    const patchRoadmapNode = (node, rawOp) => {
+      let changed = false;
+      const set = (key, value) => {
+        if (value !== undefined && node[key] !== value) {
+          node[key] = value;
+          changed = true;
+        }
+      };
+      const title = cleanStr(rawOp.newTitle || rawOp.title, 200);
+      // Only rename when the title is not merely the lookup name, or
+      // when it differs anyway (renaming to itself is a no-op).
+      if (title) set('title', title);
+      if (typeof rawOp.description === 'string')
+        set('description', rawOp.description.slice(0, 2000));
+      if (typeof rawOp.goal === 'string' && rawOp.description === undefined)
+        set('description', rawOp.goal.slice(0, 2000));
+      if (typeof rawOp.notes === 'string')
+        set('notes', rawOp.notes.slice(0, 4000));
+      if (['milestone', 'task', 'habit', 'resource'].includes(rawOp.type))
+        set('type', rawOp.type);
+      if (typeof rawOp.icon === 'string' && rawOp.icon)
+        set('icon', rawOp.icon.slice(0, 40));
+      const color = cleanColor(rawOp.color || rawOp.textColor);
+      if (color) set('color', color);
+      if (['todo', 'doing', 'done', 'paused'].includes(rawOp.status))
+        set('status', rawOp.status);
+      if (typeof rawOp.done === 'boolean')
+        set('status', rawOp.done ? 'done' : 'todo');
+      if (Number.isFinite(Number(rawOp.progress)) && rawOp.progress !== undefined)
+        set('progress', clampNum(rawOp.progress, 0, 100));
+      if (node.status === 'done' && rawOp.done === true) set('progress', 100);
+      if (typeof rawOp.showProgressBar === 'boolean')
+        set('showProgressBar', rawOp.showProgressBar);
+      if (['low', 'normal', 'high'].includes(rawOp.priority))
+        set('priority', rawOp.priority);
+      if (isDateKey(rawOp.startDate)) set('startDate', rawOp.startDate);
+      if (rawOp.startDate === null) set('startDate', '');
+      if (isDateKey(rawOp.deadline)) set('deadline', rawOp.deadline);
+      if (rawOp.deadline === null) set('deadline', '');
+      if (Array.isArray(rawOp.tags))
+        set(
+          'tags',
+          rawOp.tags.filter((x) => typeof x === 'string').slice(0, 20)
+            .map((x) => x.trim().slice(0, 40))
+        );
+      if (Array.isArray(rawOp.subtasks))
+        set(
+          'subtasks',
+          rawOp.subtasks
+            .filter((x) => x && typeof (x.title || x) === 'string')
+            .slice(0, 100)
+            .map((x, si) =>
+              typeof x === 'string'
+                ? { id: `sub-ai-${si}-${Date.now()}`, title: x.slice(0, 300), done: false }
+                : {
+                    id: x.id || `sub-ai-${si}-${Date.now()}`,
+                    title: String(x.title).slice(0, 300),
+                    done: Boolean(x.done)
+                  }
+            )
+        );
+      if (Array.isArray(rawOp.links))
+        set(
+          'links',
+          rawOp.links
+            .filter((x) => x && typeof (x.url || x) === 'string')
+            .slice(0, 30)
+            .map((x, li) =>
+              typeof x === 'string'
+                ? { id: `link-ai-${li}-${Date.now()}`, url: x.slice(0, 2000), label: '' }
+                : {
+                    id: x.id || `link-ai-${li}-${Date.now()}`,
+                    url: String(x.url).slice(0, 2000),
+                    label: cleanStr(x.label, 120)
+                  }
+            )
+        );
+      if (Array.isArray(rawOp.habitIds)) {
+        const ids = rawOp.habitIds.filter((x) => typeof x === 'string').slice(0, 100);
+        set('habitIds', ids);
+        set('habitId', ids[0] || '');
+      }
+      // --- layout: alignment, font size, box size, position ---
+      const align = parseAlign(
+        rawOp.textAlign || rawOp.align || rawOp.alignment || rawOp.titleAlign
+      );
+      if (align) set('textAlign', align);
+      const vertical = parseVertical(
+        rawOp.verticalAlign || rawOp.vertical || rawOp.titlePosition || rawOp.positionY
+      );
+      if (vertical) set('verticalAlign', vertical);
+      if (rawOp.center === true || rawOp.centre === true || rawOp.centerText === true) {
+        set('textAlign', 'center');
+        set('verticalAlign', 'center');
+      }
+      const fontSize = Number(
+        rawOp.titleFontSize ?? rawOp.fontSize ?? rawOp.titleSize
+      );
+      if (
+        (rawOp.titleFontSize !== undefined || rawOp.fontSize !== undefined || rawOp.titleSize !== undefined) &&
+        Number.isFinite(fontSize) && fontSize > 0
+      )
+        set('titleFontSize', clampNum(fontSize, 11, 32));
+      const width = Number(rawOp.width ?? rawOp.w);
+      if ((rawOp.width !== undefined || rawOp.w !== undefined) && Number.isFinite(width) && width > 0)
+        set('width', clampNum(width, 200, 560));
+      const height = Number(rawOp.height ?? rawOp.h);
+      if ((rawOp.height !== undefined || rawOp.h !== undefined) && Number.isFinite(height))
+        set('height', height > 0 ? clampNum(height, 110, 900) : 0);
+      const pos = rawOp.position && typeof rawOp.position === 'object'
+        ? rawOp.position
+        : {};
+      let nx = Number(pos.x ?? rawOp.x);
+      let ny = Number(pos.y ?? rawOp.y);
+      const hasX = (pos.x !== undefined || rawOp.x !== undefined) && Number.isFinite(nx);
+      const hasY = (pos.y !== undefined || rawOp.y !== undefined) && Number.isFinite(ny);
+      const dx = Number(rawOp.dx ?? rawOp.moveX);
+      const dy = Number(rawOp.dy ?? rawOp.moveY);
+      const direction = String(rawOp.direction || rawOp.move || '').trim().toLowerCase();
+      const step = Number.isFinite(Number(rawOp.step)) && Number(rawOp.step) > 0
+        ? Number(rawOp.step)
+        : 120;
+      if (!hasX && Number.isFinite(dx) && (rawOp.dx !== undefined || rawOp.moveX !== undefined))
+        nx = (node.position?.x || 0) + dx;
+      if (!hasY && Number.isFinite(dy) && (rawOp.dy !== undefined || rawOp.moveY !== undefined))
+        ny = (node.position?.y || 0) + dy;
+      if (direction) {
+        if (['left', 'چپ'].includes(direction)) nx = (node.position?.x || 0) - step;
+        if (['right', 'راست'].includes(direction)) nx = (node.position?.x || 0) + step;
+        if (['up', 'بالا'].includes(direction)) ny = (node.position?.y || 0) - step;
+        if (['down', 'پایین'].includes(direction)) ny = (node.position?.y || 0) + step;
+        if (['center', 'centre', 'middle', 'وسط'].includes(direction)) {
+          set('textAlign', 'center');
+          set('verticalAlign', 'center');
+        }
+      }
+      if (Number.isFinite(nx) && (hasX || nx !== node.position?.x))
+        node.position = { ...node.position, x: clampNum(nx, -20000, 20000) }, changed = true;
+      if (Number.isFinite(ny) && (hasY || ny !== node.position?.y))
+        node.position = { ...node.position, y: clampNum(ny, -20000, 20000) }, changed = true;
+      return changed;
+    };
+    // Reorder a list in place: toIndex, or direction up/down.
+    const reorderList = (list, rawOp) => {
+      if (!Array.isArray(list) || list.length < 2) return false;
+      const item = findByIdOrTitle(list, rawOp);
+      if (!item) return false;
+      const from = list.indexOf(item);
+      let to = Number(rawOp.toIndex ?? rawOp.index ?? rawOp.position);
+      const direction = String(rawOp.direction || '').trim().toLowerCase();
+      if (!Number.isFinite(to)) {
+        if (['up', 'بالا'].includes(direction)) to = from - 1;
+        else if (['down', 'پایین'].includes(direction)) to = from + 1;
+        else if (['first', 'top', 'اول'].includes(direction)) to = 0;
+        else if (['last', 'bottom', 'آخر'].includes(direction)) to = list.length - 1;
+        else return false;
+      }
+      to = Math.max(0, Math.min(list.length - 1, Math.round(to)));
+      if (to === from) return false;
+      list.splice(from, 1);
+      list.splice(to, 0, item);
+      return true;
+    };
+    // Side-storage settings (calculator, trade time/news) ride the
+    // same storageWrites + undo path as journal settings.
+    const sideWrites = {};
+    const readSide = (key, fallback) => {
+      if (sideWrites[key] !== undefined) {
+        try { return JSON.parse(sideWrites[key]); } catch { return fallback; }
+      }
+      return readAiSideStorage(key, fallback);
+    };
+    const writeSide = (key, value) => {
+      sideWrites[key] = JSON.stringify(value);
+    };
 
     expandAiOperations(operations)
       .slice(0, 500)
@@ -12842,9 +13146,7 @@ function SetlifestCore() {
                 : 'task';
               // Nodes land in the named roadmap box, else the first box
               // (created on the spot when there is none yet).
-              let box =
-                next.roadmaps.find((r) => r.id === rawOp.roadmapId) ||
-                next.roadmaps[0];
+              let box = findRoadmapBox(rawOp);
               if (!box) {
                 box = {
                   id: newId('roadmap', i),
@@ -12870,21 +13172,19 @@ function SetlifestCore() {
                 isEn,
                 title
               );
-              if (cleanColor(rawOp.textColor))
-                aiNode.color = cleanColor(rawOp.textColor);
-              if (
-                ['todo', 'doing', 'done', 'paused'].includes(rawOp.status)
-              ) {
-                aiNode.status = rawOp.status;
-                if (rawOp.status === 'done') aiNode.progress = 100;
-              }
+              // Every field the editor offers, layout included.
+              patchRoadmapNode(aiNode, { ...rawOp, title });
               box.workspace.nodes.push(aiNode);
-              if (lastNode) {
+              const connectFrom = rawOp.connectFrom || rawOp.fromId || rawOp.sourceId;
+              const fromNode = connectFrom
+                ? box.workspace.nodes.find((x) => x.id === connectFrom)
+                : lastNode;
+              if (fromNode && rawOp.connect !== false) {
                 box.workspace.edges.push({
                   id: newId('edge', i),
-                  source: lastNode.id,
+                  source: fromNode.id,
                   target: aiNode.id,
-                  label: ''
+                  label: cleanStr(rawOp.edgeLabel, 120)
                 });
               }
               applied.push(
@@ -12896,27 +13196,14 @@ function SetlifestCore() {
               break;
             }
             case 'update_roadmap_item': {
-              const box = next.roadmaps.find((r) =>
-                r.workspace.nodes.some((x) => x.id === rawOp.id)
-              );
-              const item = box?.workspace.nodes.find(
-                (x) => x.id === rawOp.id
-              );
+              // Full node control: content AND layout (text alignment,
+              // vertical position, font size, box size, canvas
+              // position, move directions). Found by id or title, so
+              // «متن Trade رو بیار وسط باکس» works as-is.
+              const { node: item } = findRoadmapNode(rawOp);
               if (!item) return;
-              const title = cleanStr(rawOp.title);
-              if (title) item.title = title;
-              if (typeof rawOp.done === 'boolean') {
-                item.status = rawOp.done ? 'done' : 'todo';
-                item.progress = rawOp.done ? 100 : item.progress;
-              }
-              if (
-                ['todo', 'doing', 'done', 'paused'].includes(rawOp.status)
-              ) {
-                item.status = rawOp.status;
-                if (rawOp.status === 'done') item.progress = 100;
-              }
-              if (cleanColor(rawOp.textColor))
-                item.color = cleanColor(rawOp.textColor);
+              const changed = patchRoadmapNode(item, rawOp);
+              if (!changed && !rawOp.title && !rawOp.id) return;
               applied.push(
                 t(
                   `ویرایش در نقشه راه: ${item.title}`,
@@ -12926,23 +13213,171 @@ function SetlifestCore() {
               break;
             }
             case 'delete_roadmap_item': {
-              const box = next.roadmaps.find((r) =>
-                r.workspace.nodes.some((x) => x.id === rawOp.id)
-              );
-              const item = box?.workspace.nodes.find(
-                (x) => x.id === rawOp.id
-              );
+              const { box, node: item } = findRoadmapNode(rawOp);
               if (!box || !item) return;
               box.workspace.nodes = box.workspace.nodes.filter(
-                (x) => x.id !== rawOp.id
+                (x) => x.id !== item.id
               );
               box.workspace.edges = box.workspace.edges.filter(
-                (x) => x.source !== rawOp.id && x.target !== rawOp.id
+                (x) => x.source !== item.id && x.target !== item.id
               );
               applied.push(
                 t(
                   `حذف از نقشه راه: ${item.title}`,
                   `Removed from roadmap: ${item.title}`
+                )
+              );
+              break;
+            }
+            case 'add_roadmap_edge':
+            case 'delete_roadmap_edge': {
+              const box = findRoadmapBox(rawOp);
+              if (!box) return;
+              const source = findByIdOrTitle(box.workspace.nodes, {
+                id: rawOp.sourceId || rawOp.source || rawOp.fromId,
+                targetTitle: rawOp.sourceTitle || rawOp.fromTitle
+              });
+              const target = findByIdOrTitle(box.workspace.nodes, {
+                id: rawOp.targetId || rawOp.target || rawOp.toId,
+                targetTitle: rawOp.targetTitle || rawOp.toTitle
+              });
+              if (!source || !target || source.id === target.id) return;
+              if (op === 'add_roadmap_edge') {
+                if (
+                  box.workspace.edges.some(
+                    (e) => e.source === source.id && e.target === target.id
+                  )
+                )
+                  return;
+                box.workspace.edges.push({
+                  id: newId('edge', i),
+                  source: source.id,
+                  target: target.id,
+                  label: cleanStr(rawOp.label, 120)
+                });
+                applied.push(
+                  t(
+                    `اتصال «${source.title}» به «${target.title}»`,
+                    `Connected “${source.title}” to “${target.title}”`
+                  )
+                );
+              } else {
+                const before = box.workspace.edges.length;
+                box.workspace.edges = box.workspace.edges.filter(
+                  (e) => !(e.source === source.id && e.target === target.id)
+                );
+                if (box.workspace.edges.length === before) return;
+                applied.push(
+                  t(
+                    `حذف اتصال «${source.title}» به «${target.title}»`,
+                    `Disconnected “${source.title}” from “${target.title}”`
+                  )
+                );
+              }
+              break;
+            }
+            case 'auto_layout_roadmap': {
+              // Same level layout as the canvas auto-layout button.
+              const box = findRoadmapBox(rawOp);
+              if (!box || box.workspace.nodes.length === 0) return;
+              const nodes = box.workspace.nodes;
+              const level = new Map(nodes.map((n) => [n.id, 0]));
+              for (let pass = 0; pass < nodes.length; pass++) {
+                let changed = false;
+                for (const e of box.workspace.edges) {
+                  const lv = (level.get(e.source) || 0) + 1;
+                  if (lv > (level.get(e.target) || 0) && lv < 60) {
+                    level.set(e.target, lv);
+                    changed = true;
+                  }
+                }
+                if (!changed) break;
+              }
+              const levelWidth = new Map();
+              nodes.forEach((n) => {
+                const lv = level.get(n.id) || 0;
+                levelWidth.set(
+                  lv,
+                  Math.max(levelWidth.get(lv) || 0, n.width || 292)
+                );
+              });
+              const levelX = new Map();
+              let cursorX = 80;
+              [...levelWidth.keys()]
+                .sort((a, b) => a - b)
+                .forEach((lv) => {
+                  levelX.set(lv, cursorX);
+                  cursorX += (levelWidth.get(lv) || 292) + 110;
+                });
+              const rowY = new Map();
+              nodes.forEach((n) => {
+                const lv = level.get(n.id) || 0;
+                const y = rowY.get(lv) ?? 80;
+                const estHeight = Math.max(
+                  n.height || 0,
+                  120 + Math.ceil((n.title || '').length / 30) * 28 +
+                    (n.subtasks?.length || 0) * 30
+                );
+                rowY.set(lv, y + estHeight + 44);
+                n.position = { x: levelX.get(lv) ?? 80, y };
+              });
+              applied.push(
+                t('چیدمان خودکار نقشه راه', 'Roadmap auto-layout applied')
+              );
+              break;
+            }
+            case 'set_roadmap_view': {
+              const box = findRoadmapBox(rawOp);
+              if (!box) return;
+              if (['dark', 'light'].includes(rawOp.theme))
+                box.workspace.theme = rawOp.theme;
+              const vp = { ...(box.workspace.viewport || { x: 48, y: 48, zoom: 1 }) };
+              if (Number.isFinite(Number(rawOp.zoom)) && rawOp.zoom !== undefined)
+                vp.zoom = Math.max(0.15, Math.min(2.5, Number(rawOp.zoom)));
+              if (Number.isFinite(Number(rawOp.x)) && rawOp.x !== undefined)
+                vp.x = clampNum(rawOp.x, -50000, 50000);
+              if (Number.isFinite(Number(rawOp.y)) && rawOp.y !== undefined)
+                vp.y = clampNum(rawOp.y, -50000, 50000);
+              box.workspace.viewport = vp;
+              applied.push(t('نمای نقشه راه تغییر کرد', 'Roadmap view updated'));
+              break;
+            }
+            case 'add_roadmap_subtask':
+            case 'update_roadmap_subtask':
+            case 'delete_roadmap_subtask': {
+              const { node } = findRoadmapNode({
+                ...rawOp,
+                id: rawOp.nodeId || rawOp.id,
+                targetTitle: rawOp.nodeTitle
+              });
+              if (!node) return;
+              node.subtasks = [...(node.subtasks || [])];
+              if (op === 'add_roadmap_subtask') {
+                const title = cleanStr(rawOp.title);
+                if (!title) return;
+                node.subtasks.push({
+                  id: newId('sub', i),
+                  title,
+                  done: Boolean(rawOp.done)
+                });
+              } else {
+                const sub = findByIdOrTitle(node.subtasks, {
+                  id: rawOp.subtaskId || rawOp.subId,
+                  targetTitle: rawOp.subtaskTitle,
+                  title: rawOp.title
+                });
+                if (!sub) return;
+                if (op === 'delete_roadmap_subtask')
+                  node.subtasks = node.subtasks.filter((x) => x.id !== sub.id);
+                else {
+                  if (cleanStr(rawOp.newTitle)) sub.title = cleanStr(rawOp.newTitle, 300);
+                  if (typeof rawOp.done === 'boolean') sub.done = rawOp.done;
+                }
+              }
+              applied.push(
+                t(
+                  `چک‌لیست «${node.title}» تغییر کرد`,
+                  `Checklist of “${node.title}” updated`
                 )
               );
               break;
@@ -12960,7 +13395,7 @@ function SetlifestCore() {
               break;
             }
             case 'update_task': {
-              const item = next.tasks.find((x) => x.id === rawOp.id);
+              const item = findByIdOrTitle(next.tasks, rawOp);
               if (!item) return;
               const title = cleanStr(rawOp.title);
               if (title) item.title = title;
@@ -12971,9 +13406,9 @@ function SetlifestCore() {
               break;
             }
             case 'delete_task': {
-              const item = next.tasks.find((x) => x.id === rawOp.id);
+              const item = findByIdOrTitle(next.tasks, rawOp);
               if (!item) return;
-              next.tasks = next.tasks.filter((x) => x.id !== rawOp.id);
+              next.tasks = next.tasks.filter((x) => x.id !== item.id);
               applied.push(t(`حذف کار: ${item.title}`, `Removed task: ${item.title}`));
               break;
             }
@@ -13002,7 +13437,7 @@ function SetlifestCore() {
               break;
             }
             case 'update_goal': {
-              const goal = next.goals.find((g) => g.id === rawOp.id);
+              const goal = findByIdOrTitle(next.goals, rawOp);
               if (!goal) return;
               const title = cleanStr(rawOp.title);
               if (title) goal.title = title;
@@ -13018,18 +13453,24 @@ function SetlifestCore() {
               }
               if (cleanColor(rawOp.textColor))
                 goal.textColor = cleanColor(rawOp.textColor);
+              if (goalBoxPattern.test(rawOp.category || '')) {
+                goal.category = rawOp.category;
+                goal.timeframe = timeframeForBox(rawOp.category);
+              }
+              if (['checklist', 'toggle'].includes(rawOp.blockType))
+                goal.blockType = rawOp.blockType;
               applied.push(t(`ویرایش هدف: ${goal.title}`, `Updated goal: ${goal.title}`));
               break;
             }
             case 'delete_goal': {
-              const goal = next.goals.find((g) => g.id === rawOp.id);
+              const goal = findByIdOrTitle(next.goals, rawOp);
               if (!goal) return;
-              next.goals = next.goals.filter((g) => g.id !== rawOp.id);
+              next.goals = next.goals.filter((g) => g.id !== goal.id);
               applied.push(t(`حذف هدف: ${goal.title}`, `Removed goal: ${goal.title}`));
               break;
             }
             case 'add_sub_item': {
-              const goal = next.goals.find((g) => g.id === rawOp.goalId);
+              const goal = findByIdOrTitle(next.goals, { id: rawOp.goalId, targetTitle: rawOp.goalTitle });
               const title = cleanStr(rawOp.title);
               if (!goal || !title) return;
               goal.subItems = [
@@ -13042,22 +13483,24 @@ function SetlifestCore() {
               break;
             }
             case 'update_sub_item': {
-              const goal = next.goals.find((g) => g.id === rawOp.goalId);
+              const goal = findByIdOrTitle(next.goals, { id: rawOp.goalId, targetTitle: rawOp.goalTitle });
               const sub = (goal?.subItems || []).find((x) => x.id === rawOp.id);
               if (!goal || !sub) return;
-              const title = cleanStr(rawOp.title);
+              const title = cleanStr(rawOp.newTitle || rawOp.title);
               if (title) sub.title = title;
               if (typeof rawOp.done === 'boolean') sub.done = rawOp.done;
+              if (cleanColor(rawOp.textColor))
+                sub.textColor = cleanColor(rawOp.textColor);
               applied.push(
                 t(`ویرایش زیرمجموعه «${goal.title}»: ${sub.title}`, `Updated sub-item in “${goal.title}”: ${sub.title}`)
               );
               break;
             }
             case 'delete_sub_item': {
-              const goal = next.goals.find((g) => g.id === rawOp.goalId);
+              const goal = findByIdOrTitle(next.goals, { id: rawOp.goalId, targetTitle: rawOp.goalTitle });
               const sub = (goal?.subItems || []).find((x) => x.id === rawOp.id);
               if (!goal || !sub) return;
-              goal.subItems = goal.subItems.filter((x) => x.id !== rawOp.id);
+              goal.subItems = goal.subItems.filter((x) => x.id !== sub.id);
               applied.push(
                 t(`حذف زیرمجموعه «${goal.title}»: ${sub.title}`, `Removed sub-item from “${goal.title}”: ${sub.title}`)
               );
@@ -13081,28 +13524,33 @@ function SetlifestCore() {
               break;
             }
             case 'update_good_habit': {
-              const habit = next.goodHabits.find((h) => h.id === rawOp.id);
+              const habit = findByIdOrTitle(next.goodHabits, rawOp, ['name', 'title']);
               if (!habit) return;
               const name = cleanStr(rawOp.name || rawOp.title);
               if (name) habit.name = name;
               if (['normal', 'morning', 'night'].includes(rawOp.category))
                 habit.category = rawOp.category;
+              if (HABIT_ICONS.some((h) => h.key === rawOp.icon))
+                habit.icon = rawOp.icon;
               applied.push(t(`ویرایش عادت خوب: ${habit.name}`, `Updated good habit: ${habit.name}`));
               break;
             }
             case 'delete_good_habit': {
-              const habit = next.goodHabits.find((h) => h.id === rawOp.id);
+              const habit = findByIdOrTitle(next.goodHabits, rawOp, ['name', 'title']);
               if (!habit) return;
-              next.goodHabits = next.goodHabits.filter((h) => h.id !== rawOp.id);
+              next.goodHabits = next.goodHabits.filter((h) => h.id !== habit.id);
               applied.push(t(`حذف عادت خوب: ${habit.name}`, `Removed good habit: ${habit.name}`));
               break;
             }
-            case 'set_good_habit_today': {
-              const idx = next.goodHabits.findIndex((h) => h.id === rawOp.id);
+            case 'set_good_habit_today':
+            case 'set_good_habit_log': {
+              const found = findByIdOrTitle(next.goodHabits, rawOp, ['name', 'title']);
+              const idx = found ? next.goodHabits.indexOf(found) : -1;
               if (idx === -1 || typeof rawOp.done !== 'boolean') return;
               const habit = { ...next.goodHabits[idx], logs: { ...(next.goodHabits[idx].logs || {}) } };
-              if (rawOp.done) habit.logs[todayKey] = true;
-              else delete habit.logs[todayKey];
+              const logDate = isDateKey(rawOp.date) ? rawOp.date : todayKey;
+              if (rawOp.done) habit.logs[logDate] = true;
+              else delete habit.logs[logDate];
               next.goodHabits[idx] = habit;
               applied.push(
                 t(
@@ -13128,30 +13576,40 @@ function SetlifestCore() {
               break;
             }
             case 'update_bad_habit': {
-              const habit = next.badHabits.find((h) => h.id === rawOp.id);
+              const habit = findByIdOrTitle(next.badHabits, rawOp, ['name', 'title']);
               if (!habit) return;
               const name = cleanStr(rawOp.name || rawOp.title);
               if (name) habit.name = name;
+              if (HABIT_ICONS.some((h) => h.key === rawOp.icon))
+                habit.icon = rawOp.icon;
+              if (Array.isArray(rawOp.triggers))
+                habit.triggers = rawOp.triggers
+                  .filter((x) => typeof x === 'string' && x.trim())
+                  .slice(0, 50)
+                  .map((x) => x.trim().slice(0, 200));
               applied.push(t(`ویرایش عادت بد: ${habit.name}`, `Updated bad habit: ${habit.name}`));
               break;
             }
             case 'delete_bad_habit': {
-              const habit = next.badHabits.find((h) => h.id === rawOp.id);
+              const habit = findByIdOrTitle(next.badHabits, rawOp, ['name', 'title']);
               if (!habit) return;
-              next.badHabits = next.badHabits.filter((h) => h.id !== rawOp.id);
+              next.badHabits = next.badHabits.filter((h) => h.id !== habit.id);
               applied.push(t(`حذف عادت بد: ${habit.name}`, `Removed bad habit: ${habit.name}`));
               break;
             }
-            case 'set_bad_habit_today': {
-              const idx = next.badHabits.findIndex((h) => h.id === rawOp.id);
+            case 'set_bad_habit_today':
+            case 'set_bad_habit_log': {
+              const found = findByIdOrTitle(next.badHabits, rawOp, ['name', 'title']);
+              const idx = found ? next.badHabits.indexOf(found) : -1;
               if (
                 idx === -1 ||
                 !['clean', 'slip', null].includes(rawOp.status)
               )
                 return;
               const habit = { ...next.badHabits[idx], logs: { ...(next.badHabits[idx].logs || {}) } };
-              if (rawOp.status) habit.logs[todayKey] = rawOp.status;
-              else delete habit.logs[todayKey];
+              const logDate = isDateKey(rawOp.date) ? rawOp.date : todayKey;
+              if (rawOp.status) habit.logs[logDate] = rawOp.status;
+              else delete habit.logs[logDate];
               next.badHabits[idx] = habit;
               applied.push(
                 t(
@@ -13495,7 +13953,10 @@ function SetlifestCore() {
             case 'update_roadmap_box': {
               const existing =
                 op === 'update_roadmap_box'
-                  ? next.roadmaps.find((x) => x.id === rawOp.id)
+                  ? findByIdOrTitle(next.roadmaps, {
+                      ...rawOp,
+                      targetTitle: rawOp.targetTitle || rawOp.from
+                    })
                   : null;
               if (op === 'update_roadmap_box' && !existing) return;
               const title = cleanStr(rawOp.title, 200) || existing?.title || '';
@@ -13541,9 +14002,9 @@ function SetlifestCore() {
               break;
             }
             case 'delete_roadmap_box': {
-              const box = next.roadmaps.find((x) => x.id === rawOp.id);
+              const box = findByIdOrTitle(next.roadmaps, rawOp);
               if (!box) return;
-              next.roadmaps = next.roadmaps.filter((x) => x.id !== rawOp.id);
+              next.roadmaps = next.roadmaps.filter((x) => x.id !== box.id);
               applied.push(
                 t(`حذف نقشه راه: ${box.title}`, `Removed roadmap: ${box.title}`)
               );
@@ -14058,6 +14519,406 @@ function SetlifestCore() {
               );
               break;
             }
+            case 'add_course_chapter':
+            case 'update_course_chapter':
+            case 'delete_course_chapter':
+            case 'add_course_part':
+            case 'update_course_part':
+            case 'delete_course_part':
+            case 'add_course_link':
+            case 'delete_course_link': {
+              const course = findByIdOrTitle(next.library.courses, {
+                id: rawOp.courseId || rawOp.id,
+                targetTitle: rawOp.courseTitle
+              });
+              if (!course) return;
+              course.chapters = [...(course.chapters || [])];
+              const syncCourse = () => {
+                const all = course.chapters.flatMap((ch) => ch.parts || []);
+                course.parts = all.length || undefined;
+                if (all.length && all.every((x) => x.done)) {
+                  course.status = 'ended';
+                  course.done = true;
+                } else if (course.status === 'ended') {
+                  course.status = 'in_progress';
+                  course.done = false;
+                }
+              };
+              if (op === 'add_course_chapter') {
+                course.chapters.push({
+                  id: newId('ch', i),
+                  title: cleanStr(rawOp.title, 200),
+                  parts: (Array.isArray(rawOp.parts) ? rawOp.parts : [])
+                    .slice(0, 500)
+                    .map((part, pi) => ({
+                      id: newId('part', pi),
+                      title: cleanStr(
+                        typeof part === 'string' ? part : part?.title,
+                        300
+                      ),
+                      done: Boolean(part?.done)
+                    }))
+                });
+              } else if (op === 'add_course_link') {
+                const url = cleanStr(rawOp.url || rawOp.link, 2000);
+                if (!url) return;
+                course.links = [
+                  ...(course.links || []),
+                  { id: newId('link', i), url }
+                ].slice(0, 20);
+                course.link = course.links[0]?.url;
+              } else if (op === 'delete_course_link') {
+                const before = (course.links || []).length;
+                course.links = (course.links || []).filter(
+                  (l) => l.id !== rawOp.linkId && l.url !== (rawOp.url || rawOp.link)
+                );
+                if (course.links.length === before) return;
+                course.link = course.links[0]?.url;
+              } else {
+                const chapter =
+                  findByIdOrTitle(course.chapters, {
+                    id: rawOp.chapterId,
+                    targetTitle: rawOp.chapterTitle
+                  }) || course.chapters[0];
+                if (!chapter && op !== 'add_course_part') return;
+                if (op === 'add_course_part') {
+                  const title = cleanStr(rawOp.title, 300);
+                  const target =
+                    chapter ||
+                    { id: newId('ch', i), title: '', parts: [] };
+                  if (!chapter) course.chapters.push(target);
+                  target.parts = [
+                    ...(target.parts || []),
+                    {
+                      id: newId('part', i),
+                      title,
+                      done: Boolean(rawOp.done),
+                      watchedDate: rawOp.done
+                        ? isDateKey(rawOp.watchedDate)
+                          ? rawOp.watchedDate
+                          : getTodayKey()
+                        : undefined
+                    }
+                  ];
+                } else if (op === 'update_course_chapter') {
+                  if (typeof rawOp.title === 'string')
+                    chapter.title = rawOp.title.trim().slice(0, 200);
+                } else if (op === 'delete_course_chapter') {
+                  course.chapters = course.chapters.filter(
+                    (ch) => ch.id !== chapter.id
+                  );
+                } else {
+                  let partChapter = null;
+                  let part = null;
+                  for (const ch of course.chapters) {
+                    part = findByIdOrTitle(ch.parts || [], {
+                      id: rawOp.partId,
+                      targetTitle: rawOp.partTitle,
+                      title: rawOp.title
+                    });
+                    if (part) { partChapter = ch; break; }
+                  }
+                  if (!part) return;
+                  if (op === 'delete_course_part') {
+                    partChapter.parts = partChapter.parts.filter(
+                      (x) => x.id !== part.id
+                    );
+                  } else {
+                    if (cleanStr(rawOp.newTitle))
+                      part.title = cleanStr(rawOp.newTitle, 300);
+                    if (typeof rawOp.done === 'boolean') {
+                      part.done = rawOp.done;
+                      part.watchedDate = part.done
+                        ? isDateKey(rawOp.watchedDate)
+                          ? rawOp.watchedDate
+                          : part.watchedDate || getTodayKey()
+                        : undefined;
+                    }
+                    if (isDateKey(rawOp.watchedDate))
+                      part.watchedDate = rawOp.watchedDate;
+                    if (typeof rawOp.timeTag === 'string')
+                      part.timeTag = rawOp.timeTag.slice(0, 40) || undefined;
+                  }
+                }
+              }
+              syncCourse();
+              applied.push(
+                t(
+                  `دوره «${course.title}» تغییر کرد`,
+                  `Course “${course.title}” updated`
+                )
+              );
+              break;
+            }
+            case 'reorder_items': {
+              // Any ordered list in the app: library category, tasks,
+              // goals, habits, roadmap boxes/nodes, sub-items.
+              const listName = String(
+                rawOp.list || rawOp.category || rawOp.section || ''
+              ).trim();
+              let list = null;
+              if (LIBRARY_KEYS.includes(listName))
+                list = next.library[listName];
+              else if (listName === 'tasks') list = next.tasks;
+              else if (listName === 'goals') list = next.goals;
+              else if (listName === 'goodHabits') list = next.goodHabits;
+              else if (listName === 'badHabits') list = next.badHabits;
+              else if (listName === 'roadmaps') list = next.roadmaps;
+              else if (listName === 'roadmapNodes') {
+                const box = findRoadmapBox(rawOp);
+                list = box?.workspace.nodes;
+              } else if (listName === 'subItems') {
+                const goal = findByIdOrTitle(next.goals, {
+                  id: rawOp.goalId,
+                  targetTitle: rawOp.goalTitle
+                });
+                list = goal?.subItems;
+              }
+              if (!list || !reorderList(list, rawOp)) return;
+              applied.push(t('ترتیب تغییر کرد', 'Order updated'));
+              break;
+            }
+            case 'set_dollar_balance': {
+              // The pencil correction next to Balance: set the shown
+              // balance (adjustment = wanted - recorded income/expense).
+              const wanted = Number(rawOp.balance ?? rawOp.amount);
+              if (!Number.isFinite(wanted)) return;
+              const recorded = (next.library.finance || [])
+                .filter((x) => x.currency === 'dollar')
+                .reduce(
+                  (sum, x) =>
+                    sum + (x.kind === 'income' ? 1 : -1) * (Number(x.amount) || 0),
+                  0
+                );
+              next.dollarBalanceAdjustment =
+                Math.round((wanted - recorded) * 100) / 100;
+              applied.push(
+                t('موجودی دلاری تنظیم شد', 'Dollar balance set')
+              );
+              break;
+            }
+            case 'update_withdrawal': {
+              const settings = ensureJournalSettings();
+              const entry = settings.withdrawals.find(
+                (x) => x.id === (rawOp.id || rawOp.withdrawalId)
+              );
+              if (!entry) return;
+              if (Number(rawOp.amount) > 0) entry.amount = Number(rawOp.amount);
+              if (isDateKey(rawOp.date)) entry.date = rawOp.date;
+              if (typeof rawOp.note === 'string')
+                entry.note = rawOp.note.slice(0, 500);
+              if (rawOp.accountId) entry.accountId = rawOp.accountId;
+              applied.push(t('برداشت ویرایش شد', 'Withdrawal updated'));
+              break;
+            }
+            case 'set_challenge_days': {
+              const challenge = findByIdOrTitle(next.library.challenges, {
+                id: rawOp.challengeId || rawOp.id,
+                targetTitle: rawOp.challengeTitle || rawOp.title
+              });
+              if (!challenge) return;
+              const total = challenge.days || challenge.dayChecks?.length || 0;
+              if (!total) return;
+              const checks = Array.from({ length: total }, (_, di) =>
+                Boolean(challenge.dayChecks?.[di])
+              );
+              if (Array.isArray(rawOp.dayChecks)) {
+                rawOp.dayChecks.slice(0, total).forEach((v, di) => {
+                  checks[di] = Boolean(v);
+                });
+              } else if (Number.isFinite(Number(rawOp.doneCount))) {
+                const count = clampNum(rawOp.doneCount, 0, total);
+                checks.forEach((_, di) => { checks[di] = di < count; });
+              } else if (typeof rawOp.done === 'boolean') {
+                checks.fill(rawOp.done);
+              } else return;
+              challenge.dayChecks = checks;
+              applied.push(
+                t(
+                  `روزهای چلنج «${challenge.title}» تنظیم شد`,
+                  `Challenge “${challenge.title}” days updated`
+                )
+              );
+              break;
+            }
+            case 'set_calculator': {
+              if (rawOp.clearHistory === true || rawOp.action === 'clearHistory')
+                writeSide('setlifest_calculator_history_v1', []);
+              if (rawOp.clearMemory === true || rawOp.action === 'clearMemory')
+                writeSide('setlifest_calculator_memory_v1', 0);
+              if (Number.isFinite(Number(rawOp.memory)) && rawOp.memory !== undefined)
+                writeSide('setlifest_calculator_memory_v1', Number(rawOp.memory));
+              if (!Object.keys(sideWrites).length) return;
+              applied.push(t('ماشین حساب تنظیم شد', 'Calculator updated'));
+              break;
+            }
+            case 'set_trade_session': {
+              // زمان ترید settings: which sessions show, their colours
+              // and custom start/end times.
+              const sessionIds = ['london-close', 'newyork', 'london', 'asia'];
+              let changed = false;
+              if (Array.isArray(rawOp.selected)) {
+                const selected = sessionIds.filter((id) =>
+                  rawOp.selected.includes(id)
+                );
+                if (selected.length) {
+                  writeSide('setlifest_trade_my_sessions_v1', selected);
+                  changed = true;
+                }
+              }
+              const sessionId = rawOp.sessionId || rawOp.session;
+              if (sessionIds.includes(sessionId)) {
+                const color = cleanColor(rawOp.color || rawOp.colour);
+                if (color) {
+                  const colors = {
+                    ...(readSide('setlifest_trade_session_colors_v1', {}) || {}),
+                    [sessionId]: color
+                  };
+                  writeSide('setlifest_trade_session_colors_v1', colors);
+                  changed = true;
+                }
+                const parseTime = (v) => {
+                  const m = String(v || '').match(/^(\d{1,2}):(\d{2})$/);
+                  if (!m) return null;
+                  const mins = Number(m[1]) * 60 + Number(m[2]);
+                  return mins >= 0 && mins <= 1440 ? mins : null;
+                };
+                const startMin = parseTime(rawOp.start);
+                const endMin = parseTime(rawOp.end);
+                if (startMin !== null && endMin !== null && startMin !== endMin) {
+                  const times = {
+                    ...(readSide('setlifest_trade_session_times_v1', {}) || {}),
+                    [sessionId]: { startMin, endMin: endMin === 0 ? 1440 : endMin }
+                  };
+                  writeSide('setlifest_trade_session_times_v1', times);
+                  changed = true;
+                }
+                if (rawOp.resetTime === true) {
+                  const times = {
+                    ...(readSide('setlifest_trade_session_times_v1', {}) || {})
+                  };
+                  delete times[sessionId];
+                  writeSide('setlifest_trade_session_times_v1', times);
+                  changed = true;
+                }
+              }
+              if (!changed) return;
+              applied.push(t('تنظیمات زمان ترید تغییر کرد', 'Trade time settings updated'));
+              break;
+            }
+            case 'set_news_filters': {
+              const current = readSide('setlifest_forex_news_filters_v1', null) || {
+                period: 'daily',
+                selectedDay: null,
+                currencies: [],
+                impacts: []
+              };
+              const nextFilters = { ...current };
+              if (['daily', 'weekly'].includes(rawOp.period))
+                nextFilters.period = rawOp.period;
+              if (rawOp.selectedDay === null || isDateKey(rawOp.selectedDay))
+                nextFilters.selectedDay = rawOp.selectedDay;
+              if (Array.isArray(rawOp.currencies))
+                nextFilters.currencies = rawOp.currencies
+                  .filter((c) => typeof c === 'string' && /^[A-Z]{3}$/.test(c))
+                  .slice(0, 20);
+              if (Array.isArray(rawOp.impacts))
+                nextFilters.impacts = ['high', 'medium', 'low'].filter((x) =>
+                  rawOp.impacts.includes(x)
+                );
+              writeSide('setlifest_forex_news_filters_v1', nextFilters);
+              applied.push(t('فیلتر خبر تنظیم شد', 'News filters updated'));
+              break;
+            }
+            case 'rename_period':
+            case 'switch_period': {
+              const ps = normalizePeriods(next.periods);
+              const target =
+                ps.list.find((x) => x.id === (rawOp.id || rawOp.periodId)) ||
+                ps.list.find(
+                  (x) =>
+                    String(x.label || '').trim().toLowerCase() ===
+                    String(rawOp.label || rawOp.title || '').trim().toLowerCase()
+                );
+              if (!target) return;
+              if (op === 'rename_period') {
+                const label = cleanStr(rawOp.newLabel || rawOp.newTitle, 80);
+                if (!label) return;
+                next.periods = {
+                  ...ps,
+                  list: ps.list.map((x) =>
+                    x.id === target.id ? { ...x, label } : x
+                  )
+                };
+                applied.push(t('نام سال تغییر کرد', 'Year name updated'));
+              } else {
+                if (ps.activeId === target.id) return;
+                // Mirror of the settings year switch: save current
+                // content into the active year, load the target's.
+                const pick = (d) => ({
+                  goodHabits: d.goodHabits,
+                  badHabits: d.badHabits,
+                  goals: d.goals,
+                  tasks: d.tasks,
+                  weekTimes: d.weekTimes || {},
+                  library: normalizeLibrary(d.library),
+                  calendarNotes: normalizeCalendarNotes(d.calendarNotes),
+                  financeCategories:
+                    d.financeCategories || defaultFinanceCategories(),
+                  financeSavings: d.financeSavings || [],
+                  financeGoals: d.financeGoals || [],
+                  dollarBalanceAdjustment:
+                    Number(d.dollarBalanceAdjustment) || 0,
+                  tradeJournal: normalizeTradeJournal(d.tradeJournal),
+                  roadmaps: d.roadmaps || [],
+                  roadmap: d.roadmap || [],
+                  roadmapWorkspace:
+                    d.roadmapWorkspace || emptyRoadmapWorkspace()
+                });
+                const saved = target.saved || {};
+                Object.assign(next, {
+                  goodHabits: saved.goodHabits || [],
+                  badHabits: saved.badHabits || [],
+                  goals: saved.goals || [],
+                  tasks: saved.tasks || [],
+                  weekTimes: saved.weekTimes || {},
+                  ...(saved.library
+                    ? {
+                        library: normalizeLibrary(saved.library),
+                        calendarNotes: normalizeCalendarNotes(saved.calendarNotes),
+                        financeCategories:
+                          saved.financeCategories || defaultFinanceCategories(),
+                        financeSavings: saved.financeSavings || [],
+                        financeGoals: saved.financeGoals || [],
+                        dollarBalanceAdjustment:
+                          Number(saved.dollarBalanceAdjustment) || 0,
+                        tradeJournal: normalizeTradeJournal(saved.tradeJournal),
+                        roadmaps: saved.roadmaps || [],
+                        roadmap: saved.roadmap || [],
+                        roadmapWorkspace:
+                          saved.roadmapWorkspace || emptyRoadmapWorkspace()
+                      }
+                    : {})
+                });
+                next.periods = {
+                  activeId: target.id,
+                  list: ps.list.map((x) =>
+                    x.id === ps.activeId
+                      ? { ...x, saved: pick(prev) }
+                      : x.id === target.id
+                      ? { ...x, saved: null }
+                      : x
+                  )
+                };
+                applied.push(t('سال عوض شد', 'Year switched'));
+              }
+              break;
+            }
+            case 'remove_avatar': {
+              next.profile = { ...(next.profile || {}), avatar: '' };
+              applied.push(t('عکس پروفایل حذف شد', 'Profile photo removed'));
+              break;
+            }
             case 'navigate': {
               const section = cleanStr(rawOp.section, 40);
               if (!section) return;
@@ -14074,7 +14935,7 @@ function SetlifestCore() {
       }
     );
     Object.assign(next, roadmapDataFields(next.roadmaps));
-    const storageWrites = {};
+    const storageWrites = { ...sideWrites };
     if (journalSettings) {
       storageWrites[JOURNAL_SETTINGS_KEY] = JSON.stringify(journalSettings);
     }
@@ -14345,7 +15206,7 @@ function SetlifestCore() {
                   : ' because "operations" was empty, even though the user asked for a change and/or your reply claimed it was done') +
                 '. The user asked: «' +
                 text.slice(0, 500) +
-                '». Reply again with the SAME reply text AND a non-empty "operations" array that actually performs it, using exactly the supported shapes from the system prompt, one operation per item. Remember: a roadmap box is {"op":"add_roadmap_box","title":"..."} (three boxes = three such operations); renaming an اهداف section is {"op":"rename_goal_category","category":"growth|finance|career","title":"..."}.' +
+                '». Reply again with the SAME reply text AND a non-empty "operations" array that actually performs it, using exactly the supported shapes from the system prompt, one operation per item. Remember: a roadmap box is {"op":"add_roadmap_box","title":"..."} (three boxes = three such operations); renaming an اهداف section is {"op":"rename_goal_category","category":"growth|finance|career","title":"..."}; centring roadmap text is {"op":"update_roadmap_item","targetTitle":"Trade","textAlign":"center","verticalAlign":"center"}. You can do every in-app capability — never refuse layout/design/data changes.' +
                 (partlyApplied
                   ? ' These changes already applied, do NOT repeat them: ' +
                     JSON.stringify(result.applied).slice(0, 800) +
@@ -15132,20 +15993,21 @@ function SetlifestCore() {
               </div>
             </div>
 
-            <div className="grid grid-cols-10 gap-1.5">
+            <div className="grid grid-cols-7 gap-2">
               {heatmapDays.map((d) => {
                 const done = selectedGoodHabit.logs?.[d.key] === true;
+                const isToday = d.key === todayKey;
                 return (
                   <button
                     key={d.key}
                     type="button"
                     title={d.key}
                     onClick={() => toggleGoodHabitDay(selectedGoodHabit.id, d.key)}
-                    className={`aspect-square rounded-lg border transition flex items-center justify-center text-[10px] font-bold ${
+                    className={`w-full min-w-0 min-h-0 aspect-square rounded-xl border transition flex items-center justify-center text-xs font-bold tabular-nums active:scale-95 ${
                       done
                         ? `${theme.accentBg} border-white/20 text-white`
-                        : 'bg-[#161B26] border-white/[0.05] text-white/30 hover:border-white/20'
-                    }`}
+                        : 'bg-[#161B26] border-white/[0.06] text-white/35 hover:border-white/25'
+                    } ${isToday ? 'ring-2 ring-white/70 ring-offset-2 ring-offset-black' : ''}`}
                   >
                     {d.dayNum}
                   </button>
@@ -15225,7 +16087,6 @@ function SetlifestCore() {
         {/* Weekly Consistency Chart ABOVE Habit Boxes */}
         <WeeklyConsistencyChart
           title={t('نمودار ثبات هفتگی', 'Weekly Consistency')}
-          subtitle={t('شنبه تا جمعه', 'Saturday to Friday')}
           data={goodWeeklyChartData}
           accentHex={currentTheme.hex}
           isEn={isEn}
@@ -15545,20 +16406,21 @@ function SetlifestCore() {
               </div>
             </div>
 
-            <div className="grid grid-cols-10 gap-1.5">
+            <div className="grid grid-cols-7 gap-2">
               {badHeatmapDays.map((d) => {
                 const status = selectedBadHabit.logs?.[d.key];
+                const isToday = d.key === todayKey;
                 return (
                   <div
                     key={d.key}
                     title={d.key}
-                    className={`aspect-square rounded-lg border flex items-center justify-center text-[10px] font-bold ${
+                    className={`w-full min-w-0 aspect-square rounded-xl border flex items-center justify-center text-xs font-bold tabular-nums ${
                       status === 'clean'
                         ? 'bg-emerald-600 border-emerald-400/30 text-white'
                         : status === 'slip'
                         ? 'bg-red-600 border-red-400/30 text-white'
-                        : 'bg-[#161B26] border-white/[0.05] text-white/30'
-                    }`}
+                        : 'bg-[#161B26] border-white/[0.06] text-white/35'
+                    } ${isToday ? 'ring-2 ring-white/70 ring-offset-2 ring-offset-black' : ''}`}
                   >
                     {d.dayNum}
                   </div>
@@ -15708,7 +16570,6 @@ function SetlifestCore() {
         {/* Weekly Consistency Chart ABOVE Bad Habit Boxes */}
         <WeeklyConsistencyChart
           title={t('نمودار ثبات پاکی هفتگی', 'Weekly Clean Consistency')}
-          subtitle={t('شنبه تا جمعه', 'Saturday to Friday')}
           data={badWeeklyChartData}
           accentHex="#10B981"
           isEn={isEn}
@@ -29571,7 +30432,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.3.5</span>
+        <span dir="ltr">1.3.8</span>
       </p>
     </div>
   );

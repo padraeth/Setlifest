@@ -268,6 +268,23 @@ export function roadmapNodeTitleFontSize(node) {
     );
   return node?.type === 'milestone' ? 16 : 15;
 }
+// Text placement inside the box (v1.3.8, AI-controllable): titles are
+// CENTRED in the box by default — the user complained the «Trade» text
+// sat beside the box instead of in its middle. `textAlign` is
+// center|left|right|start; `verticalAlign` (top|center|bottom) places
+// the whole content block inside a taller box.
+export const ROADMAP_TEXT_ALIGNS = ['center', 'left', 'right', 'start'];
+export const ROADMAP_VERTICAL_ALIGNS = ['top', 'center', 'bottom'];
+export function roadmapNodeTextAlign(node) {
+  return ROADMAP_TEXT_ALIGNS.includes(node?.textAlign)
+    ? node.textAlign
+    : 'center';
+}
+export function roadmapNodeVerticalAlign(node) {
+  return ROADMAP_VERTICAL_ALIGNS.includes(node?.verticalAlign)
+    ? node.verticalAlign
+    : 'top';
+}
 // A habit node can link any number of the app's habits. `habitIds` is
 // the list; the legacy single `habitId` is migrated into it and kept
 // in sync (first entry) for older backups.
@@ -369,6 +386,8 @@ function normalizeNode(raw, index) {
             ROADMAP_TITLE_FONT_MAX
           )
         : 0,
+    textAlign: roadmapNodeTextAlign(raw),
+    verticalAlign: roadmapNodeVerticalAlign(raw),
     // Habit nodes link to real habits from the app's habits section —
     // any number of them; habitId mirrors the first for old backups.
     habitIds: roadmapNodeHabitIds(raw),
