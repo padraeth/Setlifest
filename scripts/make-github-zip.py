@@ -50,13 +50,10 @@ TAILWIND_VITE_VERSION = "^4.1.13"
 CAPACITOR_VERSION = "^9.2.0"
 
 STANDALONE_MAIN_TSX = """\
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./theme.css";
-
-const queryClient = new QueryClient();
 
 const rootEl = document.querySelector<HTMLElement>("[data-setlifest-root]");
 if (!rootEl) {
@@ -65,9 +62,7 @@ if (!rootEl) {
 
 createRoot(rootEl).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <App />
-    </QueryClientProvider>
+    <App />
   </StrictMode>,
 );
 
@@ -644,6 +639,9 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     chunkSizeWarningLimit: 2500,
+    target: "es2022",
+    modulePreload: { polyfill: false },
+    reportCompressedSize: false,
   },
   server: {
     port: 5173,
@@ -1382,6 +1380,37 @@ def main() -> int:
                 raise SystemExit(
                     f"permanent-password verifier leaked into export: {rel}"
                 )
+
+    # Proven workflow guard: signing MUST decode the committed
+    # keystore.b64 to android/keystore.jks. A keystore-secret
+    # variant overwrote keystore.b64 and broke CI signing (v1.5.7);
+    # never let it into the ZIP again.
+    android_yml = files[".github/workflows/android.yml"].decode("utf-8")
+    for needle in (
+        "base64 -d keystore.b64 > android/keystore.jks",
+        "KEYSTORE_PATH: ${{ github.workspace }}/android/keystore.jks",
+        "oven-sh/setup-bun",
+        "bun install --no-cache",
+        "bunx cap sync android",
+        "contents: write",
+    ):
+        if needle not in android_yml:
+            raise SystemExit(f"android.yml missing proven line: {needle}")
+    forbidden_workflow = (b"KEYSTORE_" + b"B64", b"RUNNER_TEMP/" + b"keystore")
+    for rel, payload in files.items():
+        if rel == "scripts/make-github-zip.py":
+            continue
+        if any(marker in payload for marker in forbidden_workflow):
+            raise SystemExit(f"forbidden keystore-secret workflow variant in export: {rel}")
+    pages_yml = files[".github/workflows/pages.yml"].decode("utf-8")
+    for needle in (
+        'cron: "17 */4 * * *"',
+        "bun run fetch-data",
+        "cp client/dist/index.html client/dist/404.html",
+        "path: client/dist",
+    ):
+        if needle not in pages_yml:
+            raise SystemExit(f"pages.yml missing proven line: {needle}")
 
     now = datetime.now()
     date_time = (now.year, now.month, now.day, now.hour, now.minute, now.second)

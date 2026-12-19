@@ -28,7 +28,10 @@ public class MainActivity extends BridgeActivity {
         // update the launcher may still hold views built against the
         // old APK ("Can't load widget"); opening the app once heals
         // them in place.
-        WidgetData.refreshAll(this);
+        // Widget refresh is deferred past the first frame so a
+        // widget tap / cold start paints the app immediately.
+        new android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed(() -> WidgetData.refreshAll(this), 900);
         applySystemBarInsets();
         handleIntent(getIntent());
         // Native alarms ring through a full-screen notification;
@@ -45,12 +48,19 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private long lastWidgetRefreshAt = 0;
+
     @Override
     public void onResume() {
         super.onResume();
-        // Re-arm the widgets' minute chain and redraw them with the
-        // current device time every time the app comes forward.
-        WidgetData.refreshAll(this);
+        // Re-arm the widgets' minute chain when the app comes
+        // forward, but throttled and deferred: redrawing every
+        // widget on every resume made warm opens feel slow.
+        long now = System.currentTimeMillis();
+        if (now - lastWidgetRefreshAt < 60000) return;
+        lastWidgetRefreshAt = now;
+        new android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed(() -> WidgetData.refreshAll(this), 900);
     }
 
     /**

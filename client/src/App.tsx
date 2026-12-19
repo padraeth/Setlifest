@@ -187,7 +187,11 @@ const CalculatorBox = lazy(() => import('./CalculatorBox'));
 // the original square file and a 1024px dark app-icon version sit
 // beside it in client/src/assets for the Android/GitHub packaging.
 import setlifestLogo from './assets/setlifest-logo.png';
-import { installStorageMirror, restoreStorageMirror } from './storageMirror';
+import {
+  installStorageMirror,
+  restoreStorageMirror,
+  storageMirrorFastPath
+} from './storageMirror';
 import { normalizeTradeJournal } from './TradeData';
 import {
   TELEGRAM_SETTINGS_KEY,
@@ -215,7 +219,7 @@ installStorageMirror();
 function SectionLoading() {
   return (
     <div className="flex items-center justify-center py-16">
-      <img
+      <img decoding="async"
         src={setlifestLogo}
         alt=""
         className="w-16 h-auto animate-pulse"
@@ -231,16 +235,31 @@ let sectionsPrefetched = false;
 function prefetchSections() {
   if (sectionsPrefetched) return;
   sectionsPrefetched = true;
-  const load = () => {
-    import('./TradeSection').catch(() => undefined);
-    import('./RoadmapWorkspace').catch(() => undefined);
-    import('./PersianCalendar').catch(() => undefined);
-    import('./CalculatorBox').catch(() => undefined);
+  const chunks = [
+    () => import('./TradeSection'),
+    () => import('./RoadmapWorkspace'),
+    () => import('./PersianCalendar'),
+    () => import('./CalculatorBox')
+  ];
+  // One chunk per idle slice, well after first paint, so prefetch
+  // parsing never competes with opening or the first taps.
+  const loadNext = () => {
+    const next = chunks.shift();
+    if (!next) return;
+    next()
+      .catch(() => undefined)
+      .finally(() => {
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(loadNext, { timeout: 8000 });
+        } else {
+          window.setTimeout(loadNext, 1500);
+        }
+      });
   };
   if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(load, { timeout: 4000 });
+    window.requestIdleCallback(loadNext, { timeout: 8000 });
   } else {
-    window.setTimeout(load, 2500);
+    window.setTimeout(loadNext, 4000);
   }
 }
 
@@ -5880,9 +5899,16 @@ function SetlifestCore() {
       ? Math.max(0, (timerState.pomoEndAt - timerNow) / 1000)
       : timerState.pomoRemainingSec;
 
-  // Persist to localStorage safely
+  // Persist to localStorage safely. The first run is the initial
+  // load — re-stringifying the whole state (photos included) and
+  // rewriting it on every open was pure startup cost.
+  const dataPersistReadyRef = useRef(false);
   useEffect(() => {
     dataRef.current = data;
+    if (!dataPersistReadyRef.current) {
+      dataPersistReadyRef.current = true;
+      return;
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch (err) {
@@ -5924,7 +5950,13 @@ function SetlifestCore() {
   // as the app is open (and visible), wherever the user is — so on the
   // domain/app it is always current without any manual refresh.
   useEffect(() => {
-    refreshUsdRate(false);
+    // First rate fetch waits for an idle slice after first paint.
+    const idleId =
+      typeof window.requestIdleCallback === 'function'
+        ? window.requestIdleCallback(() => refreshUsdRate(false), {
+            timeout: 3000
+          })
+        : window.setTimeout(() => refreshUsdRate(false), 1200);
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === 'visible') refreshUsdRate(true);
     }, 60000);
@@ -5933,6 +5965,9 @@ function SetlifestCore() {
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      if (typeof window.cancelIdleCallback === 'function')
+        window.cancelIdleCallback(idleId);
+      window.clearTimeout(idleId);
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -6018,7 +6053,12 @@ function SetlifestCore() {
     });
   }, [aiMessages, activeAiChatId]);
 
+  const aiPersistReadyRef = useRef(false);
   useEffect(() => {
+    if (!aiPersistReadyRef.current) {
+      aiPersistReadyRef.current = true;
+      return;
+    }
     try {
       const chats = aiChats
         .map((c) =>
@@ -6038,7 +6078,12 @@ function SetlifestCore() {
   }, [aiChats, aiMessages, activeAiChatId]);
 
   // Persist the timer (own key; a running countdown keeps its end time)
+  const timerPersistReadyRef = useRef(false);
   useEffect(() => {
+    if (!timerPersistReadyRef.current) {
+      timerPersistReadyRef.current = true;
+      return;
+    }
     try {
       localStorage.setItem(TIMER_KEY, JSON.stringify(timerState));
     } catch (err) {
@@ -11730,7 +11775,12 @@ function SetlifestCore() {
       googleSession?.email &&
       googleSyncRef.current.checkedFor !== googleSession.email
     ) {
-      checkGoogleAutoSync().catch(() => {});
+      // Let the first paint and taps win; sync check follows shortly.
+      const timer = window.setTimeout(
+        () => checkGoogleAutoSync().catch(() => {}),
+        1500
+      );
+      return () => window.clearTimeout(timer);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [googleSession?.email, isUnlocked]);
@@ -12409,7 +12459,12 @@ function SetlifestCore() {
         d.roadmapWorkspace,
         d.roadmap,
         isEn
-      ).map(({ logo, ...rest }) => ({ ...rest, hasLogo: Boolean(logo) })),
+      ).map(({ logo, ...rest }) => ({
+        ...rest,
+        hasLogo: Boolean(logo),
+        // Derived only: ticked subtasks / done nodes; 0 if none.
+        progress: roadmapWorkspaceProgress(rest.workspace?.nodes)
+      })),
       tradeJournal: normalizeTradeJournal(d.tradeJournal).slice(-150).map(
         ({ image, images, voice, ...rest }) => ({
           ...rest,
@@ -12508,7 +12563,7 @@ function SetlifestCore() {
       `- {"op":"add_calendar_note","date":"YYYY-MM-DD","title":"..."} / {"op":"update_calendar_note","id":"...","date":"YYYY-MM-DD","title":"..."} / {"op":"delete_calendar_note","id":"..."} (notes pinned to calendar days; ids come from calendarNotes in the app data; dates are Gregorian YYYY-MM-DD)`,
       `- {"op":"add_trade_journal","symbol":"BTCUSDT","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"commission":0,"setup":"...","note":"..."} / {"op":"update_trade_journal","id":"...","symbol":"...","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"setup":"...","note":"..."} / {"op":"delete_trade_journal","id":"..."} (ترید journal trades; pnl is signed gross dollars before commission, commission is deducted to get the net result; ids come from tradeJournal in the app data; each trade can hold several chart photos, photoCount in the data says how many, photos are added by the user in the form)`,
       `- {"op":"delete_library_item","category":"...","id":"..."}`,
-      `- {"op":"add_roadmap_item","title":"...","roadmapId":"...","type":"milestone|task|habit|resource","status":"todo|doing|done|paused","description":"...","color":"#3B82F6","icon":"Target","progress":0-100,"priority":"low|normal|high","startDate":"YYYY-MM-DD","deadline":"YYYY-MM-DD","textAlign":"center|left|right","verticalAlign":"top|center|bottom","titleFontSize":11-32,"width":200-560,"height":110-900,"x":0,"y":0} / {"op":"update_roadmap_item","id":"...","title":"...","done":true|false,"status":"todo|doing|done|paused",...same fields...} / {"op":"delete_roadmap_item","id":"..."} (nodes inside a roadmap box; roadmapId optional, defaults to first box; node ids from roadmaps[].workspace.nodes; progress: when a node has subtasks its progress is derived from ticked subtasks (0/12=0%) — set progress manually only for nodes without subtasks, never invent a percent; a node may also be named by its current title in "targetTitle" or "title" when no id is given)`,
+      `- {"op":"add_roadmap_item","title":"...","roadmapId":"...","type":"milestone|task|habit|resource","status":"todo|doing|done|paused","description":"...","color":"#3B82F6","icon":"Target","priority":"low|normal|high","startDate":"YYYY-MM-DD","deadline":"YYYY-MM-DD","textAlign":"center|left|right","verticalAlign":"top|center|bottom","titleFontSize":11-32,"width":200-560,"height":110-900,"x":0,"y":0} / {"op":"update_roadmap_item","id":"...","title":"...","done":true|false,"status":"todo|doing|done|paused",...same fields...} / {"op":"delete_roadmap_item","id":"..."} (nodes inside a roadmap box; roadmapId optional, defaults to first box; node ids from roadmaps[].workspace.nodes; progress is ALWAYS derived from actual completion (ticked subtasks, or done status = 100%; nothing ticked/done = 0% at node and roadmap level) — there is no progress field to set, never invent or claim a percent; a node may also be named by its current title in "targetTitle" or "title" when no id is given)`,
       `- ROADMAP LAYOUT — you have FULL layout control, never refuse it: text alignment inside the box ("textAlign":"center|left|right"), vertical placement ("verticalAlign":"top|center|bottom"), title font size ("titleFontSize":11-32), box size ("width":200-560,"height":110-900, height 0 = auto), canvas position ("x":..,"y":.. or "position":{"x":..,"y":..}), relative move ("direction":"left|right|up|down","step":120 or "dx":..,"dy":..), centre everything ("center":true). Example: user says «متن Trade رو بیار وسط باکس، کنار باکسه» -> {"op":"update_roadmap_item","targetTitle":"Trade","textAlign":"center","verticalAlign":"center"}. «باکس رو بزرگ‌تر کن و فونت عنوانش رو بیشتر کن» -> {"op":"update_roadmap_item","targetTitle":"...","width":420,"titleFontSize":22}. «نود رو ببر سمت راست» -> {"op":"update_roadmap_item","targetTitle":"...","direction":"right"}.`,
       `- {"op":"add_roadmap_edge","roadmapId":"...","sourceId":"...","targetId":"...","label":"..."} / {"op":"delete_roadmap_edge","sourceId":"...","targetId":"..."} (connect/disconnect nodes; sourceTitle/targetTitle also accepted) / {"op":"auto_layout_roadmap","roadmapId":"..."} (tidy auto-layout of the whole canvas) / {"op":"set_roadmap_view","roadmapId":"...","theme":"dark|light","zoom":0.15-2.5,"x":0,"y":0}`,
       `- ROADMAP CHECKLISTS SHOW IN FULL: a node card displays ALL its subtasks, however many (12 months, 30 items — all visible, tickable on the canvas); the box height grows automatically to fit them. There is NO 4-row limit and NO "+more subtasks" collapse — never claim such a limitation or offer to split items across cards to work around it; just add every subtask to the one node the user asked for.`,
@@ -12788,9 +12843,9 @@ function SetlifestCore() {
         set('status', rawOp.status);
       if (typeof rawOp.done === 'boolean')
         set('status', rawOp.done ? 'done' : 'todo');
-      if (Number.isFinite(Number(rawOp.progress)) && rawOp.progress !== undefined)
-        set('progress', clampNum(rawOp.progress, 0, 100));
-      if (node.status === 'done' && rawOp.done === true) set('progress', 100);
+      // Progress is derived from ticked subtasks / done status
+      // only — an AI-supplied percent is ignored, never stored.
+      if (rawOp.done === true) set('progress', 100);
       if (typeof rawOp.showProgressBar === 'boolean')
         set('showProgressBar', rawOp.showProgressBar);
       if (['low', 'normal', 'high'].includes(rawOp.priority))
@@ -15993,7 +16048,7 @@ function SetlifestCore() {
         >
           <div className="flex flex-col items-center text-center mb-7">
             {/* The app logo: silver sparkle mark */}
-            <img
+            <img decoding="async"
               src={setlifestLogo}
               alt={t('لوگوی Setlifest', 'Setlifest logo')}
               className="w-36 h-auto mb-3"
@@ -16261,7 +16316,7 @@ function SetlifestCore() {
       >
         {/* App logo + Large Setlifest Title (No gray badge, no subtitle) */}
         <div className="flex items-center gap-2.5 min-w-0">
-          <img
+          <img decoding="async"
             src={setlifestLogo}
             alt={t('لوگوی Setlifest', 'Setlifest logo')}
             className="h-11 w-auto shrink-0"
@@ -21883,7 +21938,7 @@ function SetlifestCore() {
             <span className={fieldLabel}>{t('لوگو', 'Logo')}</span>
             <div className="flex items-center gap-3">
               {roadmapForm.logo ? (
-                <img
+                <img decoding="async"
                   src={roadmapForm.logo}
                   alt=""
                   className="w-14 h-14 rounded-2xl object-cover shrink-0 border border-white/[0.12]"
@@ -22126,7 +22181,7 @@ function SetlifestCore() {
                   >
                     <span className="flex items-center gap-3">
                       {item.logo ? (
-                        <img
+                        <img decoding="async"
                           src={item.logo}
                           alt=""
                           className="w-14 h-14 rounded-2xl object-cover shrink-0 border border-white/[0.12]"
@@ -22303,7 +22358,7 @@ function SetlifestCore() {
   // Small logo next to a course title (picked image or a placeholder cap)
   const renderCourseLogo = (item, sizeClass = 'w-11 h-11', iconClass = 'w-5 h-5') =>
     item.logo ? (
-      <img
+      <img decoding="async"
         src={item.logo}
         alt=""
         className={`${sizeClass} rounded-2xl object-cover shrink-0 border border-white/[0.12]`}
@@ -22482,7 +22537,7 @@ function SetlifestCore() {
             <span className={fieldLabel}>{t('لوگوی دوره', 'Course logo')}</span>
             <div className="flex items-center gap-3">
               {courseForm.logo ? (
-                <img
+                <img decoding="async"
                   src={courseForm.logo}
                   alt=""
                   className="w-14 h-14 rounded-2xl object-cover shrink-0 border border-white/[0.12]"
@@ -23501,7 +23556,7 @@ function SetlifestCore() {
             <span className={fieldLabel}>{t('عکس کتاب', 'Book cover')}</span>
             <div className="flex items-center gap-4">
               {bookForm.cover ? (
-                <img
+                <img decoding="async"
                   src={bookForm.cover}
                   alt=""
                   className="w-24 h-36 rounded-2xl object-cover shrink-0 border border-white/[0.12]"
@@ -23660,7 +23715,7 @@ function SetlifestCore() {
                 >
                   <div className="flex items-stretch gap-4">
                     {item.cover ? (
-                      <img
+                      <img decoding="async"
                         src={item.cover}
                         alt={item.title}
                         className="w-24 h-36 sm:w-28 sm:h-40 rounded-2xl object-cover shrink-0 border border-white/[0.12]"
@@ -24760,7 +24815,7 @@ function SetlifestCore() {
   // Small logo next to a challenge name (picked image or a trophy).
   const renderChallengeLogo = (item) =>
     item.logo ? (
-      <img
+      <img decoding="async"
         src={item.logo}
         alt=""
         className="w-11 h-11 rounded-2xl object-cover shrink-0 border border-white/[0.12]"
@@ -24842,7 +24897,7 @@ function SetlifestCore() {
             <span className={fieldLabel}>{t('لوگو', 'Logo')}</span>
             <div className="flex items-center gap-3">
               {challengeForm.logo ? (
-                <img
+                <img decoding="async"
                   src={challengeForm.logo}
                   alt=""
                   className="w-14 h-14 rounded-2xl object-cover shrink-0 border border-white/[0.12]"
@@ -25209,7 +25264,7 @@ function SetlifestCore() {
         >
           <div className="flex items-start gap-4">
             {item.logo ? (
-              <img
+              <img decoding="async"
                 src={item.logo}
                 alt=""
                 className="w-[72px] h-[72px] rounded-[22px] object-cover shrink-0 border border-white/[0.12]"
@@ -27641,7 +27696,7 @@ function SetlifestCore() {
             {hasCrypto ? (
               <div className="flex items-center gap-2 rounded-2xl border border-[#3B82F6]/40 bg-[#1D4ED8]/15 px-3 py-2.5">
                 {savingForm.cryptoLogo ? (
-                  <img
+                  <img decoding="async"
                     src={savingForm.cryptoLogo}
                     alt={t(
                       `لوگوی ${savingForm.cryptoName}`,
@@ -27797,7 +27852,7 @@ function SetlifestCore() {
                     </span>
                     <div className="flex items-center gap-3">
                       {savingForm.customCryptoLogo ? (
-                        <img
+                        <img decoding="async"
                           src={savingForm.customCryptoLogo}
                           alt={t('لوگوی ارز', 'Currency logo')}
                           className="w-14 h-14 rounded-full object-cover shrink-0 border border-white/[0.15]"
@@ -27951,7 +28006,7 @@ function SetlifestCore() {
         )}
       >
         {item.cryptoLogo ? (
-          <img
+          <img decoding="async"
             src={item.cryptoLogo}
             alt={t(
               `لوگوی ${cryptoLabel || 'ارز دیجیتال'}`,
@@ -28562,7 +28617,7 @@ function SetlifestCore() {
       <td className="min-w-0 px-1 py-2 text-[11px] leading-4 font-black text-white/85 [overflow-wrap:anywhere]">
         <span className="flex items-center gap-1.5 min-w-0">
           {row.logo && (
-            <img
+            <img decoding="async"
               src={row.logo}
               alt=""
               className="w-5 h-5 rounded-full object-cover shrink-0 border border-white/[0.15]"
@@ -28913,7 +28968,7 @@ function SetlifestCore() {
               <div key={row.key} className="space-y-1.5">
                 <div className="flex items-center gap-2 text-xs font-bold">
                   {row.logo && (
-                    <img
+                    <img decoding="async"
                       src={row.logo}
                       alt={t(`لوگوی ${row.label}`, `${row.label} logo`)}
                       className="w-7 h-7 rounded-full object-cover shrink-0 border border-white/[0.15]"
@@ -29370,7 +29425,7 @@ function SetlifestCore() {
                 <td className="px-1.5 py-2 text-[11px] font-bold text-white/60 break-words">
                   <span className="inline-flex items-center gap-1.5">
                     {item.cryptoLogo && (
-                      <img
+                      <img decoding="async"
                         src={item.cryptoLogo}
                         alt=""
                         className="w-5 h-5 rounded-full object-cover shrink-0"
@@ -31072,7 +31127,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.5.7</span>
+        <span dir="ltr">1.5.9</span>
       </p>
     </div>
   );
@@ -31084,7 +31139,7 @@ function SetlifestCore() {
         <div className="flex items-center gap-4">
           <div className="w-20 h-20 rounded-[22px] bg-[#161B26] border border-white/[0.12] overflow-hidden flex items-center justify-center shrink-0">
             {data.profile.avatar ? (
-              <img
+              <img decoding="async"
                 src={data.profile.avatar}
                 alt="Profile"
                 className="w-full h-full object-cover"
@@ -31914,7 +31969,7 @@ function SetlifestCore() {
                 >
                   <div className="flex items-center gap-3">
                     {account.picture ? (
-                      <img
+                      <img decoding="async"
                         src={account.picture}
                         alt=""
                         referrerPolicy="no-referrer"
@@ -32281,7 +32336,7 @@ function SetlifestCore() {
                         <div className="flex flex-wrap gap-2 mb-2">
                           {m.attachments.map((att) =>
                             att.kind === 'image' && att.dataUrl ? (
-                              <img
+                              <img decoding="async"
                                 key={att.id}
                                 src={att.dataUrl}
                                 alt={att.name}
@@ -32478,7 +32533,7 @@ function SetlifestCore() {
                       className="relative inline-flex items-center gap-1.5 ps-1.5 pe-2 py-1.5 rounded-2xl bg-[#161B26] border border-white/[0.12] text-[11px] font-bold text-white/85 max-w-full"
                     >
                       {att.kind === 'image' && att.dataUrl ? (
-                        <img
+                        <img decoding="async"
                           src={att.dataUrl}
                           alt={att.name}
                           className="w-9 h-9 object-cover rounded-xl shrink-0"
@@ -33550,7 +33605,12 @@ export function App() {
   // Restore the IndexedDB persistence mirror before the core reads its
   // state, so data localStorage lost (quota/eviction) is back in place
   // on open. IndexedDB is local and fast; the logo screen only flashes.
-  const [storageReady, setStorageReady] = useState(false);
+  // Fast path: storage was reconciled on a previous open and the
+  // main state is present — paint immediately and reconcile the
+  // mirror in the background (session writes are never rolled back).
+  const [storageReady, setStorageReady] = useState(() =>
+    storageMirrorFastPath(STORAGE_KEY)
+  );
   useEffect(() => {
     let cancelled = false;
     const timeout = window.setTimeout(() => {
@@ -33573,7 +33633,7 @@ export function App() {
   if (!storageReady) {
     return (
       <div className="min-h-screen bg-[#06080D] flex items-center justify-center">
-        <img src={setlifestLogo} alt="Setlifest" className="w-28 h-auto animate-pulse" />
+        <img decoding="async" src={setlifestLogo} alt="Setlifest" className="w-28 h-auto animate-pulse" />
       </div>
     );
   }

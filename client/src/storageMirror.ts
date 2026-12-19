@@ -25,6 +25,13 @@
 const DB_NAME = 'setlifest_storage_v1';
 const DB_STORE = 'kv';
 const KEY_PREFIX = 'setlifest_';
+// Set after a full mirror restore reconciled localStorage. While it
+// stands (and the main state is present), startup can paint at once
+// and reconcile in the background instead of reading every mirrored
+// record (photos included) before first paint. Cleared whenever a
+// localStorage write fails on quota — that is the one case where the
+// newest value may live only in the mirror.
+const MIRROR_OK_KEY = 'setlifest_mirror_ok_v1';
 
 type MirrorRecord = {
   key: string;
@@ -37,6 +44,9 @@ const pending = new Map<string, MirrorRecord>();
 let flushTimer: number | null = null;
 let writeChain: Promise<unknown> = Promise.resolve();
 let installed = false;
+// Keys written this session: a background restore must never roll
+// them back to the mirrored (older) value.
+const sessionDirty = new Set<string>();
 
 function isAppKey(key: unknown): key is string {
   return typeof key === 'string' && key.startsWith(KEY_PREFIX);
@@ -164,10 +174,12 @@ export function installStorageMirror() {
       return;
     }
     const text = String(value);
+    sessionDirty.add(key);
     overlay.set(key, text);
     try {
       rawSetItem.call(this, key, text);
     } catch {
+      try { rawRemoveItem.call(local, MIRROR_OK_KEY); } catch { /* ignore */ }
       // Quota: the mirror + overlay keep the newest value safe, so the
       // save still counts; free the refetchable caches and retry once.
       for (const cacheKey of [
@@ -195,6 +207,7 @@ export function installStorageMirror() {
   Storage.prototype.removeItem = function (key: string) {
     rawRemoveItem.call(this, key);
     if (this === local && isAppKey(key)) {
+      sessionDirty.add(key);
       overlay.delete(key);
       queueMirror(key, null);
     }
@@ -258,6 +271,7 @@ export async function restoreStorageMirror(): Promise<void> {
   const mirrored = new Set<string>();
   for (const record of records) {
     if (!record || !isAppKey(record.key)) continue;
+    if (sessionDirty.has(record.key)) continue;
     mirrored.add(record.key);
     if (record.value === null) {
       overlay.delete(record.key);
@@ -296,5 +310,24 @@ export async function restoreStorageMirror(): Promise<void> {
     }
     if (typeof value === 'string') queueMirror(key, value);
   }
-  await flushStorageMirror();
+  void flushStorageMirror();
+  try {
+    rawSetItem.call(window.localStorage, MIRROR_OK_KEY, '1');
+  } catch {
+    /* flag is an optimisation only */
+  }
+}
+
+// True when startup may paint immediately: a previous restore
+// reconciled storage and the main state is in localStorage. The
+// caller still runs restoreStorageMirror() in the background.
+export function storageMirrorFastPath(mainKey: string): boolean {
+  try {
+    return (
+      rawGetItem.call(window.localStorage, MIRROR_OK_KEY) === '1' &&
+      !!rawGetItem.call(window.localStorage, mainKey)
+    );
+  } catch {
+    return false;
+  }
 }

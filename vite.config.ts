@@ -17,6 +17,9 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     chunkSizeWarningLimit: 2500,
+    target: "es2022",
+    modulePreload: { polyfill: false },
+    reportCompressedSize: false,
   },
   server: {
     port: 5173,

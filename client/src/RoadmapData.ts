@@ -342,20 +342,23 @@ export function newRoadmapNodeId(prefix = 'node') {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-// Progress rule: a node WITH subtasks derives progress from them
-// (done/total — 0/12 is 0%); the manual slider value only applies
-// when the node has no subtasks.
+// Progress rule (node AND roadmap level): progress is derived
+// ONLY from actual completion — ticked subtasks (done/total,
+// 0/12 is 0%), or a done status on a node without subtasks
+// (100%). A stored, manual-slider or AI-invented percent never
+// counts: nothing ticked and nothing done is always 0%.
 export function roadmapNodeProgress(node) {
   const subs = Array.isArray(node?.subtasks) ? node.subtasks : [];
   if (subs.length > 0) {
     return Math.round((subs.filter((x) => x?.done).length / subs.length) * 100);
   }
-  const p = Number(node?.progress);
-  return Number.isFinite(p) ? clamp(Math.round(p), 0, 100) : 0;
+  return node?.status === 'done' ? 100 : 0;
 }
 
-// Overall roadmap progress is the average of node progress values
-// on its task and main-goal nodes.
+// Overall roadmap progress is the average of the DERIVED node
+// progress values on its task and main-goal nodes (habit and
+// resource nodes are not things you complete). No such nodes
+// means 0%.
 export function roadmapWorkspaceProgress(nodes) {
   const list = (Array.isArray(nodes) ? nodes : []).filter(
     (n) => n?.type === 'task' || n?.type === 'milestone'
@@ -384,14 +387,14 @@ function normalizeNode(raw, index) {
     icon: ROADMAP_NODE_ICON_NAMES.includes(raw.icon) ? raw.icon : meta.icon,
     color: isHexColor(raw.color) ? raw.color : meta.color,
     status: STATUS_IDS.includes(raw.status) ? raw.status : 'todo',
-    progress: (() => {
-      const subs = (Array.isArray(raw.subtasks) ? raw.subtasks : []).filter(
+    // Stored progress is migrated to the derived value on load:
+    // ticked subtasks, or 100 only when status is done.
+    progress: roadmapNodeProgress({
+      subtasks: (Array.isArray(raw.subtasks) ? raw.subtasks : []).filter(
         (x) => x && typeof x.title === 'string'
-      );
-      return subs.length > 0
-        ? Math.round((subs.filter((x) => x.done).length / subs.length) * 100)
-        : clamp(Math.round(Number(raw.progress) || 0), 0, 100);
-    })(),
+      ),
+      status: STATUS_IDS.includes(raw.status) ? raw.status : 'todo'
+    }),
     // The progress bar shows unless the user hid it for this node.
     showProgressBar: raw.showProgressBar !== false,
     subtasks: (Array.isArray(raw.subtasks) ? raw.subtasks : [])
