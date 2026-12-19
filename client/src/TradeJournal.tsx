@@ -1204,10 +1204,27 @@ export default function TradeJournal({
       moods: PSYCHOLOGY_MOODS.map((m) => ({ ...m }))
     });
     setTelegramSendingId(null);
+    const indexSuffix = result.indexError
+      ? t(
+          ` ولی ایندکس پین‌شده به‌روز نشد: ${result.indexError}`,
+          ` But the pinned index was not updated: ${result.indexError}`
+        )
+      : result.indexNote === 'created'
+        ? t(
+            ' پیام ایندکس بات ساخته و پین شد و لینک ترید به آن اضافه شد.',
+            ' The bot index message was created, pinned, and the trade link added to it.'
+          )
+        : result.indexNote === 'updated'
+          ? t(
+              ' لینک ترید به پیام پین‌شده اضافه شد.',
+              ' The trade link was added to the pinned message.'
+          )
+          : '';
     if (result.ok)
       showTelegramToast(
-        true,
-        t('✅ ترید در کانال تلگرام ارسال شد.', '✅ Trade sent to the Telegram channel.')
+        !result.indexError,
+        t('✅ ترید در کانال تلگرام ارسال شد.', '✅ Trade sent to the Telegram channel.') +
+          indexSuffix
       );
     else if (result.error?.startsWith('photo:'))
       showTelegramToast(
@@ -1215,7 +1232,7 @@ export default function TradeJournal({
         t(
           `متن ترید ارسال شد ولی عکس نرفت: ${result.error.slice(6).trim()}`,
           `Trade text sent, but the photo failed: ${result.error.slice(6).trim()}`
-        )
+        ) + indexSuffix
       );
     else
       showTelegramToast(

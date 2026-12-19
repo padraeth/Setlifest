@@ -5747,6 +5747,7 @@ function SetlifestCore() {
   const [goalMonth, setGoalMonth] = useState(null); // null | 1..12
   const [goalWeek, setGoalWeek] = useState(null); // null | 1..4
   const [showMonthGoals, setShowMonthGoals] = useState(false);
+  const [showGeneralGoals, setShowGeneralGoals] = useState(false); // اهداف کلی overlay from monthly month view
   const [taskWeekMonth, setTaskWeekMonth] = useState(
     () => loadTaskWeekSelection().month
   ); // selected week month 1..12 (remembered across visits)
@@ -18196,20 +18197,19 @@ function SetlifestCore() {
       );
     });
 
-  const renderMonthGoalsPanel = (month) => {
+  const renderCategoryGoalsPanel = (pool, categoryIdFor, emptyFa, emptyEn) => {
     const cats = goalCategoriesWithLabels(data.goalCategoryLabels);
-    const monthGoals = data.goals.filter(
-      (g) => g.timeframe === 'monthly' && String(g.category || '').startsWith(`m${month}:`)
-    );
     return (
       <div className="space-y-3">
-        {monthGoals.length === 0 ? (
+        {pool.length === 0 ? (
           <p className="text-[11px] font-bold text-white/45">
-            {t('برای این ماه هدفی ثبت نشده است.', 'No goals set for this month.')}
+            {t(emptyFa, emptyEn)}
           </p>
         ) : (
           cats.map((c) => {
-            const items = monthGoals.filter((g) => g.category === `m${month}:${c.id}`);
+            const items = pool.filter(
+              (g) => (g.category || 'growth') === categoryIdFor(c)
+            );
             if (items.length === 0) return null;
             return (
               <div key={c.id} className="space-y-1.5">
@@ -18303,6 +18303,27 @@ function SetlifestCore() {
       </div>
     );
   };
+
+  const renderMonthGoalsPanel = (month) =>
+    renderCategoryGoalsPanel(
+      data.goals.filter(
+        (g) =>
+          g.timeframe === 'monthly' &&
+          String(g.category || '').startsWith(`m${month}:`)
+      ),
+      (c) => `m${month}:${c.id}`,
+      'برای این ماه هدفی ثبت نشده است.',
+      'No goals set for this month.'
+    );
+
+  // اهداف کلی: the general (life) goals, shown from a monthly month.
+  const renderGeneralGoalsPanel = () =>
+    renderCategoryGoalsPanel(
+      data.goals.filter((g) => (g.timeframe || 'general') === 'general'),
+      (c) => c.id,
+      'هنوز هدف کلی ثبت نشده است.',
+      'No overall goals set yet.'
+    );
 
   // ---------------- GOALS & TASKS SECTION ----------------
   const renderPlanTab = () => {
@@ -18519,6 +18540,17 @@ function SetlifestCore() {
                 <span>{t('تایم', 'Time')}</span>
               </button>
             )}
+            {isMonthlyView && (
+              <button
+                type="button"
+                onClick={() => setShowGeneralGoals(true)}
+                className="ms-auto inline-flex items-center justify-center w-10 h-10 rounded-2xl border transition shrink-0 bg-[#11151F] border-white/[0.12] text-white/80 hover:text-white"
+                aria-label={t('اهداف کلی', 'Overall goals')}
+                title={t('اهداف کلی', 'Overall goals')}
+              >
+                <RotateCcw className="w-5 h-5" />
+              </button>
+            )}
           </div>
 
           <div className="space-y-4">
@@ -18550,6 +18582,35 @@ function SetlifestCore() {
                   </button>
                 </div>
                 {renderMonthGoalsPanel(goalMonth)}
+              </div>
+            </div>
+          )}
+
+          {/* اهداف کلی: overall goals, opened by the recovery icon */}
+          {isMonthlyView && showGeneralGoals && (
+            <div
+              className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-5"
+              onClick={() => setShowGeneralGoals(false)}
+            >
+              <div
+                className={`w-full max-w-md max-h-[85vh] overflow-y-auto rounded-[26px] p-5 space-y-4 ${ui.cardStrong}`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-black text-white flex items-center gap-2">
+                    <Target className="w-4 h-4 text-[#60A5FA]" />
+                    {t('اهداف کلی', 'Overall goals')}
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowGeneralGoals(false)}
+                    className="p-1.5 rounded-lg text-white/60 hover:text-white shrink-0"
+                    aria-label={t('بستن', 'Close')}
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                {renderGeneralGoalsPanel()}
               </div>
             </div>
           )}
@@ -30761,7 +30822,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.5.3</span>
+        <span dir="ltr">1.5.4</span>
       </p>
     </div>
   );
@@ -31369,8 +31430,8 @@ function SetlifestCore() {
           </p>
           <p className="text-xs text-white/55 leading-relaxed">
             {t(
-              'توکن بات تلگرام را اینجا بگذارید؛ هر ترید جدیدی که در ژورنال اضافه کنید، اطلاعات کاملش با عکسش خودکار در کانال ارسال می‌شود. بات باید در کانال ادمین باشد. توکن فقط روی همین گوشی می‌ماند و داخل بکاپ و همگام‌سازی نمی‌رود.',
-              'Paste your Telegram bot token here; every new trade you add in the journal is posted to the channel automatically, with its photo. The bot must be a channel admin. The token stays on this phone only and never goes into backup or sync.'
+              'توکن بات تلگرام را اینجا بگذارید؛ هر ترید جدیدی که در ژورنال اضافه کنید، اطلاعات کاملش با عکسش خودکار در کانال ارسال می‌شود. بات باید در کانال ادمین باشد. لینک هر ترید هم خودکار به پیام پین‌شده کانال اضافه می‌شود. توکن فقط روی همین گوشی می‌ماند و داخل بکاپ و همگام‌سازی نمی‌رود.',
+              'Paste your Telegram bot token here; every new trade you add in the journal is posted to the channel automatically, with its photo. The bot must be a channel admin. Each trade link is also added to the pinned message in the channel automatically. The token stays on this phone only and never goes into backup or sync.'
             )}
           </p>
           <div>
