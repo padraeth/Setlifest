@@ -20,4 +20,14 @@
         <item name="android:background">@drawable/splash</item>
     </style>
 
+
+    <!-- Full-screen alarm ring page: dark, no action bar. -->
+    <style name="AlarmTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowBackground">#06080D</item>
+        <item name="android:statusBarColor">#06080D</item>
+        <item name="android:navigationBarColor">#06080D</item>
+    </style>
+
 </resources>

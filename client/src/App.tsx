@@ -3583,13 +3583,39 @@ function nativePlugin() {
         setWidgetData: call('setWidgetData'),
         openExternal: call('openExternal'),
         widgetClockStatus: call('widgetClockStatus'),
-        openWidgetClockSettings: call('openWidgetClockSettings')
+        openWidgetClockSettings: call('openWidgetClockSettings'),
+        syncAlarms: call('syncAlarms'),
+        getAlarmEvents: call('getAlarmEvents'),
+        alarmStatus: call('alarmStatus'),
+        saveAlarmSound: call('saveAlarmSound'),
+        removeAlarmSound: call('removeAlarmSound')
       };
     }
   } catch {
     /* not the Android app */
   }
   return null;
+}
+
+// Export a picked ring file to the Android shell so the native
+// alarm can play it with the app closed / screen off. Files over
+// ~10 MB stay in-app only (the bridge call would be huge); the
+// native ring falls back to the system alarm tone for those.
+async function exportAlarmSoundNative(kind, blob, name) {
+  const plugin = nativePlugin();
+  if (!plugin?.saveAlarmSound || !blob || blob.size > 10 * 1024 * 1024)
+    return;
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    const ext = (String(name || '').split('.').pop() || 'mp3').slice(0, 5);
+    await plugin.saveAlarmSound({ kind, base64: btoa(binary), ext });
+  } catch {
+    /* native ring uses the system tone instead */
+  }
 }
 
 // Google sign-in inside the Android app: Google blocks sign-in inside
@@ -5519,6 +5545,13 @@ function SetlifestCore() {
   const alarmIntervalsRef = useRef([]);
   const alarmTimeoutRef = useRef(null);
   const alarmFiredForRef = useRef('');
+  // Native (Android) alarm arming: which kinds the shell has
+  // scheduled with AlarmManager. Armed kinds ring full-screen
+  // natively, so the in-app ring stays quiet for them; anything
+  // native could not arm still rings in-app as before.
+  const nativeAlarmArmedRef = useRef({ wake: 0, timer: false, pomodoro: false });
+  const [nativeAlarmReady, setNativeAlarmReady] = useState(false);
+  const [alarmStatus, setAlarmStatus] = useState(null);
   const [goodCategoryTab, setGoodCategoryTab] = useState('normal'); // 'normal' | 'morning' | 'night'
   const [selectedHabitId, setSelectedHabitId] = useState(null);
   const [selectedBadHabitId, setSelectedBadHabitId] = useState(null);
@@ -6013,6 +6046,176 @@ function SetlifestCore() {
     }
   }, [timerState]);
 
+  // Native alarm outcomes (fired / dismissed / snoozed while the app
+  // was closed) fold back into the timer state: a one-time alarm
+  // switches off, a snooze time lands, pomodoro phases advance.
+  const applyNativeAlarmEvents = (events) => {
+    if (!Array.isArray(events) || events.length === 0) return;
+    setTimerState((prev) => {
+      let state = prev;
+      for (const ev of events) {
+        if (!ev || typeof ev !== 'object') continue;
+        if (ev.type === 'wake-fired' || ev.type === 'wake-dismissed' || ev.type === 'wake-snoozed' || ev.type === 'wake-missed') {
+          state = {
+            ...state,
+            wakeAlarms: (state.wakeAlarms || []).map((a) => {
+              if (a.id !== ev.alarmId) return a;
+              if (ev.type === 'wake-fired')
+                return { ...a, lastFiredKey: ev.firedKey || a.lastFiredKey, snoozeUntil: null };
+              if (ev.type === 'wake-snoozed')
+                return { ...a, snoozeUntil: ev.until || null };
+              // dismissed / missed: one-time alarms switch off
+              return {
+                ...a,
+                snoozeUntil: null,
+                enabled: a.days.length === 0 ? false : a.enabled
+              };
+            })
+          };
+        } else if (ev.type === 'timer-fired') {
+          if (state.endAt && ev.at >= state.endAt - 1000) {
+            state = { ...state, running: false, endAt: null, remainingSec: 0, finished: true };
+          }
+        } else if (ev.type === 'pomodoro-fired') {
+          const phaseMatches = ev.phase === state.pomoPhase;
+          const due =
+            phaseMatches &&
+            ((state.pomoEndAt && ev.at >= state.pomoEndAt - 1000) ||
+              (!state.pomoRunning && state.pomoFinished));
+          if (!due) continue;
+          const n = pomoNextPhase(state, true);
+          const sec = pomoPhaseDurationSec(state.pomoSettings, n.phase);
+          const auto = state.pomoSettings.autoStart;
+          state = {
+            ...state,
+            pomoHistory: appendPomoSession(state.pomoHistory, state, ev.at),
+            pomoPhase: n.phase,
+            pomoRound: n.round,
+            pomoCompleted: n.completed,
+            pomoDurationSec: sec,
+            pomoRemainingSec: auto ? Math.max(0, Math.round((ev.at + sec * 1000 - Date.now()) / 1000)) : sec,
+            pomoRunning: auto && ev.at + sec * 1000 > Date.now(),
+            pomoEndAt: auto ? ev.at + sec * 1000 : null,
+            pomoFinished: !auto
+          };
+          if (auto && ev.at + sec * 1000 <= Date.now()) {
+            // Chain still behind real time: keep it "finished" so the
+            // next queued phase event can advance it again.
+            state = { ...state, pomoRunning: false, pomoFinished: true };
+          }
+        }
+      }
+      return state;
+    });
+  };
+
+  // Drain native alarm events on open and whenever the app returns
+  // to the foreground (e.g. after dismissing the full-screen ring).
+  // The first drain gates the schedule sync below, so a stale
+  // in-app state can never cancel a native snooze/chain first.
+  useEffect(() => {
+    let cancelled = false;
+    const drain = async () => {
+      const plugin = nativePlugin();
+      if (plugin?.getAlarmEvents) {
+        try {
+          const res = await plugin.getAlarmEvents();
+          const events = JSON.parse(res?.events || '[]');
+          if (!cancelled) applyNativeAlarmEvents(events);
+        } catch {
+          /* no native events */
+        }
+      }
+      if (!cancelled) setNativeAlarmReady(true);
+    };
+    drain();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') drain();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Push the whole desired alarm schedule to the Android shell:
+  // enabled wake alarms (next ring), a running timer / pomodoro
+  // end. Pause/reset/delete/disable simply drop out of the set and
+  // native cancels them. This is what makes alarms ring with the
+  // app closed and the screen off.
+  useEffect(() => {
+    if (!nativeAlarmReady) return;
+    const plugin = nativePlugin();
+    if (!plugin?.syncAlarms) return;
+    const now = Date.now();
+    const payload = {
+      lang,
+      alarms: (timerState.wakeAlarms || [])
+        .filter((a) => a.enabled)
+        .map((a) => ({
+          id: a.id,
+          triggerAt: nextWakeAlarmAt(a, now),
+          time: a.time,
+          days: a.days,
+          label: a.label || '',
+          challenge: a.challenge,
+          difficulty: a.difficulty || 'medium',
+          snoozeMin: a.snoozeMin || 5,
+          sound: timerState.alarms.wake.enabled,
+          vibrate: timerState.alarms.wake.vibrate
+        }))
+        .filter((a) => a.triggerAt && a.triggerAt > now),
+      timer:
+        timerState.running && timerState.endAt && timerState.endAt > now
+          ? {
+              triggerAt: timerState.endAt,
+              sound: timerState.alarms.normal.enabled,
+              vibrate: timerState.alarms.normal.vibrate
+            }
+          : null,
+      pomodoro:
+        timerState.pomoRunning && timerState.pomoEndAt && timerState.pomoEndAt > now
+          ? {
+              triggerAt: timerState.pomoEndAt,
+              phase: timerState.pomoPhase,
+              round: timerState.pomoRound,
+              completed: timerState.pomoCompleted,
+              settings: timerState.pomoSettings,
+              sound: timerState.alarms.pomodoro.enabled,
+              vibrate: timerState.alarms.pomodoro.vibrate
+            }
+          : null
+    };
+    plugin
+      .syncAlarms({ data: JSON.stringify(payload) })
+      .then((res) => {
+        nativeAlarmArmedRef.current = {
+          wake: res?.wake || 0,
+          timer: Boolean(res?.timer),
+          pomodoro: Boolean(res?.pomodoro)
+        };
+      })
+      .catch(() => {
+        nativeAlarmArmedRef.current = { wake: 0, timer: false, pomodoro: false };
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    nativeAlarmReady,
+    lang,
+    timerState.wakeAlarms,
+    timerState.running,
+    timerState.endAt,
+    timerState.pomoRunning,
+    timerState.pomoEndAt,
+    timerState.pomoPhase,
+    timerState.pomoRound,
+    timerState.pomoCompleted,
+    timerState.pomoSettings,
+    timerState.alarms
+  ]);
+
   // Save everything the moment the app is closed or hidden, so the
   // last change is on disk even if its effect had not run yet. Every
   // write is also mirrored to IndexedDB (storageMirror.ts), which
@@ -6382,6 +6585,8 @@ function SetlifestCore() {
         if (records[kind]) {
           urls[kind] = URL.createObjectURL(records[kind].blob);
           objectUrls.push(urls[kind]);
+          // Keep the Android shell's copy fresh for native ringing.
+          exportAlarmSoundNative(kind, records[kind].blob, records[kind].name);
         }
       }
       setAlarmFileUrls(urls);
@@ -6494,7 +6699,9 @@ function SetlifestCore() {
         );
         if (alarmFiredForRef.current !== firedKey) {
           alarmFiredForRef.current = firedKey;
-          startAlarmRinging('normal');
+          // Native full-screen ring covers Android; in-app ring is
+          // the fallback (website, or native could not arm).
+          if (!nativeAlarmArmedRef.current.timer) startAlarmRinging('normal');
         }
       }
 
@@ -6530,7 +6737,8 @@ function SetlifestCore() {
         });
         if (alarmFiredForRef.current !== firedKey) {
           alarmFiredForRef.current = firedKey;
-          startAlarmRinging('pomodoro');
+          if (!nativeAlarmArmedRef.current.pomodoro)
+            startAlarmRinging('pomodoro');
         }
       }
     }, 250);
@@ -6582,7 +6790,9 @@ function SetlifestCore() {
             : a
         )
       }));
-      startWakeRinging(due);
+      // Native rings full-screen on Android; the in-app challenge
+      // overlay is the fallback when native could not arm.
+      if (nativeAlarmArmedRef.current.wake === 0) startWakeRinging(due);
     }, 1000);
     return () => clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -9766,6 +9976,7 @@ function SetlifestCore() {
     }
     try {
       await saveAlarmSoundFile(kind, file);
+      exportAlarmSoundNative(kind, file, file.name);
     } catch {
       setError(
         t('ذخیره فایل انجام نشد. دوباره تلاش کن.', 'Could not save the file. Try again.')
@@ -9790,6 +10001,7 @@ function SetlifestCore() {
 
   const handleRemoveAlarmFile = async (kind) => {
     stopAlarmAudio();
+    nativePlugin()?.removeAlarmSound?.({ kind }).catch(() => {});
     try {
       await deleteAlarmSoundFile(kind);
     } catch {
@@ -30623,6 +30835,30 @@ function SetlifestCore() {
                 {t('باز کردن', 'Open')}
               </button>
             </div>
+            <p className="text-xs font-bold text-white/55 leading-relaxed pt-2">
+              {t(
+                'آلارم بیداری، تایمر و پومودورو حالا با برنامه بسته و صفحه خاموش هم زنگ می‌زنند و صفحه تمام‌صفحه خاموش کردن می‌آید. برای اینکه گوشی جلویش را نگیرد، این‌ها هم روشن باشند:',
+                'Wake alarms, timer and pomodoro now ring with the app closed and screen off, with a full-screen dismiss page. So the phone cannot block them, keep these on too:'
+              )}
+            </p>
+            {alarmStatus &&
+              row(
+                alarmStatus.notifications,
+                'مجوز اعلان (Notifications) برای Setlifest روشن است',
+                'Notification permission on for Setlifest',
+                'notifications',
+                'باز کردن تنظیمات',
+                'Open settings'
+              )}
+            {alarmStatus &&
+              row(
+                alarmStatus.fullScreen,
+                'نمایش تمام‌صفحه آلارم روی صفحه قفل مجاز است',
+                'Full-screen alarm over the lock screen allowed',
+                'fullscreen',
+                'باز کردن تنظیمات',
+                'Open settings'
+              )}
             {status.lastRefreshAt > 0 && (
               <p className="text-[11px] font-bold text-white/40">
                 {t('آخرین به‌روزرسانی ویجت: ', 'Last widget update: ')}
@@ -30808,6 +31044,14 @@ function SetlifestCore() {
           } else {
             setWidgetClockStatus(null);
           }
+          if (plugin?.alarmStatus) {
+            plugin
+              .alarmStatus()
+              .then((status) => setAlarmStatus(status || null))
+              .catch(() => setAlarmStatus(null));
+          } else {
+            setAlarmStatus(null);
+          }
         }
       })}
       <button
@@ -30828,7 +31072,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.5.6</span>
+        <span dir="ltr">1.5.7</span>
       </p>
     </div>
   );

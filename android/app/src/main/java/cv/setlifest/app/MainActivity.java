@@ -1,6 +1,9 @@
 package cv.setlifest.app;
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -28,6 +31,18 @@ public class MainActivity extends BridgeActivity {
         WidgetData.refreshAll(this);
         applySystemBarInsets();
         handleIntent(getIntent());
+        // Native alarms ring through a full-screen notification;
+        // Android 13+ needs the notification permission for it.
+        if (
+            Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                new String[] { Manifest.permission.POST_NOTIFICATIONS },
+                7702
+            );
+        }
     }
 
     @Override
