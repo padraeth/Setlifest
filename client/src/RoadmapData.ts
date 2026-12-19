@@ -89,7 +89,8 @@ export function roadmapNodeHeight(node) {
   const milestone = node?.type === 'milestone';
   const caps = roadmapNodeCaps(node?.type);
   const widthScale = roadmapNodeWidth(node) / ROADMAP_NODE_W;
-  const titleFont = roadmapNodeTitleFontSize(node);
+  const titleFont = roadmapNodeScaledTitleFontSize(node);
+  const textScale = roadmapNodeTextScale(node);
   const titleLines = Math.max(
     1,
     wrappedLineCount(
@@ -100,7 +101,7 @@ export function roadmapNodeHeight(node) {
     )
   );
   const descLines = desc
-    ? wrappedLineCount(desc, (milestone ? 38 : 42) * widthScale)
+    ? wrappedLineCount(desc, ((milestone ? 38 : 42) * widthScale) / textScale)
     : 0;
   const showSubs = caps.checklist;
   // Every subtask is shown on the card (no cap), so the height
@@ -110,7 +111,13 @@ export function roadmapNodeHeight(node) {
   if (showSubs && subs.length > 0) {
     const rowsHeight = shownSubs.reduce(
       (sum, sub) =>
-        sum + Math.max(26, wrappedLineCount(sub.title || '', 36) * 20 + 6),
+        sum +
+        Math.max(
+          Math.round(26 * textScale),
+          wrappedLineCount(sub.title || '', (36 * widthScale) / textScale) *
+            Math.round(20 * textScale) +
+            6
+        ),
       0
     );
     checklistHeight =
@@ -126,7 +133,10 @@ export function roadmapNodeHeight(node) {
     (node?.type !== 'habit' && links.length > 0);
   // padding (28) + header row (36) + gap above the title (10)
   let height = 74 + titleLines * Math.round(titleFont * 1.75);
-  if (desc) height += (milestone ? 8 : 6) + descLines * (milestone ? 24 : 20);
+  if (desc)
+    height +=
+      (milestone ? 8 : 6) +
+      descLines * Math.round((milestone ? 24 : 20) * textScale);
   height += checklistHeight;
   const habitCount =
     node?.type === 'habit' ? roadmapNodeHabitIds(node).length : 0;
@@ -259,6 +269,28 @@ export function roadmapNodeCustomHeight(node) {
 // milestone 16, everything else 15).
 export const ROADMAP_TITLE_FONT_MIN = 11;
 export const ROADMAP_TITLE_FONT_MAX = 32;
+// Text scales WITH the box: resizing a node bigger/smaller scales
+// title, description and subtasks proportionally so the text always
+// fits the box the user chose. Width is the main driver; a custom
+// height adds a gentler pull. The manual A-/A+ size is the BASE at
+// the default box width (292) and acts as a multiplier on top.
+export function roadmapNodeTextScale(node) {
+  const widthScale = roadmapNodeWidth(node) / ROADMAP_NODE_W;
+  const customHeight = roadmapNodeCustomHeight(node);
+  const heightScale = customHeight
+    ? clamp(customHeight / ROADMAP_NODE_H, 0.7, 2.4)
+    : 1;
+  return clamp(
+    Math.pow(widthScale, 0.72) * Math.pow(heightScale, 0.28),
+    0.62,
+    2.3
+  );
+}
+export function roadmapNodeScaledTitleFontSize(node) {
+  return Math.round(
+    clamp(roadmapNodeTitleFontSize(node) * roadmapNodeTextScale(node), 9, 64)
+  );
+}
 export function roadmapNodeTitleFontSize(node) {
   const v = Number(node?.titleFontSize);
   if (Number.isFinite(v) && v > 0)

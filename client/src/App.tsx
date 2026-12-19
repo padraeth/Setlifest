@@ -21841,12 +21841,18 @@ function SetlifestCore() {
             ...data.goodHabits.map((h) => ({
               id: h.id,
               name: h.name,
-              kind: 'good'
+              kind: 'good',
+              category: h.category || 'normal',
+              icon: h.icon || 'Star',
+              color: getCategoryTheme(h.category).hex
             })),
             ...data.badHabits.map((h) => ({
               id: h.id,
               name: h.name,
-              kind: 'bad'
+              kind: 'bad',
+              category: 'bad',
+              icon: h.icon || 'Star',
+              color: '#EF4444'
             }))
           ]}
           onBack={() => setSelectedRoadmapId(null)}
@@ -30822,7 +30828,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.5.5</span>
+        <span dir="ltr">1.5.6</span>
       </p>
     </div>
   );

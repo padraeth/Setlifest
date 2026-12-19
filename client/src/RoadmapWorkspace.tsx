@@ -14,7 +14,12 @@
 // backups / AI operations keep working.
 import { useEffect, useRef, useState } from 'react';
 import {
+AlarmClock,
+Apple,
+Bed,
+Bike,
 BookOpen,
+Briefcase,
 BoxSelect,
 Brain,
 Calendar,
@@ -26,11 +31,16 @@ Code,
 Coffee,
 Compass,
 Copy,
+Droplets,
 Dumbbell,
+Flame,
+Footprints,
 Globe,
 Hand,
 Heart,
+Laptop,
 LayoutGrid,
+Leaf,
 Link2,
 ListTodo,
 Lock,
@@ -38,16 +48,22 @@ LockOpen,
 Maximize2,
 Minimize2,
 Moon,
+Music,
 Pencil,
+PenTool,
 Plus,
 Redo2,
 Repeat,
 Scan,
 Search,
+Shield,
+Smartphone,
+Smile,
 Star,
 StickyNote,
 Sun,
 Target,
+Timer,
 Trash2,
 Trophy,
 Type,
@@ -78,6 +94,8 @@ roadmapNodeCustomHeight,
 ROADMAP_TITLE_FONT_MIN,
 ROADMAP_TITLE_FONT_MAX,
 roadmapNodeTitleFontSize,
+roadmapNodeTextScale,
+roadmapNodeScaledTitleFontSize,
 roadmapNodeTextAlign,
 roadmapNodeVerticalAlign,
 roadmapNodeHabitIds,
@@ -111,6 +129,48 @@ const NODE_ICONS = {
   Brain,
   Globe
 };
+
+// Same 30 habit icons as the habits section (App HABIT_ICONS), so a
+// linked habit shows its real logo here too, in its category colour.
+const HABIT_ICONS = {
+  Flame, Dumbbell, BookOpen, Droplets, Brain, Heart, Sun, Moon,
+  Coffee, Apple, Bike, Footprints, Music, PenTool, Code, Laptop,
+  Smartphone, Bed, AlarmClock, Timer, Zap, Star, Trophy, Target,
+  Shield, Wallet, Briefcase, Smile, Leaf, Compass
+};
+const habitColor = (habit) =>
+  habit?.color ||
+  (habit?.kind === 'bad'
+    ? '#EF4444'
+    : habit?.category === 'morning'
+      ? '#F59E0B'
+      : habit?.category === 'night'
+        ? '#8B5CF6'
+        : '#3B82F6');
+const habitGroupOf = (habit) =>
+  habit?.kind === 'bad'
+    ? 'bad'
+    : habit?.category === 'morning' || habit?.category === 'night'
+      ? habit.category
+      : 'normal';
+const HABIT_GROUPS = [
+  { id: 'normal', fa: 'عادات عادی', en: 'Regular', color: '#3B82F6' },
+  { id: 'morning', fa: 'عادات صبح', en: 'Morning', color: '#F59E0B' },
+  { id: 'night', fa: 'عادات شب', en: 'Night', color: '#8B5CF6' },
+  { id: 'bad', fa: 'عادت‌های بد', en: 'Bad habits', color: '#EF4444' }
+];
+function HabitChip({ habit, size = 26 }) {
+  const Icon = HABIT_ICONS[habit?.icon] || Star;
+  const color = habitColor(habit);
+  return (
+    <span
+      className="rounded-lg flex items-center justify-center shrink-0"
+      style={{ width: size, height: size, backgroundColor: color, color: '#FFFFFF' }}
+    >
+      <Icon style={{ width: size * 0.58, height: size * 0.58 }} />
+    </span>
+  );
+}
 
 const COLOR_SWATCHES = [
   '#3B82F6',
@@ -148,14 +208,14 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
   // Selected habits are shown grouped — good habits first, then a
   // divider line, then the bad ones (deleted/unknown habits last).
   const groupLinkedHabits = (linked) =>
-    ['good', 'bad', 'other']
+    [...HABIT_GROUPS.map((g) => g.id), 'other']
       .map((kind) => ({
         kind,
+        color:
+          HABIT_GROUPS.find((g) => g.id === kind)?.color || '#94A3B8',
         items: linked.filter(
           ({ habit }) =>
-            (habit?.kind === 'good' || habit?.kind === 'bad'
-              ? habit.kind
-              : 'other') === kind
+            (habit ? habitGroupOf(habit) : 'other') === kind
         )
       }))
       .filter((group) => group.items.length > 0);
@@ -1297,6 +1357,8 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
           }))
         : [];
     const customHeight = roadmapNodeCustomHeight(node);
+    const textScale = roadmapNodeTextScale(node);
+    const cardTitleFont = roadmapNodeScaledTitleFontSize(node);
     const textAlign = roadmapNodeTextAlign(node);
     const verticalAlign = roadmapNodeVerticalAlign(node);
     const toggleSub = (sub) => {
@@ -1454,10 +1516,8 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
               className="mt-2.5 font-black whitespace-pre-wrap break-words w-full"
               style={{
                 textAlign,
-                fontSize: roadmapNodeTitleFontSize(node),
-                lineHeight: `${Math.round(
-                  roadmapNodeTitleFontSize(node) * 1.75
-                )}px`,
+                fontSize: cardTitleFont,
+                lineHeight: `${Math.round(cardTitleFont * 1.75)}px`,
                 // A completed main-goal (هدف) title is never struck
                 // through or dimmed — it stays exactly as it was; its
                 // «تکمیل شده» status pill already shows it is done.
@@ -1478,11 +1538,13 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
               <div
                 dir="auto"
                 className={`font-bold whitespace-pre-wrap break-words w-full ${
-                  isMilestone
-                    ? 'mt-2 text-[13px] leading-6'
-                    : 'mt-1.5 text-xs leading-5'
+                  isMilestone ? 'mt-2' : 'mt-1.5'
                 }`}
                 style={{
+                  fontSize: Math.round((isMilestone ? 13 : 12) * textScale),
+                  lineHeight: `${Math.round(
+                    (isMilestone ? 24 : 20) * textScale
+                  )}px`,
                   textAlign,
                   color: isMilestone ? C.text : C.dim,
                   opacity: isMilestone ? 0.85 : 1
@@ -1508,11 +1570,14 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                       e.stopPropagation();
                       toggleSub(sub);
                     }}
-                    className="w-full min-h-[26px] py-[3px] flex items-start gap-2 text-start rounded-lg px-1 -mx-1 transition active:scale-[0.99] disabled:opacity-60"
+                    className="w-full py-[3px] flex items-start gap-2 text-start rounded-lg px-1 -mx-1 transition active:scale-[0.99] disabled:opacity-60"
+                    style={{ minHeight: Math.round(26 * textScale) }}
                   >
                     <span
-                      className="w-[18px] h-[18px] mt-[1px] rounded-md border flex items-center justify-center shrink-0"
+                      className="mt-[1px] rounded-md border flex items-center justify-center shrink-0"
                       style={{
+                        width: Math.round(18 * textScale),
+                        height: Math.round(18 * textScale),
                         backgroundColor: sub.done ? node.color : 'transparent',
                         borderColor: sub.done ? node.color : C.panelBorder,
                         color: '#FFFFFF'
@@ -1522,8 +1587,10 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                     </span>
                     <span
                       dir="auto"
-                      className="flex-1 min-w-0 whitespace-pre-wrap break-words text-[13px] font-bold leading-5 text-start"
+                      className="flex-1 min-w-0 whitespace-pre-wrap break-words font-bold text-start"
                       style={{
+                        fontSize: Math.round(13 * textScale),
+                        lineHeight: `${Math.round(20 * textScale)}px`,
                         color: sub.done ? C.dim : C.text,
                         textDecoration: sub.done ? 'line-through' : undefined
                       }}
@@ -1542,20 +1609,21 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                       <div
                         aria-hidden="true"
                         className="my-2 h-[2px] rounded-full"
-                        style={{ backgroundColor: `${node.color}66` }}
+                        style={{ backgroundColor: `${group.color}99` }}
                       />
                     )}
                     <div className="space-y-1.5">
                       {group.items.map(({ id, habit }) => (
                         <div
                           key={id}
-                          className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-black"
+                          className="flex items-center gap-2 rounded-lg px-2.5 py-2 font-black"
                           style={{
-                            backgroundColor: `${node.color}1F`,
-                            color: node.color
+                            backgroundColor: `${habitColor(habit)}1F`,
+                            color: habitColor(habit),
+                            fontSize: Math.round(12 * textScale)
                           }}
                         >
-                          <Repeat className="w-4 h-4 shrink-0" />
+                          <HabitChip habit={habit} size={Math.round(22 * textScale)} />
                           <span dir="auto" className="min-w-0 break-words text-start">
                             {habit
                               ? habit.name
@@ -2176,7 +2244,7 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                             <span
                               aria-hidden="true"
                               className="my-2 block h-[2px] rounded-full"
-                              style={{ backgroundColor: `${node.color}66` }}
+                              style={{ backgroundColor: `${group.color}99` }}
                             />
                           )}
                           <span className="block space-y-1.5">
@@ -2184,9 +2252,10 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                               <span
                                 key={id}
                                 className="flex items-center gap-2"
+                                style={{ color: habitColor(habit) }}
                               >
-                                <Repeat className="w-4 h-4 shrink-0" />
-                                <span className="flex-1 min-w-0 break-words">
+                                <HabitChip habit={habit} size={22} />
+                                <span dir="auto" className="flex-1 min-w-0 break-words text-start">
                                   {habit
                                     ? habit.name
                                     : t(
@@ -2795,7 +2864,7 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                                 aria-hidden="true"
                                 className="my-1.5 block h-[2px] rounded-full"
                                 style={{
-                                  backgroundColor: `${node.color}66`
+                                  backgroundColor: `${group.color}99`
                                 }}
                               />
                             )}
@@ -2848,15 +2917,16 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                       )}
                     </p>
                   )}
-                  {[
-                    ['good', t('عادت‌های خوب', 'Good habits')],
-                    ['bad', t('عادت‌های بد', 'Bad habits')]
-                  ].map(([kind, label]) => {
-                    const group = habitList.filter((h) => h.kind === kind);
+                  {HABIT_GROUPS.map((habitGroup) => {
+                    const kind = habitGroup.id;
+                    const label = t(habitGroup.fa, habitGroup.en);
+                    const group = habitList.filter(
+                      (h) => habitGroupOf(h) === kind
+                    );
                     if (group.length === 0) return null;
                     const separated =
-                      kind === 'bad' &&
-                      habitList.some((h) => h.kind === 'good');
+                      kind !== 'normal' &&
+                      habitList.some((h) => habitGroupOf(h) !== kind);
                     return (
                       <div
                         key={kind}
@@ -2865,14 +2935,18 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                         }
                         style={
                           separated
-                            ? { borderColor: `${node.color}66` }
+                            ? { borderColor: 'rgba(255,255,255,0.85)' }
                             : undefined
                         }
                       >
                         <div
-                          className="px-2 pt-1.5 pb-1 text-[10px] font-black"
-                          style={{ color: C.dim }}
+                          className="px-2 pt-1.5 pb-1 text-[11px] font-black flex items-center gap-1.5"
+                          style={{ color: habitGroup.color }}
                         >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: habitGroup.color }}
+                          />
                           {label}
                         </div>
                         {group.map((habit) => {
@@ -2905,16 +2979,24 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
                                       : node.title
                                 });
                               }}
-                              className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] font-black text-start transition active:scale-[0.99]"
+                              className="w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-black text-start transition active:scale-[0.99]"
                               style={{
                                 backgroundColor: active
-                                  ? `${node.color}26`
+                                  ? `${habitColor(habit)}26`
                                   : 'transparent',
-                                color: active ? node.color : C.text
+                                color: active ? habitColor(habit) : C.text,
+                                border: `1px solid ${
+                                  active
+                                    ? habitColor(habit)
+                                    : 'transparent'
+                                }`
                               }}
                             >
-                              <Repeat className="w-4 h-4 shrink-0" />
-                              <span className="flex-1 min-w-0 break-words">
+                              <HabitChip habit={habit} />
+                              <span
+                                dir="auto"
+                                className="flex-1 min-w-0 break-words text-start"
+                              >
                                 {habit.name}
                               </span>
                               {active && (
