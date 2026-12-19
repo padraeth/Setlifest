@@ -310,16 +310,20 @@ export function newRoadmapNodeId(prefix = 'node') {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-// Progress is manual only: the value the user set with the slider on
-// a task or main-goal node. Ticking checklist items or connecting
-// task nodes never moves it, and the status is likewise set by hand.
+// Progress rule: a node WITH subtasks derives progress from them
+// (done/total — 0/12 is 0%); the manual slider value only applies
+// when the node has no subtasks.
 export function roadmapNodeProgress(node) {
+  const subs = Array.isArray(node?.subtasks) ? node.subtasks : [];
+  if (subs.length > 0) {
+    return Math.round((subs.filter((x) => x?.done).length / subs.length) * 100);
+  }
   const p = Number(node?.progress);
   return Number.isFinite(p) ? clamp(Math.round(p), 0, 100) : 0;
 }
 
-// Overall roadmap progress is the average of the manual progress
-// values on its task and main-goal nodes.
+// Overall roadmap progress is the average of node progress values
+// on its task and main-goal nodes.
 export function roadmapWorkspaceProgress(nodes) {
   const list = (Array.isArray(nodes) ? nodes : []).filter(
     (n) => n?.type === 'task' || n?.type === 'milestone'
@@ -348,7 +352,14 @@ function normalizeNode(raw, index) {
     icon: ROADMAP_NODE_ICON_NAMES.includes(raw.icon) ? raw.icon : meta.icon,
     color: isHexColor(raw.color) ? raw.color : meta.color,
     status: STATUS_IDS.includes(raw.status) ? raw.status : 'todo',
-    progress: clamp(Math.round(Number(raw.progress) || 0), 0, 100),
+    progress: (() => {
+      const subs = (Array.isArray(raw.subtasks) ? raw.subtasks : []).filter(
+        (x) => x && typeof x.title === 'string'
+      );
+      return subs.length > 0
+        ? Math.round((subs.filter((x) => x.done).length / subs.length) * 100)
+        : clamp(Math.round(Number(raw.progress) || 0), 0, 100);
+    })(),
     // The progress bar shows unless the user hid it for this node.
     showProgressBar: raw.showProgressBar !== false,
     subtasks: (Array.isArray(raw.subtasks) ? raw.subtasks : [])

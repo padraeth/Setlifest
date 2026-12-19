@@ -2445,6 +2445,9 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
           <div>
             <span className={labelClass} style={{ color: C.dim }}>
               {t('درصد پیشرفت', 'Progress')} — {progress}٪
+              {(node.subtasks || []).length > 0
+                ? t(' (از چک‌لیست)', ' (from checklist)')
+                : ''}
             </span>
             <input
               type="range"
@@ -2452,7 +2455,7 @@ export function RoadmapWorkspace({ value, onChange, isEn, onBack, title, habits 
               max={100}
               step={5}
               value={progress}
-              disabled={locked}
+              disabled={locked || (node.subtasks || []).length > 0}
               aria-label={t('درصد پیشرفت', 'Progress percent')}
               onChange={(e) =>
                 updateNode(
