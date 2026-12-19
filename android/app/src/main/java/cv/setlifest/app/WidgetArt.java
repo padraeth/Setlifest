@@ -152,6 +152,18 @@ final class WidgetArt {
             canvas.drawText(text, cx, baseline, p);
         }
 
+        /**
+         * Baseline that optically centres text on centreY using the
+         * font's real ascent/descent. Vazirmatn's metrics are tall
+         * (ascent ~1.03em, descent ~0.54em), so a guessed baseline
+         * pushed the habits header glyphs against the top edge and
+         * they read as stretched/cut (v1.6.0).
+         */
+        float baselineFor(float centreY, Paint p) {
+            Paint.FontMetrics fm = p.getFontMetrics();
+            return centreY - (fm.ascent + fm.descent) / 2f;
+        }
+
         float measure(String text, Paint p) {
             return p.measureText(text);
         }
@@ -1546,7 +1558,7 @@ final class WidgetArt {
      * columns 1/12, Saturday leftmost → Friday rightmost, exactly
      * like the reference design.
      */
-    static final int HABITS_HEADER_DP = 46;
+    static final int HABITS_HEADER_DP = 50;
     static final int HABITS_PAD_X_DP = 16;
     static final int HABITS_PAD_BOTTOM_DP = 12;
     /** Rows that carry per-circle tap targets in the layout. */
@@ -1854,11 +1866,15 @@ final class WidgetArt {
         // white on the left; weekday letters ش ی د س چ پ ج bold,
         // bright and centred exactly over their day circles,
         // today pure white with a blue dot beneath.
+        // Text centred on y=23 by real font metrics, with clear
+        // padding above the tallest glyph (آ) and below the
+        // descenders; today dot sits under the letters at y=38.
+        float textCentreY = 23f;
         Paint range = board.text(16f, Color.WHITE, true);
         board.left(
             board.fit(habitsWeekLabel(days), nameW + cellW, range),
             padX,
-            30,
+            board.baselineFor(textCentreY, range),
             range
         );
         for (int col = 0; col < 7; col++) {
@@ -1869,13 +1885,18 @@ final class WidgetArt {
                 true
             );
             float cx = daysLeft + cellW * (col + 0.5f);
-            board.centre(HABIT_DAY_LETTERS[col], cx, 30, letter);
+            board.centre(
+                HABIT_DAY_LETTERS[col],
+                cx,
+                board.baselineFor(textCentreY, letter),
+                letter
+            );
             if (isToday) {
                 Paint dot = board.paint;
                 dot.reset();
                 dot.setAntiAlias(true);
                 dot.setColor(Color.parseColor("#60A5FA"));
-                board.canvas.drawCircle(cx, 39f, 2.6f, dot);
+                board.canvas.drawCircle(cx, 38f, 2.6f, dot);
             }
         }
         return board.bitmap;

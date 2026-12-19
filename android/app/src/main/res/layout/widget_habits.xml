@@ -14,10 +14,16 @@
     android:orientation="vertical"
     android:background="@drawable/widget_habits_bg"
     android:paddingBottom="8dp">
+    <!-- adjustViewBounds + wrap_content like the rows: the header
+         bitmap keeps its own aspect ratio at any placed width.
+         The old fixed 46dp height with fitXY stretched the
+         bitmap (and its text) whenever the launcher width
+         differed from the reported widget width (v1.6.0). -->
     <ImageView
         android:id="@+id/widget_habits_header"
         android:layout_width="match_parent"
-        android:layout_height="46dp"
+        android:layout_height="wrap_content"
+        android:adjustViewBounds="true"
         android:scaleType="fitXY"
         android:contentDescription="عادت‌های خوب" />
     <ListView
