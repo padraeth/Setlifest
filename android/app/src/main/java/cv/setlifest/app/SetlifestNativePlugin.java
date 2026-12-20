@@ -141,6 +141,11 @@ public class SetlifestNativePlugin extends Plugin {
             (alarms != null && alarms.canScheduleExactAlarms())
         );
         result.put(
+            "overlay",
+            Build.VERSION.SDK_INT < 23 ||
+            Settings.canDrawOverlays(context)
+        );
+        result.put(
             "batteryUnrestricted",
             power != null &&
             power.isIgnoringBatteryOptimizations(context.getPackageName())
@@ -187,6 +192,14 @@ public class SetlifestNativePlugin extends Plugin {
             ) {
                 intent = new Intent(
                     Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                    Uri.parse("package:" + pkg)
+                );
+            } else if ("overlay".equals(kind)) {
+                // MIUI "Display pop-up windows while running in the
+                // background" + overlay: without it Xiaomi swallows
+                // the alarm page launch over another app.
+                intent = new Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + pkg)
                 );
             } else if ("autostart".equals(kind)) {
@@ -294,6 +307,11 @@ public class SetlifestNativePlugin extends Plugin {
             Build.VERSION.SDK_INT < 34 ||
             (notifications != null &&
                 notifications.canUseFullScreenIntent())
+        );
+        result.put(
+            "overlay",
+            Build.VERSION.SDK_INT < 23 ||
+            Settings.canDrawOverlays(context)
         );
         result.put(
             "batteryUnrestricted",

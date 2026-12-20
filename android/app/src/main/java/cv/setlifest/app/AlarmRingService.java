@@ -94,6 +94,20 @@ public class AlarmRingService extends Service {
         if (item.optBoolean("vibrate", true)) {
             startVibration();
         }
+        // Retry the full-screen launch from foreground-service
+        // state: if the receiver's launch was swallowed (MIUI
+        // background pop-up block, BAL race), this brings the page
+        // up over whatever app is in front. singleTop+CLEAR_TOP
+        // makes repeats harmless when it is already showing.
+        final JSONObject ringItem = item;
+        handler.postDelayed(
+            () -> AlarmScheduler.launchAlarmActivity(this, ringItem),
+            400
+        );
+        handler.postDelayed(
+            () -> AlarmScheduler.launchAlarmActivity(this, ringItem),
+            1500
+        );
         long limit = "wake".equals(item.optString("kind"))
             ? 30 * 60_000L
             : 2 * 60_000L;
@@ -187,7 +201,7 @@ public class AlarmRingService extends Service {
     }
 
     private void stopRinging() {
-        handler.removeCallbacks(timeout);
+        handler.removeCallbacksAndMessages(null);
         releasePlayer();
         if (vibrator != null) {
             try {

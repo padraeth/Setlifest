@@ -1,5 +1,6 @@
 package cv.setlifest.app;
 
+import android.app.ActivityOptions;
 import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -9,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.Bundle;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -561,6 +563,74 @@ final class AlarmScheduler {
         return fa ? "آلارم بیداری" : "Wake-up alarm";
     }
 
+
+    /**
+     * Force the full-screen ring page up NOW, even when the phone is
+     * unlocked and another app (e.g. Telegram) is in front.
+     *
+     * A plain startActivity() from the alarm receiver is silently
+     * dropped by Android 10+ background-activity-launch (BAL)
+     * restrictions, and a full-screen-intent notification is
+     * downgraded to a heads-up banner while the phone is in use —
+     * that is exactly the "only a notification" failure. The
+     * supported path: send an activity PendingIntent with the
+     * Android 14 BAL opt-in set on BOTH the creator and the sender
+     * options. The exact-alarm (setAlarmClock) broadcast carries
+     * the system BAL privilege into the receiver, and the opt-in
+     * lets that privilege launch the activity. Direct startActivity
+     * with the same opt-in is kept as a second attempt; the ring
+     * service retries from its foreground state as a third.
+     */
+    static void launchAlarmActivity(Context context, JSONObject item) {
+        Intent activity = new Intent(context, AlarmActivity.class);
+        activity.putExtra("item", item.toString());
+        activity.addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK |
+                Intent.FLAG_ACTIVITY_CLEAR_TOP |
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        );
+        // Attempt 1: PendingIntent send with BAL opt-in (creator+sender).
+        try {
+            Bundle creatorOptions = null;
+            if (Build.VERSION.SDK_INT >= 34) {
+                ActivityOptions options = ActivityOptions.makeBasic();
+                options.setPendingIntentCreatorBackgroundActivityLaunchAllowed(
+                    true
+                );
+                creatorOptions = options.toBundle();
+            }
+            PendingIntent pending = PendingIntent.getActivity(
+                context,
+                requestCode(item.optString("key")) + 2,
+                activity,
+                PendingIntent.FLAG_UPDATE_CURRENT |
+                    PendingIntent.FLAG_IMMUTABLE,
+                creatorOptions
+            );
+            Bundle senderOptions = null;
+            if (Build.VERSION.SDK_INT >= 34) {
+                ActivityOptions options = ActivityOptions.makeBasic();
+                options.setPendingIntentBackgroundActivityLaunchAllowed(true);
+                senderOptions = options.toBundle();
+            }
+            pending.send(context, 0, null, null, null, null, senderOptions);
+        } catch (Exception ignored) {
+            // fall through to direct launch
+        }
+        // Attempt 2: direct launch carrying the BAL opt-in bundle.
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                ActivityOptions options = ActivityOptions.makeBasic();
+                options.setPendingIntentBackgroundActivityLaunchAllowed(true);
+                context.startActivity(activity, options.toBundle());
+            } else {
+                context.startActivity(activity);
+            }
+        } catch (Exception ignored) {
+            // full-screen intent notification remains as fallback
+        }
+    }
+
     static Notification buildRingNotification(
         Context context,
         JSONObject item
@@ -572,11 +642,20 @@ final class AlarmScheduler {
         fullScreen.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
         );
+        Bundle creatorOptions = null;
+        if (Build.VERSION.SDK_INT >= 34) {
+            ActivityOptions options = ActivityOptions.makeBasic();
+            options.setPendingIntentCreatorBackgroundActivityLaunchAllowed(
+                true
+            );
+            creatorOptions = options.toBundle();
+        }
         PendingIntent fullScreenPending = PendingIntent.getActivity(
             context,
             requestCode(item.optString("key")) + 2,
             fullScreen,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
+            creatorOptions
         );
 
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26

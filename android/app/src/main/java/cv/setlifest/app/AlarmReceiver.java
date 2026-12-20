@@ -113,22 +113,11 @@ public class AlarmReceiver extends BroadcastReceiver {
                 );
             }
         }
-        // Best effort: bring the full-screen alarm page up directly.
-        // When the screen is off/locked the full-screen intent does
-        // this; when the phone is in use Android may refuse the
-        // background launch and the heads-up notification (tap =
-        // same page) is what shows, like other clock apps.
-        try {
-            Intent activity = new Intent(context, AlarmActivity.class);
-            activity.putExtra("item", item.toString());
-            activity.addFlags(
-                Intent.FLAG_ACTIVITY_NEW_TASK |
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
-            );
-            context.startActivity(activity);
-        } catch (Exception ignored) {
-            // full-screen intent / heads-up covers it
-        }
+        // Force the full-screen page up directly (BAL opt-in
+        // PendingIntent), even unlocked over another app. Do this
+        // FIRST, while the exact-alarm broadcast's BAL privilege is
+        // fresh; the ring service retries from foreground state.
+        AlarmScheduler.launchAlarmActivity(context, item);
     }
 
     static void stopRinging(Context context) {

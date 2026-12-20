@@ -2333,7 +2333,7 @@ function normalizeWakeAlarms(raw) {
       ),
       lastFiredKey:
         typeof item.lastFiredKey === 'string' ? item.lastFiredKey : '',
-      // Snooze removed (v1.6.2): old snooze times are dropped.
+      // Snooze removed (v1.6.3): old snooze times are dropped.
       snoozeUntil: null
     });
   }
@@ -30994,6 +30994,15 @@ function SetlifestCore() {
                 'باز کردن تنظیمات',
                 'Open settings'
               )}
+            {alarmStatus &&
+              row(
+                alarmStatus.overlay,
+                'نمایش صفحه آلارم روی برنامه‌های دیگر (Display pop-up windows / روی برنامه‌های دیگر) روشن است',
+                'Alarm page over other apps (Display pop-up windows) allowed',
+                'overlay',
+                'باز کردن تنظیمات',
+                'Open settings'
+              )}
             {status.lastRefreshAt > 0 && (
               <p className="text-[11px] font-bold text-white/40">
                 {t('آخرین به‌روزرسانی ویجت: ', 'Last widget update: ')}
@@ -31207,7 +31216,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.6.2</span>
+        <span dir="ltr">1.6.3</span>
       </p>
     </div>
   );
