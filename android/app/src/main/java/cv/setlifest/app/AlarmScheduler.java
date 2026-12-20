@@ -594,9 +594,7 @@ final class AlarmScheduler {
             Bundle creatorOptions = null;
             if (Build.VERSION.SDK_INT >= 34) {
                 ActivityOptions options = ActivityOptions.makeBasic();
-                options.setPendingIntentCreatorBackgroundActivityLaunchAllowed(
-                    true
-                );
+                options.setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
                 creatorOptions = options.toBundle();
             }
             PendingIntent pending = PendingIntent.getActivity(
@@ -645,9 +643,7 @@ final class AlarmScheduler {
         Bundle creatorOptions = null;
         if (Build.VERSION.SDK_INT >= 34) {
             ActivityOptions options = ActivityOptions.makeBasic();
-            options.setPendingIntentCreatorBackgroundActivityLaunchAllowed(
-                true
-            );
+            options.setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
             creatorOptions = options.toBundle();
         }
         PendingIntent fullScreenPending = PendingIntent.getActivity(
