@@ -2333,20 +2333,16 @@ function normalizeWakeAlarms(raw) {
       ),
       lastFiredKey:
         typeof item.lastFiredKey === 'string' ? item.lastFiredKey : '',
-      snoozeUntil:
-        typeof item.snoozeUntil === 'number' && item.snoozeUntil > 0
-          ? item.snoozeUntil
-          : null
+      // Snooze removed (v1.6.1): old snooze times are dropped.
+      snoozeUntil: null
     });
   }
   return out;
 }
 
-// Next time this alarm rings (snooze wins), or null when disabled.
+// Next time this alarm rings, or null when disabled.
 function nextWakeAlarmAt(alarm, from = Date.now()) {
   if (!alarm || !alarm.enabled) return null;
-  if (alarm.snoozeUntil && alarm.snoozeUntil > from)
-    return alarm.snoozeUntil;
   const [hh = 7, mm = 0] = alarm.time.split(':').map(Number);
   for (let add = 0; add <= 8; add++) {
     const d = new Date(from);
@@ -2390,6 +2386,8 @@ function defaultTimerState() {
       pomodoro: { enabled: true, vibrate: true, fileName: '' },
       wake: { enabled: true, vibrate: true, fileName: '' }
     },
+    // User-chosen alarm-screen background photo (downscaled data URL).
+    alarmBackground: '',
     // Legacy stopwatch fields, kept so old saves load untouched
     swElapsedSec: 0,
     swStartedAt: null,
@@ -2471,6 +2469,11 @@ function loadTimerState() {
         pomodoro: normalizeRing('pomodoro'),
         wake: normalizeRing('wake')
       },
+      alarmBackground:
+        typeof parsed.alarmBackground === 'string' &&
+        parsed.alarmBackground.startsWith('data:image/')
+          ? parsed.alarmBackground.slice(0, 3000000)
+          : '',
       swElapsedSec: num(parsed.swElapsedSec, 0),
       swStartedAt: null,
       swRunning: false,
@@ -3607,7 +3610,9 @@ function nativePlugin() {
         getAlarmEvents: call('getAlarmEvents'),
         alarmStatus: call('alarmStatus'),
         saveAlarmSound: call('saveAlarmSound'),
-        removeAlarmSound: call('removeAlarmSound')
+        removeAlarmSound: call('removeAlarmSound'),
+        saveAlarmBackground: call('saveAlarmBackground'),
+        removeAlarmBackground: call('removeAlarmBackground')
       };
     }
   } catch {
@@ -3634,6 +3639,19 @@ async function exportAlarmSoundNative(kind, blob, name) {
     await plugin.saveAlarmSound({ kind, base64: btoa(binary), ext });
   } catch {
     /* native ring uses the system tone instead */
+  }
+}
+
+// Export the chosen alarm-screen background to the Android shell
+// so the native full-screen ring shows it with the app closed.
+async function exportAlarmBackgroundNative(dataUrl) {
+  const plugin = nativePlugin();
+  if (!plugin?.saveAlarmBackground || !dataUrl) return;
+  try {
+    const base64 = String(dataUrl).split(',')[1] || '';
+    if (base64) await plugin.saveAlarmBackground({ base64 });
+  } catch {
+    /* native ring keeps the plain background */
   }
 }
 
@@ -6233,6 +6251,8 @@ function SetlifestCore() {
             }
           : null
     };
+    if (timerState.alarmBackground)
+      exportAlarmBackgroundNative(timerState.alarmBackground);
     plugin
       .syncAlarms({ data: JSON.stringify(payload) })
       .then((res) => {
@@ -6258,7 +6278,8 @@ function SetlifestCore() {
     timerState.pomoRound,
     timerState.pomoCompleted,
     timerState.pomoSettings,
-    timerState.alarms
+    timerState.alarms,
+    timerState.alarmBackground
   ]);
 
   // Save everything the moment the app is closed or hidden, so the
@@ -6531,6 +6552,7 @@ function SetlifestCore() {
       input: '',
       error: '',
       progress: 0,
+      stage: 'ring',
       phase: alarm.challenge === 'memory' ? 'show' : 'do'
     });
     if (opts.test) return;
@@ -6593,17 +6615,21 @@ function SetlifestCore() {
     }));
   };
 
-  const snoozeWakeAlarm = () => {
-    const current = wakeRinging;
-    stopAlarmRinging();
-    if (!current || current.test) return;
-    const until = Date.now() + (current.snoozeMin || 5) * 60 * 1000;
-    setTimerState((prev) => ({
-      ...prev,
-      wakeAlarms: (prev.wakeAlarms || []).map((a) =>
-        a.id === current.alarmId ? { ...a, snoozeUntil: until } : a
-      )
-    }));
+  // Dismiss circle tapped: sound/vibration stop, then the
+  // writing/challenge section shows. No snooze anywhere.
+  const silenceWakeRinging = () => {
+    alarmIntervalsRef.current.forEach((iv) => clearInterval(iv));
+    alarmIntervalsRef.current = [];
+    if (alarmTimeoutRef.current) clearTimeout(alarmTimeoutRef.current);
+    alarmTimeoutRef.current = null;
+    stopAlarmAudio();
+    setAlarmRinging(null);
+    try {
+      navigator.vibrate?.(0);
+    } catch {
+      /* ignore */
+    }
+    setWakeRinging((prev) => (prev ? { ...prev, stage: 'challenge' } : prev));
   };
 
   // Load each section's picked alarm file (if any) once, from
@@ -9982,6 +10008,33 @@ function SetlifestCore() {
       setWakeForm((prev) => ({ ...prev, id: null, label: '' }));
       setWakeFormOpen(false);
     }
+  };
+
+  // Alarm-screen background photo: downscale, store, export native.
+  const handlePickAlarmBackground = (file) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 1080 / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        setTimerState((prev) => ({ ...prev, alarmBackground: dataUrl }));
+        exportAlarmBackgroundNative(dataUrl);
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  };
+  const handleRemoveAlarmBackground = () => {
+    setTimerState((prev) => ({ ...prev, alarmBackground: '' }));
+    nativePlugin()?.removeAlarmBackground?.().catch(() => {});
   };
 
   const handleUpdateAlarm = (kind, key, value) => {
@@ -19545,7 +19598,7 @@ function SetlifestCore() {
 
   // ---------------- TIMER (HOME): normal + pomodoro ----------------
   // Full-screen wake-up overlay: the alarm keeps ringing behind it
-  // until the challenge is solved (or snoozed).
+  // Dismiss circle stops the sound, then the challenge shows.
   const renderWakeRinging = () => {
     if (!wakeRinging) return null;
     const r = wakeRinging;
@@ -19581,6 +19634,15 @@ function SetlifestCore() {
         aria-modal="true"
         aria-label={t('آلارم بیدار شدن', 'Wake-up alarm')}
         className="fixed inset-0 z-[130] h-dvh bg-[#06080D] text-white overflow-y-auto"
+        style={
+          timerState.alarmBackground
+            ? {
+                backgroundImage: `linear-gradient(rgba(0,0,0,0.55), rgba(0,0,0,0.55)), url(${timerState.alarmBackground})`,
+                backgroundSize: 'cover',
+                backgroundPosition: 'center'
+              }
+            : undefined
+        }
       >
         <div
           className="min-h-full w-full max-w-lg mx-auto flex flex-col items-center justify-center px-5 py-8 text-center"
@@ -19608,8 +19670,30 @@ function SetlifestCore() {
           {r.label && (
             <p className="mt-2 text-base font-black text-white/85">{r.label}</p>
           )}
-          <h2 className="mt-6 text-lg font-black">{challengeTitle}</h2>
+          {r.stage !== 'ring' && (
+            <h2 className="mt-6 text-lg font-black">{challengeTitle}</h2>
+          )}
 
+          {r.stage === 'ring' ? (
+            <>
+              <div className="flex-1" />
+              <button
+                type="button"
+                onClick={() => {
+                  silenceWakeRinging();
+                  if (r.challenge === 'none') finishWakeAlarm();
+                }}
+                aria-label={t('خاموش کردن', 'Dismiss')}
+                className="mb-8 w-44 h-44 rounded-full text-2xl font-black text-white border-[3px] border-[#93C5FD] shadow-[0_18px_50px_rgba(37,99,235,0.55)] active:scale-95 transition flex items-center justify-center text-center leading-snug"
+                style={{
+                  background:
+                    'radial-gradient(circle at 32% 28%, #60A5FA 0%, #2563EB 45%, #1E3A8A 100%)'
+                }}
+              >
+                {t('خاموش کردن', 'Dismiss')}
+              </button>
+            </>
+          ) : (
           <div className="w-full max-w-sm mt-4 space-y-4">
             {r.challenge === 'none' && (
               <button
@@ -19753,7 +19837,7 @@ function SetlifestCore() {
               </p>
             )}
 
-            {r.test ? (
+            {r.test && (
               <button
                 type="button"
                 onClick={stopAlarmRinging}
@@ -19761,19 +19845,9 @@ function SetlifestCore() {
               >
                 {t('بستن امتحان', 'Close test')}
               </button>
-            ) : (
-              <button
-                type="button"
-                onClick={snoozeWakeAlarm}
-                className="w-full py-3 rounded-2xl bg-[#161B26] border border-white/[0.12] text-white/85 hover:text-white text-sm font-black"
-              >
-                {t(
-                  `چرت ${faNum(r.snoozeMin)} دقیقه‌ای`,
-                  `Snooze ${r.snoozeMin} min`
-                )}
-              </button>
             )}
           </div>
+          )}
         </div>
       </div>,
       document.body
@@ -20428,6 +20502,54 @@ function SetlifestCore() {
 
     const renderWakeAlarms = () => (
       <div className="space-y-5">
+        <div className={`rounded-[24px] p-4 ${ui.card}`}>
+          <div className="flex items-center gap-3">
+            {timerState.alarmBackground ? (
+              <img
+                src={timerState.alarmBackground}
+                alt=""
+                className="w-14 h-14 rounded-2xl object-cover shrink-0"
+              />
+            ) : (
+              <span className="w-14 h-14 rounded-2xl bg-[#161B26] border border-white/[0.12] flex items-center justify-center shrink-0">
+                <AlarmClock className="w-6 h-6 text-[#60A5FA]" />
+              </span>
+            )}
+            <span className="flex-1 min-w-0">
+              <span className="block text-sm font-black text-white">
+                {t('بک‌گراند صفحه آلارم', 'Alarm screen background')}
+              </span>
+              <span className="block text-xs font-bold text-white/50 mt-0.5">
+                {timerState.alarmBackground
+                  ? t('عکس انتخاب شده', 'Photo selected')
+                  : t('یه عکس برای صفحه آلارم انتخاب کن', 'Pick a photo for the alarm screen')}
+              </span>
+            </span>
+          </div>
+          <div className="flex gap-2 mt-3">
+            <label className="flex-1 py-2.5 rounded-xl bg-[#1D4ED8] text-white text-xs font-black flex items-center justify-center cursor-pointer">
+              {t('انتخاب عکس', 'Choose photo')}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  handlePickAlarmBackground(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+            {timerState.alarmBackground && (
+              <button
+                type="button"
+                onClick={handleRemoveAlarmBackground}
+                className="px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-black"
+              >
+                {t('حذف', 'Remove')}
+              </button>
+            )}
+          </div>
+        </div>
         {nextWake && (
           <div className={`rounded-[30px] p-5 ${ui.card}`}>
             <div className="flex items-center gap-3">
@@ -20444,10 +20566,7 @@ function SetlifestCore() {
                 </span>
                 <span className="block text-xs font-medium text-white/50 mt-0.5">
                   {wakeCountdown(nextWake.at)}
-                  {nextWake.alarm.snoozeUntil &&
-                  nextWake.alarm.snoozeUntil > timerNow
-                    ? t(' (چرت)', ' (snoozed)')
-                    : ''}
+
                 </span>
               </span>
             </div>
@@ -20668,45 +20787,6 @@ function SetlifestCore() {
                 {t('امتحان این چالش', 'Try this challenge')}
               </button>
             )}
-          </div>
-
-          <div className="flex items-center justify-between gap-3">
-            <span className="flex-1 min-w-0 text-sm font-bold text-white/85">
-              {t('مدت چرت (اسنوز)', 'Snooze length')}
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                disabled={wakeForm.snoozeMin <= 1}
-                aria-label={t('چرت کمتر', 'Shorter snooze')}
-                onClick={() =>
-                  setWakeForm((prev) => ({
-                    ...prev,
-                    snoozeMin: Math.max(1, prev.snoozeMin - 1)
-                  }))
-                }
-                className="w-9 h-9 rounded-xl bg-[#161B26] border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center disabled:opacity-35"
-              >
-                <Minus className="w-4 h-4" />
-              </button>
-              <span className="min-w-14 text-center text-sm font-black tabular-nums">
-                {faNum(wakeForm.snoozeMin)} {t('دقیقه', 'min')}
-              </span>
-              <button
-                type="button"
-                disabled={wakeForm.snoozeMin >= 30}
-                aria-label={t('چرت بیشتر', 'Longer snooze')}
-                onClick={() =>
-                  setWakeForm((prev) => ({
-                    ...prev,
-                    snoozeMin: Math.min(30, prev.snoozeMin + 1)
-                  }))
-                }
-                className="w-9 h-9 rounded-xl bg-[#161B26] border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center disabled:opacity-35"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </div>
           </div>
 
           {wakeFormError && (
@@ -31127,7 +31207,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.6.0</span>
+        <span dir="ltr">1.6.1</span>
       </p>
     </div>
   );

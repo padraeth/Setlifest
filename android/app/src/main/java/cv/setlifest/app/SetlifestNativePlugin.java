@@ -363,6 +363,34 @@ public class SetlifestNativePlugin extends Plugin {
         call.resolve();
     }
 
+    /** User-chosen alarm-screen background photo (JPEG base64). */
+    @PluginMethod
+    public void saveAlarmBackground(PluginCall call) {
+        String base64 = call.getString("base64");
+        if (base64 == null) {
+            call.reject("base64 is required");
+            return;
+        }
+        try {
+            byte[] bytes = Base64.getDecoder().decode(base64);
+            File out = new File(getContext().getFilesDir(), "alarm-background.jpg");
+            try (FileOutputStream stream = new FileOutputStream(out)) {
+                stream.write(bytes);
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("could not save alarm background");
+        }
+    }
+
+    @PluginMethod
+    public void removeAlarmBackground(PluginCall call) {
+        File out = new File(getContext().getFilesDir(), "alarm-background.jpg");
+        //noinspection ResultOfMethodCallIgnored
+        out.delete();
+        call.resolve();
+    }
+
     /** Section requested by a widget tap before the app was ready. */
     @PluginMethod
     public void getLaunchSection(PluginCall call) {

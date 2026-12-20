@@ -4,8 +4,11 @@ import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -16,6 +19,8 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -29,10 +34,10 @@ import java.util.Random;
 /**
  * The full-screen ringing page, like other alarm apps: wakes the
  * screen, shows over the lock screen, big clock + label, a big
- * «خاموش کردن» (Dismiss) button and Snooze for wake alarms. When
- * the alarm has a wake challenge (math / phrase / memory, mirroring
- * the in-app overlay), Dismiss only works after solving it; Snooze
- * always works. Back does nothing — the alarm must be dealt with.
+ * big circular «خاموش کردن» (Dismiss) button at the bottom over
+ * the user's chosen background photo. Tapping it stops the sound
+ * and reveals the writing/challenge section (math / phrase /
+ * memory); solving it finishes. No snooze. Back does nothing.
  */
 public class AlarmActivity extends Activity {
 
@@ -40,6 +45,7 @@ public class AlarmActivity extends Activity {
     private boolean fa = true;
     private String challenge = "none";
     private String expectedAnswer = "";
+    private boolean challengeShown = false;
     private EditText input;
     private TextView errorText;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -95,7 +101,7 @@ public class AlarmActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        // The alarm page stays until dismissed or snoozed.
+        // The alarm page stays until dismissed.
     }
 
     private int dp(int value) {
@@ -113,18 +119,61 @@ public class AlarmActivity extends Activity {
     }
 
     private View buildUi() {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Color.parseColor("#06080D"));
+
+        // User-chosen background photo, full-screen, dimmed so the
+        // clock and challenge stay readable.
+        try {
+            java.io.File bg = new java.io.File(
+                getFilesDir(),
+                "alarm-background.jpg"
+            );
+            if (bg.exists() && bg.length() > 0) {
+                Bitmap bitmap = BitmapFactory.decodeFile(bg.getPath());
+                if (bitmap != null) {
+                    ImageView image = new ImageView(this);
+                    image.setImageBitmap(bitmap);
+                    image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    frame.addView(
+                        image,
+                        new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    );
+                    View dim = new View(this);
+                    dim.setBackgroundColor(Color.argb(140, 0, 0, 0));
+                    frame.addView(
+                        dim,
+                        new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT
+                        )
+                    );
+                }
+            }
+        } catch (Exception ignored) {
+            // plain dark background
+        }
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(Color.parseColor("#06080D"));
-        root.setPadding(dp(28), dp(40), dp(28), dp(40));
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setPadding(dp(28), dp(48), dp(28), dp(36));
+        frame.addView(
+            root,
+            new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        );
 
         String clock = item.optString("time", "");
         if (clock.isEmpty()) {
             clock = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
         }
-        TextView clockView = text(clock, 72, Color.WHITE, true);
-        root.addView(clockView);
+        root.addView(text(clock, 72, Color.WHITE, true));
 
         TextView title = text(
             AlarmScheduler.titleFor(item),
@@ -132,60 +181,83 @@ public class AlarmActivity extends Activity {
             Color.parseColor("#93C5FD"),
             true
         );
-        title.setPadding(0, dp(8), 0, dp(28));
+        title.setPadding(0, dp(8), 0, dp(20));
         root.addView(title);
 
-        if (!"none".equals(challenge)) {
+        // Challenge appears only after the dismiss circle is tapped
+        // (which stops the sound first).
+        if (challengeShown && !"none".equals(challenge)) {
             root.addView(buildChallenge());
-        }
-
-        errorText = text("", 15, Color.parseColor("#F87171"), true);
-        errorText.setPadding(0, dp(10), 0, dp(6));
-        root.addView(errorText);
-
-        Button dismiss = new Button(this);
-        dismiss.setText(fa ? "خاموش کردن" : "Dismiss");
-        dismiss.setTextSize(22);
-        dismiss.setTextColor(Color.WHITE);
-        dismiss.setTypeface(Typeface.DEFAULT_BOLD);
-        dismiss.setBackgroundColor(Color.parseColor("#1D4ED8"));
-        LinearLayout.LayoutParams dismissParams = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            dp(72)
-        );
-        dismissParams.topMargin = dp(18);
-        dismiss.setLayoutParams(dismissParams);
-        dismiss.setOnClickListener(v -> onDismiss());
-        root.addView(dismiss);
-
-        if ("wake".equals(item.optString("kind"))) {
-            int snoozeMin = Math.max(
-                1,
-                Math.min(30, item.optInt("snoozeMin", 5))
-            );
-            Button snooze = new Button(this);
-            snooze.setText(
-                fa
-                    ? "چرت " + snoozeMin + " دقیقه"
-                    : "Snooze " + snoozeMin + " min"
-            );
-            snooze.setTextSize(18);
-            snooze.setTextColor(Color.WHITE);
-            snooze.setBackgroundColor(Color.parseColor("#1F2937"));
-            LinearLayout.LayoutParams snoozeParams =
+            errorText = text("", 15, Color.parseColor("#F87171"), true);
+            errorText.setPadding(0, dp(10), 0, dp(6));
+            root.addView(errorText);
+            Button done = new Button(this);
+            done.setText(fa ? "ثبت و خاموش کردن" : "Submit & dismiss");
+            done.setTextSize(18);
+            done.setTextColor(Color.WHITE);
+            done.setTypeface(Typeface.DEFAULT_BOLD);
+            GradientDrawable doneBg = new GradientDrawable();
+            doneBg.setColor(Color.parseColor("#1D4ED8"));
+            doneBg.setCornerRadius(dp(28));
+            done.setBackground(doneBg);
+            LinearLayout.LayoutParams doneParams =
                 new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     dp(60)
                 );
-            snoozeParams.topMargin = dp(14);
-            snooze.setLayoutParams(snoozeParams);
-            snooze.setOnClickListener(v -> {
-                sendAction(AlarmReceiver.ACTION_SNOOZE);
-                finish();
-            });
-            root.addView(snooze);
+            doneParams.topMargin = dp(16);
+            done.setLayoutParams(doneParams);
+            done.setOnClickListener(v -> onDismiss());
+            root.addView(done);
+            return frame;
         }
-        return root;
+
+        View spacer = new View(this);
+        root.addView(
+            spacer,
+            new LinearLayout.LayoutParams(1, 0, 1f)
+        );
+
+        // Big beautiful circular / crescent dismiss button, bottom.
+        Button dismiss = new Button(this);
+        dismiss.setText(fa ? "خاموش\nکردن" : "Dismiss");
+        dismiss.setTextSize(24);
+        dismiss.setTextColor(Color.WHITE);
+        dismiss.setTypeface(Typeface.DEFAULT_BOLD);
+        GradientDrawable circle = new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[] {
+                Color.parseColor("#3B82F6"),
+                Color.parseColor("#1E3A8A")
+            }
+        );
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setStroke(dp(3), Color.parseColor("#93C5FD"));
+        dismiss.setBackground(circle);
+        dismiss.setElevation(dp(12));
+        LinearLayout.LayoutParams dismissParams = new LinearLayout.LayoutParams(
+            dp(168),
+            dp(168)
+        );
+        dismissParams.gravity = Gravity.CENTER_HORIZONTAL;
+        dismissParams.bottomMargin = dp(28);
+        dismiss.setLayoutParams(dismissParams);
+        dismiss.setOnClickListener(v -> onDismissCircle());
+        root.addView(dismiss);
+        return frame;
+    }
+
+    private void onDismissCircle() {
+        // Stop the sound first, then go to writing/challenge.
+        sendAction(AlarmReceiver.ACTION_STOP_SOUND);
+        if ("none".equals(challenge)) {
+            sendAction(AlarmReceiver.ACTION_DISMISS);
+            finish();
+            return;
+        }
+        challengeShown = true;
+        setContentView(buildUi());
+        if (input != null) input.requestFocus();
     }
 
     private View buildChallenge() {

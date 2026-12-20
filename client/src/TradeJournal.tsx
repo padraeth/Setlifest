@@ -2889,7 +2889,7 @@ export default function TradeJournal({
         `مشاهده اطلاعات معامله ${entry.symbol}`,
         `View trade details ${entry.symbol}`
       )}
-      className="relative w-full rounded-2xl bg-[#11151F] border border-white/[0.08] px-3.5 py-3 text-start overflow-hidden"
+      className="relative w-full rounded-xl bg-[#11151F] border border-white/[0.08] px-3 py-2 text-start overflow-hidden"
     >
       <span
         className="absolute inset-y-0 start-0 w-1"
@@ -2905,21 +2905,25 @@ export default function TradeJournal({
         }}
         aria-hidden="true"
       />
-      <span className="flex items-center gap-2">
+      <span className="flex items-center gap-2 min-h-0">
         <SymbolFlags symbol={entry.symbol} />
-        <span dir="ltr" className="text-sm font-black text-white break-words">
+        <span dir="ltr" className="text-[13px] font-black text-white whitespace-nowrap">
           {entry.symbol.toUpperCase()}
         </span>
-        <BuySellChip direction={entry.direction} />
-        <span className="flex-1 min-w-0 text-center">
-          <span className="block text-[11px] font-bold text-white/40">
+        <span className="flex-1 min-w-0" />
+        <span className="shrink-0 text-end leading-tight">
+          <span className="block text-[11px] font-bold text-white/45 whitespace-nowrap">
             {dateLabel(entry.date)}
-            {entry.time ? ` • ${timeLabel(entry.time)}` : ''}
           </span>
+          {entry.time ? (
+            <span dir="ltr" className="block text-[11px] font-bold text-white/35 whitespace-nowrap tabular-nums">
+              {timeLabel(entry.time)}
+            </span>
+          ) : null}
         </span>
         <span
           dir="ltr"
-          className={`shrink-0 text-sm font-black ${
+          className={`shrink-0 text-[13px] font-black whitespace-nowrap ${
             entry.pnl === undefined ? 'text-white/40' : pnlCls(entry.pnl)
           }`}
         >

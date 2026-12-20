@@ -12,7 +12,7 @@ import java.util.Calendar;
 
 /**
  * Receives the AlarmManager fire broadcast plus the ring
- * notification's Dismiss / Snooze actions. Not exported: only our
+ * notification's Dismiss action. Not exported: only our
  * own PendingIntents (alarm, notification actions, AlarmActivity)
  * can reach it.
  */
@@ -20,7 +20,7 @@ public class AlarmReceiver extends BroadcastReceiver {
 
     static final String ACTION_FIRE = "cv.setlifest.app.ALARM_FIRE";
     static final String ACTION_DISMISS = "cv.setlifest.app.ALARM_DISMISS";
-    static final String ACTION_SNOOZE = "cv.setlifest.app.ALARM_SNOOZE";
+    static final String ACTION_STOP_SOUND = "cv.setlifest.app.ALARM_STOP_SOUND";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -37,9 +37,10 @@ public class AlarmReceiver extends BroadcastReceiver {
         } else if (ACTION_DISMISS.equals(action)) {
             stopRinging(context);
             AlarmScheduler.handleDismiss(context, item);
-        } else if (ACTION_SNOOZE.equals(action)) {
+        } else if (ACTION_STOP_SOUND.equals(action)) {
+            // Dismiss circle tapped: silence the ring, the activity
+            // now shows the writing/challenge section. No snooze.
             stopRinging(context);
-            AlarmScheduler.handleSnooze(context, item);
         }
     }
 

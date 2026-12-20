@@ -113,6 +113,7 @@ function esc(value: string): string {
     .replace(/>/g, '&gt;');
 }
 const DIVIDER = '━━━━━━━━━━━━━━━';
+const SUB_DIVIDER = '┈┈┈┈┈┈┈┈┈┈┈';
 const title = (text: string) => `<b>${esc(text.toUpperCase())}</b>`;
 // Every field line: bullet, ALL-CAPS bold label (• DATE : …).
 const field = (label: string, value: string) =>
@@ -160,14 +161,13 @@ export function formatTradeTelegramMessage(
   const direction =
     entry.direction === 'short' ? t('فروش', 'Sell') : t('خرید', 'Buy');
   const arrow = entry.direction === 'short' ? '↓' : '↑';
+  // Net result: amount only, with a green/red square — no Win/Loss word.
   const result =
-    entry.status === 'open'
-      ? t('باز', 'Open')
-      : entry.status === 'breakeven'
-        ? t('سر به سر', 'Breakeven')
-        : entry.status === 'win'
-          ? t('سود', 'Win')
-          : t('ضرر', 'Loss');
+    entry.pnl !== undefined
+      ? `${money(entry.pnl)} ${entry.pnl < 0 ? '🟥' : entry.pnl > 0 ? '🟩' : '⬜'}`
+      : entry.status === 'open'
+        ? t('باز', 'Open')
+        : '0.00$ ⬜';
 
   // Top line is only the symbol hashtag, nothing else.
   const lines: string[] = [hashtag];
@@ -207,7 +207,7 @@ export function formatTradeTelegramMessage(
       entry.commission !== undefined
         ? t('نتیجه خالص', 'Net result')
         : t('نتیجه', 'Result'),
-      `${result}${entry.pnl !== undefined ? ` (${money(entry.pnl)})` : ''}`
+      result
     )
   );
   lines.push(
@@ -242,6 +242,7 @@ export function formatTradeTelegramMessage(
             ? t('چک‌لیست‌های مهم', 'Important checklists')
             : t('چک‌لیست', 'Checklist');
       const doneCount = items.filter((item) => item.done).length;
+      lines.push(SUB_DIVIDER);
       lines.push(
         `• ${title(`${groupTitle} (${doneCount}/${items.length}) :`)}`
       );
@@ -486,10 +487,10 @@ async function sendPhotoAlbum(
 // Telegram rule: a bot can edit only its OWN messages. So:
 // - pinned message is the bot's -> edit it, appending the line;
 // - pinned message is his (or none) -> the bot sends its own index
-//   message starting with his pinned text copied verbatim (header
-//   preserved), pins it, remembers its id + exact text locally, and
-//   appends there from then on. His original pin is never edited or
-//   deleted by us.
+//   message containing ONLY linked trade lines (no copied/default
+//   header — he explicitly asked for that to stop), pins it,
+//   remembers its id + exact text locally, and appends there.
+//   His original pin is never edited or deleted by us.
 
 export function tradePostLink(channel: string, messageId: number): string {
   const clean = normalizeChannel(channel);
@@ -540,15 +541,26 @@ export function buildIndexLine(
   return `<a href="${esc(link)}">${esc(label)}</a>`;
 }
 
+// The index holds ONLY linked trade lines — never a copied/default
+// header message. Strip anything that is not a linked trade line
+// (e.g. the header copied by older versions) on every update.
+export function stripIndexHeader(html: string): string {
+  return html
+    .split('\n')
+    .filter((line) => /<a href="https:\/\/t\.me\//.test(line))
+    .join('\n');
+}
+
 // Append a line to the index HTML; same trade link never twice.
 export function appendIndexLine(
   existingHtml: string,
   line: string,
   link: string
 ): { text: string; duplicate: boolean } {
-  if (existingHtml.includes(`href="${link}"`))
-    return { text: existingHtml, duplicate: true };
-  const base = existingHtml.replace(/\s+$/, '');
+  const cleaned = stripIndexHeader(existingHtml);
+  if (cleaned.includes(`href="${link}"`))
+    return { text: cleaned, duplicate: true };
+  const base = cleaned.replace(/\s+$/, '');
   return { text: base ? `${base}\n${line}` : line, duplicate: false };
 }
 
@@ -623,7 +635,8 @@ async function createAndPinIndex(
   line: string,
   link: string
 ): Promise<TelegramSendResult> {
-  const { text } = appendIndexLine(headerHtml, line, link);
+  void headerHtml; // never send a default/copied header
+  const { text } = appendIndexLine('', line, link);
   const sent = await telegramJson(settings, 'sendMessage', {
     chat_id: normalizeChannel(settings.channel),
     text,
@@ -691,9 +704,8 @@ async function updatePinnedIndex(
       saveTelegramSettings({ ...settings, indexText: text });
       return { ok: true, indexNote: 'updated' };
     }
-    // Index full: start a continuation index, keeping the header line.
-    const header = settings.indexText.split('\n')[0] || '';
-    return createAndPinIndex(settings, header, line, link);
+    // Index full: start a continuation index with just the new line.
+    return createAndPinIndex(settings, '', line, link);
   }
 
   // First time: look at the channel's pinned message. His index
@@ -742,16 +754,10 @@ async function updatePinnedIndex(
   }
 
   // His pinned message (bot cannot edit it) or none: bot index with
-  // his pinned text copied as the header, then pinned by the bot.
-  const header =
-    pinnedHtml ||
-    (isEn ? '📌 <b>TRADES</b>' : '📌 <b>تریدها</b>');
-  const created = await createAndPinIndex(settings, header, line, link);
-  if (!pinned && created.ok && !created.indexError)
-    created.indexError = 'pinned message #8 not found via getChat';
-  else if (pinned && pinned.message_id !== 8 && created.ok && !created.indexError)
-    created.indexError = `pinned message is #${pinned.message_id}, not #8; its text was copied`;
-  return created;
+  // ONLY the linked trade line — his/default header text is never
+  // copied or re-sent (he deleted it and it came back; now it won't).
+  void pinnedHtml;
+  return createAndPinIndex(settings, '', line, link);
 }
 
 export async function sendTradeToTelegram(

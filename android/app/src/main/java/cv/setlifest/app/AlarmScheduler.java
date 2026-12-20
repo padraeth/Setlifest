@@ -480,7 +480,7 @@ final class AlarmScheduler {
         }
     }
 
-    // ---------- dismiss / snooze (activity, notification, receiver) ----------
+    // ---------- dismiss (activity, notification, receiver) ----------
 
     static void handleDismiss(Context context, JSONObject item) {
         String kind = item.optString("kind");
@@ -523,21 +523,6 @@ final class AlarmScheduler {
         }
     }
 
-    static void handleSnooze(Context context, JSONObject item) {
-        int snoozeMin = Math.max(1, Math.min(30, item.optInt("snoozeMin", 5)));
-        long until = System.currentTimeMillis() + snoozeMin * 60_000L;
-        JSONObject ev = event("wake-snoozed", item, System.currentTimeMillis());
-        try {
-            ev.put("until", until);
-        } catch (Exception ignored) {}
-        queueEvent(context, ev);
-        try {
-            JSONObject next = new JSONObject(item.toString());
-            next.put("triggerAt", until);
-            next.put("snooze", true);
-            upsertItem(context, next);
-        } catch (Exception ignored) {}
-    }
 
     // ---------- ring notification (full-screen intent) ----------
 
@@ -622,26 +607,6 @@ final class AlarmScheduler {
                     PendingIntent.FLAG_IMMUTABLE
             )
         );
-        if ("wake".equals(item.optString("kind"))) {
-            Intent snooze = new Intent(context, AlarmReceiver.class);
-            snooze.setAction(AlarmReceiver.ACTION_SNOOZE);
-            snooze.putExtra("item", item.toString());
-            int snoozeMin = Math.max(
-                1,
-                Math.min(30, item.optInt("snoozeMin", 5))
-            );
-            builder.addAction(
-                android.R.drawable.ic_lock_idle_alarm,
-                fa ? "چرت " + snoozeMin + " دقیقه" : "Snooze " + snoozeMin + " min",
-                PendingIntent.getBroadcast(
-                    context,
-                    requestCode(item.optString("key")) + 4,
-                    snooze,
-                    PendingIntent.FLAG_UPDATE_CURRENT |
-                        PendingIntent.FLAG_IMMUTABLE
-                )
-            );
-        }
         return builder.build();
     }
 
