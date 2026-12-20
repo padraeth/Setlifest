@@ -62,6 +62,9 @@ public class AlarmActivity extends Activity {
         fa = !"en".equals(item.optString("lang", "fa"));
         challenge = item.optString("challenge", "none");
         if (!"wake".equals(item.optString("kind"))) challenge = "none";
+        // Activity made it up: it owns the page now (lock screen
+        // included), so the overlay fallback steps aside.
+        AlarmOverlay.hide();
 
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);

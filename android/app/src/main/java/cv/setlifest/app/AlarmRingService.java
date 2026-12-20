@@ -24,9 +24,7 @@ import java.io.File;
  * Keeps the alarm ringing with the app closed / screen off: loops
  * the ring sound (the user's picked file when exported, else the
  * system alarm tone) on the alarm audio stream and vibrates, until
- * Dismiss/Snooze or a safety timeout (wake 30 min, timer/pomodoro
- * 2 min — the in-app ring stops at 30s, native gets longer because
- * nobody may be looking at the phone).
+ * Dismiss or the hard 2-minute auto-stop (all kinds).
  */
 public class AlarmRingService extends Service {
 
@@ -37,7 +35,12 @@ public class AlarmRingService extends Service {
     private Vibrator vibrator;
     private PowerManager.WakeLock wakeLock;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable timeout = () -> stopSelf();
+    // Hard cap: every alarm (wake/timer/pomodoro) auto-stops
+    // after 2 minutes — never rings on and on.
+    private final Runnable timeout = () -> {
+        AlarmOverlay.hide();
+        stopSelf();
+    };
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -85,9 +88,15 @@ public class AlarmRingService extends Service {
                 "setlifest:alarm"
             );
             wakeLock.setReferenceCounted(false);
-            wakeLock.acquire(31 * 60_000L);
+            wakeLock.acquire(3 * 60_000L);
         }
 
+        // Guaranteed full-screen page over any app (Telegram
+        // included): overlay window, since MIUI can swallow the
+        // activity launch and Android downgrades the full-screen
+        // notification to a heads-up banner while unlocked.
+        // AlarmActivity hides this overlay if it comes up.
+        AlarmOverlay.show(this, item);
         if (item.optBoolean("sound", true)) {
             startSound(item.optString("kind", "wake"));
         }
@@ -108,10 +117,7 @@ public class AlarmRingService extends Service {
             () -> AlarmScheduler.launchAlarmActivity(this, ringItem),
             1500
         );
-        long limit = "wake".equals(item.optString("kind"))
-            ? 30 * 60_000L
-            : 2 * 60_000L;
-        handler.postDelayed(timeout, limit);
+        handler.postDelayed(timeout, 2 * 60_000L);
         return START_NOT_STICKY;
     }
 

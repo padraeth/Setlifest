@@ -286,6 +286,7 @@ export type TelegramSendResult = {
   ok: boolean;
   error?: string;
   messageId?: number;
+  messageIds?: number[];
   // Pinned-index outcome, reported to the user in the toast.
   indexNote?: 'created' | 'updated' | 'duplicate';
   indexError?: string;
@@ -332,10 +333,15 @@ async function telegramCall(
           | { message_id?: number }
           | Array<{ message_id?: number }>
           | undefined;
-        const messageId = Array.isArray(r)
-          ? r[0]?.message_id
-          : r?.message_id;
-        return { ok: true, messageId, result: data.result };
+        const messageIds = (Array.isArray(r) ? r : [r])
+          .map((m) => m?.message_id)
+          .filter((id): id is number => typeof id === 'number');
+        return {
+          ok: true,
+          messageId: messageIds[0],
+          messageIds,
+          result: data.result
+        };
       }
       lastError = data?.description || `HTTP ${res.status}`;
       // Client errors (bad token, bot not admin, chat not found) will
@@ -374,18 +380,19 @@ async function sendLongText(
   text: string
 ): Promise<TelegramSendResult> {
   let rest = text;
-  let firstId: number | undefined;
+  const ids: number[] = [];
   while (rest.length > 4096) {
     let cut = rest.lastIndexOf('\n', 4096);
     if (cut < 1000) cut = 4096;
     const part = await sendText(settings, rest.slice(0, cut));
-    if (!part.ok) return part;
-    if (firstId === undefined) firstId = part.messageId;
+    if (!part.ok) return { ...part, messageId: ids[0], messageIds: ids };
+    ids.push(...(part.messageIds ?? []));
     rest = rest.slice(cut).replace(/^\n+/, '');
   }
   const last = await sendText(settings, rest);
-  return firstId !== undefined && last.ok
-    ? { ...last, messageId: firstId }
+  ids.push(...(last.messageIds ?? []));
+  return ids.length
+    ? { ...last, messageId: ids[0], messageIds: ids }
     : last;
 }
 
@@ -543,11 +550,11 @@ async function sendPhotoAlbum(
     })
   );
   const sent = results.filter((r) => r.ok).length;
-  const firstId = results.find((r) => r.messageId)?.messageId;
+  const ids = results.flatMap((r) => r.messageIds ?? []);
   lastError = results.find((r) => !r.ok)?.error || lastError;
   return sent === photos.length
-    ? { ok: true, messageId: firstId }
-    : { ok: false, error: lastError, messageId: firstId };
+    ? { ok: true, messageId: ids[0], messageIds: ids }
+    : { ok: false, error: lastError, messageId: ids[0], messageIds: ids };
 }
 
 
@@ -626,10 +633,43 @@ export function appendIndexLine(
   if (existingHtml.includes(`href="${link}"`))
     return { text: existingHtml, duplicate: true };
   const base = existingHtml.replace(/\s+$/, '');
-  return { text: base ? `${base}\n${line}` : line, duplicate: false };
+  const sep = base.endsWith('Journey :') ? '\n\n' : '\n';
+  return { text: base ? `${base}${sep}${line}` : line, duplicate: false };
 }
 
 const INDEX_LINK_LINE = /<a href="https:\/\/t\.me\//;
+
+// His pinned header, exactly as in his screenshot:
+// TRADE, blank lines, 2027, dashed line, Journey :
+export const INDEX_HEADER =
+  'TRADE\n\n\n2027\n----------------------------------------\nJourney :';
+
+// Index text is always his header above the linked trade lines,
+// nothing else — restoring it verbatim whenever an older build
+// stripped or changed it.
+export function ensureIndexHeader(html: string): string {
+  const lines = html
+    .split('\n')
+    .filter((line) => INDEX_LINK_LINE.test(line));
+  return lines.length
+    ? `${INDEX_HEADER}\n\n${lines.join('\n')}`
+    : INDEX_HEADER;
+}
+
+// Remove the linked line(s) pointing at the given post ids.
+export function removeIndexLines(
+  html: string,
+  messageIds: number[]
+): string {
+  const kept = html
+    .split('\n')
+    .filter(
+      (line) =>
+        !messageIds.some((id) => line.includes(`/${id}"`))
+    )
+    .join('\n');
+  return ensureIndexHeader(kept);
+}
 
 // True when the index still carries its previous (non-link) texts.
 export function hasIndexHeader(html: string): boolean {
@@ -732,9 +772,9 @@ async function createAndPinIndex(
   line: string,
   link: string
 ): Promise<TelegramSendResult> {
-  // Base is his previous pinned text, copied verbatim; only the
-  // new trade line is added below it.
-  const { text } = appendIndexLine(baseHtml, line, link);
+  // Header exactly as his screenshot; only the new trade line is
+  // added below the previous lines.
+  const { text } = appendIndexLine(ensureIndexHeader(baseHtml), line, link);
   const sent = await telegramJson(settings, 'sendMessage', {
     chat_id: normalizeChannel(settings.channel),
     text,
@@ -807,15 +847,9 @@ async function updatePinnedIndex(
     settings.indexChannel === channel &&
     settings.indexText !== undefined
   ) {
-    // Restore previous texts first if an older build stripped
-    // them from the stored index; otherwise touch nothing.
-    let baseHtml = settings.indexText;
-    if (!hasIndexHeader(baseHtml)) {
-      const info = await (prefetched ?? fetchPinnedInfo(settings)).catch(
-        () => null
-      );
-      if (info) baseHtml = restoreIndexHeader(baseHtml, info.pinnedHtml);
-    }
+    // Header exactly as his screenshot (TRADE / 2027 / dashed
+    // line / Journey :), previous trade lines kept below it.
+    const baseHtml = ensureIndexHeader(settings.indexText);
     const { text, duplicate } = appendIndexLine(baseHtml, line, link);
     if (duplicate && text === settings.indexText)
       return { ok: true, indexNote: 'duplicate' };
@@ -838,7 +872,7 @@ async function updatePinnedIndex(
     }
     // Index full: continuation keeps the previous header texts
     // verbatim, then the new line. The old index stays untouched.
-    return createAndPinIndex(settings, indexHeaderPrefix(baseHtml), line, link);
+    return createAndPinIndex(settings, INDEX_HEADER, line, link);
   }
 
   // First time: look at the channel's pinned message. His index
@@ -850,13 +884,17 @@ async function updatePinnedIndex(
 
   if (pinned && botId && pinned.from?.id === botId) {
     // Bot's own pinned message: adopt and edit it in place.
-    const { text, duplicate } = appendIndexLine(pinnedHtml, line, link);
+    const { text, duplicate } = appendIndexLine(
+      ensureIndexHeader(pinnedHtml),
+      line,
+      link
+    );
     if (duplicate) {
       saveTelegramSettings({
         ...settings,
         indexMessageId: pinned.message_id,
         indexChannel: channel,
-        indexText: pinnedHtml
+        indexText: text
       });
       return { ok: true, indexNote: 'duplicate' };
     }
@@ -900,8 +938,7 @@ export async function sendTradeToTelegram(
   const needsPinnedInfo =
     !settings.indexMessageId ||
     settings.indexChannel !== channel ||
-    settings.indexText === undefined ||
-    !hasIndexHeader(settings.indexText);
+    settings.indexText === undefined;
   const prefetched = needsPinnedInfo
     ? fetchPinnedInfo(settings).catch(
         (): PinnedInfo => ({ pinnedHtml: '' })
@@ -919,8 +956,14 @@ export async function sendTradeToTelegram(
           ? await sendOnePhoto(settings, photos[0] as string, caption)
           : await sendPhotoAlbum(settings, photos, caption);
       if (!sent.ok) photoError = sent.error || 'photo send failed';
-      else if (!caption) result = await sendLongText(settings, text);
-      else result = sent;
+      else if (!caption) {
+        const textResult = await sendLongText(settings, text);
+        const ids = [
+          ...(sent.messageIds ?? []),
+          ...(textResult.messageIds ?? [])
+        ];
+        result = { ...textResult, messageId: ids[0], messageIds: ids };
+      } else result = sent;
     } catch (error) {
       photoError =
         error instanceof Error ? error.message : 'photo unreadable';
@@ -981,4 +1024,74 @@ export function sendTelegramTest(
       ? '✅ Setlifest test — trade posts will appear here.'
       : '✅ تست Setlifest — تریدها اینجا ارسال می‌شوند.'
   );
+}
+
+// Deleting a trade in the app deletes its Telegram channel
+// message(s) and removes its line from the pinned index.
+// Message ids are stored on the trade at send time; for older
+// trades sent before that, the id is recovered from the pinned
+// index line matching this trade's symbol/date/result.
+export async function deleteTradeFromTelegram(
+  settings: TradeTelegramSettings,
+  entry: TradeJournalEntry,
+  isEn: boolean
+): Promise<TelegramSendResult> {
+  if (!settings.botToken) return { ok: false, error: 'no-token' };
+  const channel = normalizeChannel(entry.telegramChannel || settings.channel);
+  const ids = [...new Set(entry.telegramMessageIds ?? [])];
+  const indexText = settings.indexText ?? '';
+  if (!ids.length && indexText) {
+    const label = buildIndexLine(entry, isEn, 'LINK')
+      .replace(/<[^>]+>/g, '');
+    for (const line of indexText.split('\n')) {
+      if (!line.replace(/<[^>]+>/g, '').includes(label)) continue;
+      const match = line.match(/href="https:\/\/t\.me\/[^"]+\/(\d+)"/);
+      if (match) ids.push(Number(match[1]));
+    }
+  }
+  if (!ids.length && !indexText)
+    return { ok: false, error: 'no-telegram-message' };
+
+  const errors: string[] = [];
+  await Promise.all(
+    ids.map(async (messageId) => {
+      const deleted = await telegramJson(settings, 'deleteMessage', {
+        chat_id: channel,
+        message_id: messageId
+      });
+      // Already gone counts as deleted.
+      if (
+        !deleted.ok &&
+        !/message to delete not found|message_id_invalid/i.test(
+          deleted.error || ''
+        )
+      )
+        errors.push(deleted.error || 'delete failed');
+    })
+  );
+
+  // Remove its line from the pinned index, header untouched.
+  if (
+    ids.length &&
+    settings.indexMessageId &&
+    settings.indexChannel === channel &&
+    settings.indexText !== undefined
+  ) {
+    const text = removeIndexLines(settings.indexText, ids);
+    if (text !== settings.indexText) {
+      const edited = await telegramJson(settings, 'editMessageText', {
+        chat_id: channel,
+        message_id: settings.indexMessageId,
+        text,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      });
+      if (edited.ok || /message is not modified/i.test(edited.error || ''))
+        saveTelegramSettings({ ...settings, indexText: text });
+      else errors.push(edited.error || 'index edit failed');
+    }
+  }
+  return errors.length
+    ? { ok: false, error: errors.join('; '), messageIds: ids }
+    : { ok: true, messageIds: ids };
 }

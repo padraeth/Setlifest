@@ -50,6 +50,10 @@ export type TradeJournalEntry = {
   images?: string[]; // chart photos, data URLs (max 10)
   voice?: string; // voice note, data URL
   voiceDuration?: number; // seconds
+  // Telegram channel post(s) for this trade, so deleting the
+  // trade can delete its channel message(s) + pinned line.
+  telegramMessageIds?: number[];
+  telegramChannel?: string;
 };
 
 const TRADE_STATUSES: TradeStatus[] = ['open', 'win', 'loss', 'breakeven'];
@@ -314,6 +318,19 @@ export function normalizeTradeJournal(raw: unknown): TradeJournalEntry[] {
         finiteNumber(x.voiceDuration) !== undefined &&
         Number(x.voiceDuration) > 0
           ? Math.min(3600, Math.round(Number(x.voiceDuration)))
+          : undefined,
+      telegramMessageIds: Array.isArray(x.telegramMessageIds)
+        ? [
+            ...new Set(
+              x.telegramMessageIds
+                .map((id) => Number(id))
+                .filter((id) => Number.isInteger(id) && id > 0)
+            )
+          ].slice(0, 20)
+        : undefined,
+      telegramChannel:
+        typeof x.telegramChannel === 'string' && x.telegramChannel.trim()
+          ? x.telegramChannel.trim().slice(0, 100)
           : undefined
     }));
 }

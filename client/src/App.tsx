@@ -20489,15 +20489,15 @@ function SetlifestCore() {
       const m = diffMin % 60;
       if (h >= 24)
         return t(
-          `${faNum(Math.floor(h / 24))} روز و ${faNum(h % 24)} ساعت دیگه`,
+          `${faNum(Math.floor(h / 24))} روز و ${faNum(h % 24)} ساعت مانده`,
           `in ${Math.floor(h / 24)}d ${h % 24}h`
         );
       if (h > 0)
         return t(
-          `${faNum(h)} ساعت و ${faNum(m)} دقیقه دیگه`,
+          `${faNum(h)} ساعت و ${faNum(m)} دقیقه مانده`,
           `in ${h}h ${m}m`
         );
-      return t(`${faNum(m)} دقیقه دیگه`, `in ${m}m`);
+      return t(`${faNum(m)} دقیقه مانده`, `in ${m}m`);
     };
 
     const renderWakeAlarms = () => (
@@ -20849,6 +20849,12 @@ function SetlifestCore() {
                         {alarm.label ? `${alarm.label} • ` : ''}
                         {wakeDaysLabel(alarm)}
                       </span>
+                      {alarm.enabled && nextWakeAlarmAt(alarm, timerNow) && (
+                        <span className="block text-xs font-black text-emerald-300 mt-1">
+                          ⏳{' '}
+                          {wakeCountdown(nextWakeAlarmAt(alarm, timerNow))}
+                        </span>
+                      )}
                       <span className="flex items-center gap-1.5 text-xs font-bold text-[#60A5FA] mt-1">
                         <meta.icon className="w-3.5 h-3.5 shrink-0" />
                         {t('چالش', 'Challenge')}: {t(meta.fa, meta.en)}
@@ -31216,7 +31222,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.6.3</span>
+        <span dir="ltr">1.6.4</span>
       </p>
     </div>
   );

@@ -594,7 +594,9 @@ final class AlarmScheduler {
             Bundle creatorOptions = null;
             if (Build.VERSION.SDK_INT >= 34) {
                 ActivityOptions options = ActivityOptions.makeBasic();
-                options.setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                options.setPendingIntentCreatorBackgroundActivityStartMode(
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                );
                 creatorOptions = options.toBundle();
             }
             PendingIntent pending = PendingIntent.getActivity(
@@ -643,7 +645,9 @@ final class AlarmScheduler {
         Bundle creatorOptions = null;
         if (Build.VERSION.SDK_INT >= 34) {
             ActivityOptions options = ActivityOptions.makeBasic();
-            options.setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+            options.setPendingIntentCreatorBackgroundActivityStartMode(
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            );
             creatorOptions = options.toBundle();
         }
         PendingIntent fullScreenPending = PendingIntent.getActivity(
@@ -657,13 +661,25 @@ final class AlarmScheduler {
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(context, CHANNEL_ID)
             : new Notification.Builder(context);
+        Intent deleteIntent = new Intent(context, AlarmReceiver.class);
+        deleteIntent.setAction(AlarmReceiver.ACTION_DISMISS);
+        deleteIntent.putExtra("item", item.toString());
         builder
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setDeleteIntent(
+                PendingIntent.getBroadcast(
+                    context,
+                    requestCode(item.optString("key")) + 4,
+                    deleteIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT |
+                        PendingIntent.FLAG_IMMUTABLE
+                )
+            )
             .setContentTitle(titleFor(item))
             .setContentText(item.optString("time", ""))
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOngoing(true)
+            .setOngoing(false)
             .setAutoCancel(false)
             .setContentIntent(fullScreenPending)
             .setFullScreenIntent(fullScreenPending, true);

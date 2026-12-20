@@ -42,6 +42,7 @@ import {
 } from './TradeData';
 import { CurrencyFlag } from './TradeSection';
 import {
+  deleteTradeFromTelegram,
   loadTelegramSettings,
   sendTradeToTelegram
 } from './TradeTelegram';
@@ -1052,6 +1053,8 @@ export default function TradeJournal({
   onBack: () => void;
 }) {
   const t = (fa: string, en: string) => (isEn ? en : fa);
+  const allEntriesRef = useRef(allEntries);
+  allEntriesRef.current = allEntries;
   const [tab, setTab] = useState<'dashboard' | 'trades'>('dashboard');
   const [form, setForm] = useState<JournalForm>(emptyForm);
   const [period, setPeriod] = useState<Period>('all');
@@ -1216,6 +1219,23 @@ export default function TradeJournal({
       }
     });
     setTelegramSendingId(null);
+    // Remember the channel message(s) on the trade so deleting
+    // the trade later deletes them + its pinned line.
+    if (result.messageIds?.length) {
+      const ids = [
+        ...new Set([
+          ...(entry.telegramMessageIds ?? []),
+          ...result.messageIds
+        ])
+      ];
+      onChange(
+        allEntriesRef.current.map((x) =>
+          x.id === entry.id
+            ? { ...x, telegramMessageIds: ids, telegramChannel: settings.channel }
+            : x
+        )
+      );
+    }
     if (result.ok)
       showTelegramToast(
         true,
@@ -1942,7 +1962,14 @@ export default function TradeJournal({
       image: form.images[0] || undefined,
       images: form.images.length ? form.images.slice(0, MAX_TRADE_PHOTOS) : undefined,
       voice: form.voice || undefined,
-      voiceDuration: form.voice ? form.voiceDuration || undefined : undefined
+      voiceDuration: form.voice ? form.voiceDuration || undefined : undefined,
+      telegramMessageIds: form.editingId
+        ? allEntries.find((x) => x.id === form.editingId)
+            ?.telegramMessageIds
+        : undefined,
+      telegramChannel: form.editingId
+        ? allEntries.find((x) => x.id === form.editingId)?.telegramChannel
+        : undefined
     };
     onChange(
       form.editingId
@@ -2508,9 +2535,37 @@ export default function TradeJournal({
   };
 
   const deleteEntry = (id: string) => {
-    onChange(allEntries.filter((x) => x.id !== id));
+    const entry = allEntriesRef.current.find((x) => x.id === id);
+    onChange(allEntriesRef.current.filter((x) => x.id !== id));
     setConfirmDeleteId(null);
     closeForm();
+    // Deleting a trade deletes its Telegram channel message(s)
+    // and its line in the pinned index too.
+    if (entry) {
+      const settings = loadTelegramSettings();
+      if (settings.botToken) {
+        void deleteTradeFromTelegram(settings, entry, isEn).then(
+          (result) => {
+            if (result.ok)
+              showTelegramToast(
+                true,
+                t(
+                  '✅ پیام ترید از کانال تلگرام و پین حذف شد.',
+                  '✅ Trade post and pinned line deleted from Telegram.'
+                )
+              );
+            else if (result.error !== 'no-telegram-message')
+              showTelegramToast(
+                false,
+                t(
+                  `حذف از تلگرام نشد: ${result.error || ''}`,
+                  `Telegram delete failed: ${result.error || ''}`
+                )
+              );
+          }
+        );
+      }
+    }
   };
   const saveChallenge = (next: ChallengeSettings) => {
     saveJournalSettings({

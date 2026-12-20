@@ -35,6 +35,7 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (ACTION_FIRE.equals(action)) {
             fire(context, item);
         } else if (ACTION_DISMISS.equals(action)) {
+            AlarmOverlay.hide();
             stopRinging(context);
             AlarmScheduler.handleDismiss(context, item);
         } else if (ACTION_STOP_SOUND.equals(action)) {
