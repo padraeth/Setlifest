@@ -2333,7 +2333,7 @@ function normalizeWakeAlarms(raw) {
       ),
       lastFiredKey:
         typeof item.lastFiredKey === 'string' ? item.lastFiredKey : '',
-      // Snooze removed (v1.6.1): old snooze times are dropped.
+      // Snooze removed (v1.6.2): old snooze times are dropped.
       snoozeUntil: null
     });
   }
@@ -31207,7 +31207,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.6.1</span>
+        <span dir="ltr">1.6.2</span>
       </p>
     </div>
   );
