@@ -288,7 +288,7 @@ export type TelegramSendResult = {
   messageId?: number;
   messageIds?: number[];
   // Pinned-index outcome, reported to the user in the toast.
-  indexNote?: 'created' | 'updated' | 'duplicate';
+  indexNote?: 'created' | 'updated' | 'duplicate' | 'deleted';
   indexError?: string;
   result?: unknown;
 };
@@ -644,17 +644,8 @@ const INDEX_LINK_LINE = /<a href="https:\/\/t\.me\//;
 export const INDEX_HEADER =
   'TRADE\n\n\n2027\n----------------------------------------\nJourney :';
 
-// Index text is always his header above the linked trade lines,
-// nothing else — restoring it verbatim whenever an older build
-// stripped or changed it.
-export function ensureIndexHeader(html: string): string {
-  const lines = html
-    .split('\n')
-    .filter((line) => INDEX_LINK_LINE.test(line));
-  return lines.length
-    ? `${INDEX_HEADER}\n\n${lines.join('\n')}`
-    : INDEX_HEADER;
-}
+// Deleted pinned texts are never restored (his word 2026-12-20):
+// the current pinned text is the base, only new lines append.
 
 // Remove the linked line(s) pointing at the given post ids.
 export function removeIndexLines(
@@ -668,7 +659,7 @@ export function removeIndexLines(
         !messageIds.some((id) => line.includes(`/${id}"`))
     )
     .join('\n');
-  return ensureIndexHeader(kept);
+  return kept.replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
 }
 
 // True when the index still carries its previous (non-link) texts.
@@ -685,20 +676,6 @@ export function indexHeaderPrefix(html: string): string {
   return (firstLink < 0 ? lines : lines.slice(0, firstLink))
     .join('\n')
     .replace(/\s+$/, '');
-}
-
-// If an older build stripped the header from the stored index,
-// put the previous texts back (from the channel's pinned message)
-// above the existing trade lines. Nothing else is touched.
-export function restoreIndexHeader(
-  storedHtml: string,
-  pinnedHtml: string
-): string {
-  if (hasIndexHeader(storedHtml) || !hasIndexHeader(pinnedHtml))
-    return storedHtml;
-  const header = indexHeaderPrefix(pinnedHtml);
-  const lines = storedHtml.replace(/^\s+/, '');
-  return header ? (lines ? `${header}\n\n${lines}` : header) : storedHtml;
 }
 
 type TgEntity = {
@@ -772,9 +749,9 @@ async function createAndPinIndex(
   line: string,
   link: string
 ): Promise<TelegramSendResult> {
-  // Header exactly as his screenshot; only the new trade line is
-  // added below the previous lines.
-  const { text } = appendIndexLine(ensureIndexHeader(baseHtml), line, link);
+  // Base text verbatim as it currently is; only the new line added.
+  // Deleted texts are never restored (his word, 2026-12-20).
+  const { text } = appendIndexLine(baseHtml, line, link);
   const sent = await telegramJson(settings, 'sendMessage', {
     chat_id: normalizeChannel(settings.channel),
     text,
@@ -847,9 +824,19 @@ async function updatePinnedIndex(
     settings.indexChannel === channel &&
     settings.indexText !== undefined
   ) {
-    // Header exactly as his screenshot (TRADE / 2027 / dashed
-    // line / Journey :), previous trade lines kept below it.
-    const baseHtml = ensureIndexHeader(settings.indexText);
+    // Respect manual deletions: if the bot index is still pinned,
+    // its current text is the base (deleted lines stay deleted).
+    // If it is no longer pinned, he removed it — do not resurrect.
+    const info = await (prefetched ?? fetchPinnedInfo(settings));
+    if (!info.pinned || info.pinned.message_id !== settings.indexMessageId) {
+      saveTelegramSettings({
+        ...settings,
+        indexMessageId: undefined,
+        indexText: undefined
+      });
+      return { ok: true, indexNote: 'deleted' };
+    }
+    const baseHtml = info.pinnedHtml;
     const { text, duplicate } = appendIndexLine(baseHtml, line, link);
     if (duplicate && text === settings.indexText)
       return { ok: true, indexNote: 'duplicate' };
@@ -872,7 +859,7 @@ async function updatePinnedIndex(
     }
     // Index full: continuation keeps the previous header texts
     // verbatim, then the new line. The old index stays untouched.
-    return createAndPinIndex(settings, INDEX_HEADER, line, link);
+    return createAndPinIndex(settings, '', line, link);
   }
 
   // First time: look at the channel's pinned message. His index
@@ -884,11 +871,7 @@ async function updatePinnedIndex(
 
   if (pinned && botId && pinned.from?.id === botId) {
     // Bot's own pinned message: adopt and edit it in place.
-    const { text, duplicate } = appendIndexLine(
-      ensureIndexHeader(pinnedHtml),
-      line,
-      link
-    );
+    const { text, duplicate } = appendIndexLine(pinnedHtml, line, link);
     if (duplicate) {
       saveTelegramSettings({
         ...settings,
@@ -930,20 +913,11 @@ export async function sendTradeToTelegram(
     return { ok: false, error: 'no-token' };
   const text = formatTradeTelegramMessage(entry, options);
   const photos = tradePhotos(entry).slice(0, 10);
-  // While the trade uploads, fetch pinned info in parallel — but
-  // only when the index update will need it (first time, or a
-  // stripped header to restore). Known index with its texts
-  // intact needs no extra calls at all.
-  const channel = normalizeChannel(settings.channel);
-  const needsPinnedInfo =
-    !settings.indexMessageId ||
-    settings.indexChannel !== channel ||
-    settings.indexText === undefined;
-  const prefetched = needsPinnedInfo
-    ? fetchPinnedInfo(settings).catch(
-        (): PinnedInfo => ({ pinnedHtml: '' })
-      )
-    : undefined;
+  // While the trade uploads, fetch pinned info in parallel so
+  // manual deletions in the pinned message are respected.
+  const prefetched = fetchPinnedInfo(settings).catch(
+    (): PinnedInfo => ({ pinnedHtml: '' })
+  );
   let result: TelegramSendResult;
   if (photos.length) {
     let photoError = '';

@@ -2720,7 +2720,7 @@ function GlobalStyles() {
         background: #1E293B;
         border-radius: 999px;
       }
-      /* Checklist rows: hold 1s to drag. No callout/text selection
+      /* Checklist rows: quick hold to drag. No callout/text selection
          while holding; selection returns while editing the text. */
       [data-long-press-row] {
         -webkit-touch-callout: none;
@@ -5834,7 +5834,7 @@ function SetlifestCore() {
   const [dropSuppressId, setDropSuppressId] = useState(null); // row that just dropped (no transform transition for a frame)
   const dragRef = useRef(null);
   const dividerHoldRef = useRef(null);
-  const longPressRef = useRef(null); // pending/active 1s hold-to-drag on a checklist row
+  const longPressRef = useRef(null); // pending/active quick hold-to-drag on a checklist row
   const suppressClickUntilRef = useRef(0); // swallow the click that ends a long-press drag
   const [dividerArmedId, setDividerArmedId] = useState(null);
 
@@ -17505,8 +17505,27 @@ function SetlifestCore() {
       dy: 0,
       height: fromRect.height,
       rects,
-      pointerId: e.pointerId
+      pointerId: e.pointerId,
+      lastClientY: e.clientY,
+      startScrollY: window.scrollY,
+      scrollRaf: null
     };
+    const autoScroll = () => {
+      const d = dragRef.current;
+      if (!d) return;
+      const edge = 96;
+      const y = d.lastClientY;
+      let delta = 0;
+      if (y < edge) delta = -Math.ceil((edge - y) / 4);
+      else if (y > window.innerHeight - edge)
+        delta = Math.ceil((y - (window.innerHeight - edge)) / 4);
+      if (delta) {
+        window.scrollBy(0, delta);
+        moveDrag({ pointerId: d.pointerId, clientY: d.lastClientY });
+      }
+      d.scrollRaf = requestAnimationFrame(autoScroll);
+    };
+    dragRef.current.scrollRaf = requestAnimationFrame(autoScroll);
     setDragState({
       listKey: cfg.listKey,
       id: cfg.id,
@@ -17526,7 +17545,8 @@ function SetlifestCore() {
   const moveDrag = (e) => {
     const d = dragRef.current;
     if (!d || e.pointerId !== d.pointerId) return;
-    const dy = e.clientY - d.startY;
+    d.lastClientY = e.clientY;
+    const dy = e.clientY - d.startY + (window.scrollY - d.startScrollY);
     const center = d.rects[d.fromIndex].top + d.height / 2 + dy;
     let toIndex = d.fromIndex;
     d.rects.forEach((r, i) => {
@@ -17550,6 +17570,7 @@ function SetlifestCore() {
   const endDrag = (e, commit = true) => {
     const d = dragRef.current;
     if (!d || (e && e.pointerId !== d.pointerId)) return;
+    if (d.scrollRaf) cancelAnimationFrame(d.scrollRaf);
     dragRef.current = null;
     setDragState(null);
     if (commit && d.toIndex !== d.fromIndex) {
@@ -17563,11 +17584,11 @@ function SetlifestCore() {
   // siblings slide out of the way with a smooth transition.
   const dragRowProps = (listKey, id, index) => {
     let transform;
-    let transition = 'transform 230ms cubic-bezier(0.2, 0, 0, 1)';
+    let transition = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)';
     let zIndex;
     if (dragState && dragState.listKey === listKey) {
       if (dragState.id === id) {
-        transform = `translateY(${dragState.dy}px) scale(1.02)`;
+        transform = `translateY(${dragState.dy}px) scale(1.03)`;
         transition = 'none';
         zIndex = 30;
       } else if (dragState.fromIndex < index && index <= dragState.toIndex) {
@@ -17608,8 +17629,8 @@ function SetlifestCore() {
       tabIndex: 0,
       role: 'group',
       'aria-label': t(
-        'یک ثانیه نگه دارید و بکشید برای جابه‌جایی',
-        'Hold for 1 second and drag to reorder'
+        'نگه دارید و بکشید برای جابه‌جایی',
+        'Hold and drag to reorder'
       ),
       onPointerDown: (e) => {
         if (e.button !== undefined && e.button > 0) return;
@@ -17665,7 +17686,7 @@ function SetlifestCore() {
             },
             cfg
           );
-        }, 1000);
+        }, 220);
         longPressRef.current = hold;
       },
       onPointerMove: (e) => {
@@ -17674,8 +17695,8 @@ function SetlifestCore() {
         hold.lastY = e.clientY;
         if (!hold.activated) {
           if (
-            Math.abs(e.clientY - hold.startY) > 10 ||
-            Math.abs(e.clientX - hold.startX) > 10
+            Math.abs(e.clientY - hold.startY) > 14 ||
+            Math.abs(e.clientX - hold.startX) > 14
           )
             cancelHold(hold);
           return;
@@ -17763,7 +17784,7 @@ function SetlifestCore() {
               },
               cfg
             );
-          }, 1000);
+          }, 220);
           dividerHoldRef.current = hold;
         }}
         onPointerMove={(e) => {
@@ -20502,54 +20523,6 @@ function SetlifestCore() {
 
     const renderWakeAlarms = () => (
       <div className="space-y-5">
-        <div className={`rounded-[24px] p-4 ${ui.card}`}>
-          <div className="flex items-center gap-3">
-            {timerState.alarmBackground ? (
-              <img
-                src={timerState.alarmBackground}
-                alt=""
-                className="w-14 h-14 rounded-2xl object-cover shrink-0"
-              />
-            ) : (
-              <span className="w-14 h-14 rounded-2xl bg-[#161B26] border border-white/[0.12] flex items-center justify-center shrink-0">
-                <AlarmClock className="w-6 h-6 text-[#60A5FA]" />
-              </span>
-            )}
-            <span className="flex-1 min-w-0">
-              <span className="block text-sm font-black text-white">
-                {t('بک‌گراند صفحه آلارم', 'Alarm screen background')}
-              </span>
-              <span className="block text-xs font-bold text-white/50 mt-0.5">
-                {timerState.alarmBackground
-                  ? t('عکس انتخاب شده', 'Photo selected')
-                  : t('یه عکس برای صفحه آلارم انتخاب کن', 'Pick a photo for the alarm screen')}
-              </span>
-            </span>
-          </div>
-          <div className="flex gap-2 mt-3">
-            <label className="flex-1 py-2.5 rounded-xl bg-[#1D4ED8] text-white text-xs font-black flex items-center justify-center cursor-pointer">
-              {t('انتخاب عکس', 'Choose photo')}
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => {
-                  handlePickAlarmBackground(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-              />
-            </label>
-            {timerState.alarmBackground && (
-              <button
-                type="button"
-                onClick={handleRemoveAlarmBackground}
-                className="px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-black"
-              >
-                {t('حذف', 'Remove')}
-              </button>
-            )}
-          </div>
-        </div>
         {nextWake && (
           <div className={`rounded-[30px] p-5 ${ui.card}`}>
             <div className="flex items-center gap-3">
@@ -31141,9 +31114,61 @@ function SetlifestCore() {
     );
   };
 
+  const renderAlarmBackgroundCard = () => (
+      <div className={`rounded-[24px] p-4 ${ui.card}`}>
+        <div className="flex items-center gap-3">
+          {timerState.alarmBackground ? (
+            <img
+              src={timerState.alarmBackground}
+              alt=""
+              className="w-14 h-14 rounded-2xl object-cover shrink-0"
+            />
+          ) : (
+            <span className="w-14 h-14 rounded-2xl bg-[#161B26] border border-white/[0.12] flex items-center justify-center shrink-0">
+              <AlarmClock className="w-6 h-6 text-[#60A5FA]" />
+            </span>
+          )}
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm font-black text-white">
+              {t('بک‌گراند صفحه آلارم', 'Alarm screen background')}
+            </span>
+            <span className="block text-xs font-bold text-white/50 mt-0.5">
+              {timerState.alarmBackground
+                ? t('عکس انتخاب شده', 'Photo selected')
+                : t('یه عکس برای صفحه آلارم انتخاب کن', 'Pick a photo for the alarm screen')}
+            </span>
+          </span>
+        </div>
+        <div className="flex gap-2 mt-3">
+          <label className="flex-1 py-2.5 rounded-xl bg-[#1D4ED8] text-white text-xs font-black flex items-center justify-center cursor-pointer">
+            {t('انتخاب عکس', 'Choose photo')}
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                handlePickAlarmBackground(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          {timerState.alarmBackground && (
+            <button
+              type="button"
+              onClick={handleRemoveAlarmBackground}
+              className="px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-black"
+            >
+              {t('حذف', 'Remove')}
+            </button>
+          )}
+        </div>
+      </div>
+  );
+
   const renderSettingsMain = () => (
     <div className="space-y-3">
       {renderProfilePhotoCard()}
+      {renderAlarmBackgroundCard()}
       {renderSettingsRow({
         title: t('زبان برنامه', 'App Language'),
         icon: <Globe className="w-4.5 h-4.5 text-white" />,
@@ -31222,7 +31247,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.6.4</span>
+        <span dir="ltr">1.6.5</span>
       </p>
     </div>
   );
