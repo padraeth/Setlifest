@@ -11,8 +11,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - name: Install dependencies
         run: bun install --no-cache
-      - name: Fetch external data
-        run: node scripts/fetch-data.mjs
       - name: Build client
         run: bun run build
       - name: Sync Capacitor Android
