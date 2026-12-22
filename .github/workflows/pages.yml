@@ -24,7 +24,7 @@ jobs:
       - name: Install dependencies
         run: bun install --no-cache
       - name: Fetch external data
-        run: node scripts/fetch-data.mjs
+        run: bun run fetch-data
       - name: Build client
         run: bun run build
       - name: Add SPA fallback (404 page)
