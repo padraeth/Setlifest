@@ -101,7 +101,6 @@ BellRing,
 Volume2,
 ChevronLeft,
 FolderOpen,
-Calculator,
 Plane,
 DollarSign,
 PiggyBank,
@@ -150,7 +149,6 @@ TreePine,
 Mountain, Hash,
 Keyboard,
 Sunrise,
-ChartCandlestick,
 LogOut,
 Menu,
 SquarePen,
@@ -177,7 +175,6 @@ const RoadmapWorkspace = lazy(() =>
   }))
 );
 const PersianCalendar = lazy(() => import('./PersianCalendar'));
-const CalculatorBox = lazy(() => import('./CalculatorBox'));
 // NOTE (2026-12-11): the home-screen widget modules (1×1, 5×3, 2×2,
 // pomodoro/timer) stay in the project code only (client/src/Widgets.tsx)
 // at the user's request — no widgets box on Home and no entry in
@@ -192,19 +189,11 @@ import {
   restoreStorageMirror,
   storageMirrorFastPath
 } from './storageMirror';
-import { normalizeTradeJournal } from './TradeData';
-import {
-  TELEGRAM_SETTINGS_KEY,
-  loadTelegramSettings,
-  saveTelegramSettings,
-  sendTelegramTest
-} from './TradeTelegram';
 import {
   isChecklistEnterKey,
   isChecklistEnterInput,
   isEmptyItemBackspace
 } from './checklistKeys';
-const TradeSection = lazy(() => import('./TradeSection'));
 // Input limits for the server calls (mirrors server/src/core.ts).
 const FIELDS = {
   verifyPermanentPassword: { password: { maxLength: 200 } }
@@ -213,6 +202,17 @@ const FIELDS = {
 // IndexedDB (see storageMirror.ts) so nothing the user writes or
 // places is lost when localStorage fills up or is evicted.
 installStorageMirror();
+// v1.7.0: trade / telegram / calculator / wake alarms were removed at
+// the user's request — purge their stored data once on startup. The
+// trade-widget session/news keys stay (widgets keep working).
+try {
+  [
+    'setlifest_trade_telegram_v1',
+    'setlifest_trade_journal_settings_v2',
+    'setlifest_calculator_history_v1',
+    'setlifest_calculator_memory_v1'
+  ].forEach((k) => localStorage.removeItem(k));
+} catch {}
 
 // Shown for the brief moment a lazy section chunk loads (first open
 // only; the idle prefetch below usually has it ready before the tap).
@@ -236,10 +236,8 @@ function prefetchSections() {
   if (sectionsPrefetched) return;
   sectionsPrefetched = true;
   const chunks = [
-    () => import('./TradeSection'),
     () => import('./RoadmapWorkspace'),
     () => import('./PersianCalendar'),
-    () => import('./CalculatorBox')
   ];
   // One chunk per idle slice, well after first paint, so prefetch
   // parsing never competes with opening or the first taps.
@@ -624,14 +622,12 @@ const SECTION_LABELS = [
   { id: 'library', fa: 'کتابخانه', en: 'Library' },
   { id: 'financeGroup', fa: 'مالی', en: 'Finance' },
   { id: 'challengeGroup', fa: 'چلنج', en: 'Challenge' },
-  { id: 'trade', fa: 'ترید', en: 'Trade' },
   { id: 'habits', fa: 'عادات', en: 'Habits' },
   { id: 'goodHabits', fa: 'عادت‌های خوب', en: 'Good Habits' },
   { id: 'badHabits', fa: 'عادت‌های بد', en: 'Bad Habits' },
   { id: 'roadmap', fa: 'نقشه راه', en: 'Roadmap' },
   { id: 'timer', fa: 'زمان', en: 'Time' },
   { id: 'calendar', fa: 'تقویم', en: 'Calendar' },
-  { id: 'calculator', fa: 'ماشین حساب', en: 'Calculator' },
   { id: 'goals', fa: 'اهداف', en: 'Goals' },
   { id: 'tasks', fa: 'کارها', en: 'Tasks' },
   { id: 'courses', fa: 'دوره‌ها', en: 'Courses' },
@@ -1401,8 +1397,6 @@ function buildInitialData() {
     financeGoals: [],
     // Manual dollar-balance correction from the pencil next to Balance.
     dollarBalanceAdjustment: 0,
-    // ترید journal entries (home tab > ترید > ژورنال).
-    tradeJournal: [],
     // Roadmap boxes (home tab): each box owns its own node-canvas
     // workspace. `roadmapWorkspace`/`roadmap` mirror the first box for
     // older backups and the AI operations.
@@ -2286,80 +2280,10 @@ function appendPomoSession(history, state, endedAt) {
   return [...list, session].slice(-3000);
 }
 
-// Wake-up alarms (the third section of «زمان», next to pomodoro and the
-// normal timer). Each alarm can demand a challenge before it stops:
-// solve a sum, type a phrase, or remember a code — each at an easy,
-// medium, or hard level.
-const WAKE_CHALLENGE_IDS = ['none', 'math', 'phrase', 'memory'];
-const WAKE_DIFFICULTY_IDS = ['easy', 'medium', 'hard'];
-
-function normalizeWakeAlarms(raw) {
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  for (const item of raw.slice(0, 50)) {
-    if (!item || typeof item !== 'object') continue;
-    const time =
-      typeof item.time === 'string' &&
-      /^([01]\d|2[0-3]):[0-5]\d$/.test(item.time)
-        ? item.time
-        : null;
-    if (!time) continue;
-    const days = Array.isArray(item.days)
-      ? [...new Set(item.days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))]
-      : [];
-    out.push({
-      id:
-        typeof item.id === 'string' && item.id
-          ? item.id.slice(0, 80)
-          : `wake-${out.length}-${time}`,
-      time,
-      label: typeof item.label === 'string' ? item.label.slice(0, 80) : '',
-      enabled: item.enabled !== false,
-      // JS getDay() numbers; empty = one-time (next occurrence only)
-      days,
-      // Alarms saved with a removed challenge (shake / taps / hold)
-      // fall back to math so they still demand a challenge.
-      challenge: WAKE_CHALLENGE_IDS.includes(item.challenge)
-        ? item.challenge
-        : ['shake', 'taps', 'hold'].includes(item.challenge)
-          ? 'math'
-          : 'none',
-      difficulty: WAKE_DIFFICULTY_IDS.includes(item.difficulty)
-        ? item.difficulty
-        : 'medium',
-      snoozeMin: Math.max(
-        1,
-        Math.min(30, Math.round(Number(item.snoozeMin) || 5))
-      ),
-      lastFiredKey:
-        typeof item.lastFiredKey === 'string' ? item.lastFiredKey : '',
-      // Snooze removed (v1.6.3): old snooze times are dropped.
-      snoozeUntil: null
-    });
-  }
-  return out;
-}
-
-// Next time this alarm rings, or null when disabled.
-function nextWakeAlarmAt(alarm, from = Date.now()) {
-  if (!alarm || !alarm.enabled) return null;
-  const [hh = 7, mm = 0] = alarm.time.split(':').map(Number);
-  for (let add = 0; add <= 8; add++) {
-    const d = new Date(from);
-    d.setDate(d.getDate() + add);
-    d.setHours(hh, mm, 0, 0);
-    if (d.getTime() <= from) continue;
-    if (alarm.days.length > 0 && !alarm.days.includes(d.getDay())) continue;
-    return d.getTime();
-  }
-  return null;
-}
-
 function defaultTimerState() {
   const pomoSettings = defaultPomoSettings();
   return {
-    mode: 'normal', // 'normal' | 'pomodoro' | 'alarm'
-    wakeAlarms: [], // wake-up alarms with challenges
+    mode: 'normal', // 'normal' | 'pomodoro'
     // Normal timer
     durationSec: 25 * 60,
     remainingSec: 25 * 60,
@@ -2383,11 +2307,8 @@ function defaultTimerState() {
     // is kept here.
     alarms: {
       normal: { enabled: true, vibrate: true, fileName: '' },
-      pomodoro: { enabled: true, vibrate: true, fileName: '' },
-      wake: { enabled: true, vibrate: true, fileName: '' }
+      pomodoro: { enabled: true, vibrate: true, fileName: '' }
     },
-    // User-chosen alarm-screen background photo (downscaled data URL).
-    alarmBackground: '',
     // Legacy stopwatch fields, kept so old saves load untouched
     swElapsedSec: 0,
     swStartedAt: null,
@@ -2436,10 +2357,7 @@ function loadTimerState() {
       };
     };
     const state = {
-      mode: ['pomodoro', 'alarm'].includes(parsed.mode)
-        ? parsed.mode
-        : 'normal',
-      wakeAlarms: normalizeWakeAlarms(parsed.wakeAlarms),
+      mode: parsed.mode === 'pomodoro' ? 'pomodoro' : 'normal',
       durationSec: Math.max(1, num(parsed.durationSec, 25 * 60)),
       remainingSec: num(parsed.remainingSec, 25 * 60),
       endAt: typeof parsed.endAt === 'number' ? parsed.endAt : null,
@@ -2466,14 +2384,8 @@ function loadTimerState() {
       pomoHistory: normalizePomoHistory(parsed.pomoHistory),
       alarms: {
         normal: normalizeRing('normal'),
-        pomodoro: normalizeRing('pomodoro'),
-        wake: normalizeRing('wake')
+        pomodoro: normalizeRing('pomodoro')
       },
-      alarmBackground:
-        typeof parsed.alarmBackground === 'string' &&
-        parsed.alarmBackground.startsWith('data:image/')
-          ? parsed.alarmBackground.slice(0, 3000000)
-          : '',
       swElapsedSec: num(parsed.swElapsedSec, 0),
       swStartedAt: null,
       swRunning: false,
@@ -2528,7 +2440,7 @@ function formatTimerClock(totalSec) {
 const ALARM_DB_NAME = 'setlifest_alarm_v1';
 const ALARM_DB_STORE = 'files';
 const ALARM_DB_KEY = 'alarmSound'; // legacy shared key, migrated per section
-const ALARM_SOUND_KINDS = ['normal', 'pomodoro', 'wake'];
+const ALARM_SOUND_KINDS = ['normal', 'pomodoro'];
 const alarmDbKey = (kind) => (kind ? `${ALARM_DB_KEY}:${kind}` : ALARM_DB_KEY);
 
 function alarmDbOpen() {
@@ -2643,7 +2555,6 @@ function loadSafeState() {
       financeGoals: normalizeFinanceGoals(parsed?.financeGoals),
       dollarBalanceAdjustment:
         Number(parsed?.dollarBalanceAdjustment) || 0,
-      tradeJournal: normalizeTradeJournal(parsed?.tradeJournal),
       goalCategoryLabels:
         parsed?.goalCategoryLabels &&
         typeof parsed.goalCategoryLabels === 'object'
@@ -2961,14 +2872,12 @@ const LIBRARY_GROUP_OF_SECTION = {
 
 // Which home tab each home sub-view belongs to.
 const HOME_GROUP_OF_SUBVIEW = {
-  trade: 'home',
   habits_hub: 'home',
   good: 'home',
   bad: 'home',
   roadmap: 'home',
   timer: 'tools',
-  calendar: 'tools',
-  calculator: 'tools'
+  calendar: 'tools'
 };
 
 // Weekly Consistency Chart (placed ABOVE habit boxes in Good & Bad sections)
@@ -3611,8 +3520,6 @@ function nativePlugin() {
         alarmStatus: call('alarmStatus'),
         saveAlarmSound: call('saveAlarmSound'),
         removeAlarmSound: call('removeAlarmSound'),
-        saveAlarmBackground: call('saveAlarmBackground'),
-        removeAlarmBackground: call('removeAlarmBackground')
       };
     }
   } catch {
@@ -3642,18 +3549,6 @@ async function exportAlarmSoundNative(kind, blob, name) {
   }
 }
 
-// Export the chosen alarm-screen background to the Android shell
-// so the native full-screen ring shows it with the app closed.
-async function exportAlarmBackgroundNative(dataUrl) {
-  const plugin = nativePlugin();
-  if (!plugin?.saveAlarmBackground || !dataUrl) return;
-  try {
-    const base64 = String(dataUrl).split(',')[1] || '';
-    if (base64) await plugin.saveAlarmBackground({ base64 });
-  } catch {
-    /* native ring keeps the plain background */
-  }
-}
 
 // Google sign-in inside the Android app: Google blocks sign-in inside
 // app WebViews, so the app opens the sign-in page in the system
@@ -3682,8 +3577,11 @@ const BACKUP_EXCLUDED_STORAGE_KEYS = [
   GOOGLE_PKCE_KEY,
   GOOGLE_OAUTH_STATE_KEY,
   GOOGLE_LOCAL_CHANGED_KEY,
-  // Telegram bot token: this device only, never in backup/sync.
-  TELEGRAM_SETTINGS_KEY
+  // Removed in v1.7.0 (trade/telegram/calculator): never backed up.
+  'setlifest_trade_telegram_v1',
+  'setlifest_trade_journal_settings_v2',
+  'setlifest_calculator_history_v1',
+  'setlifest_calculator_memory_v1'
 ];
 // Refetchable caches: included in the payload, but a refresh of one
 // must not by itself trigger an automatic upload.
@@ -3810,19 +3708,8 @@ function countBackupMedia(data, alarmMeta) {
     count(lib.courses, 'logo') +
     count(lib.challenges, 'logo') +
     count(data?.roadmaps, 'logo') +
-    count(data?.financeSavings, 'cryptoLogo') +
-    (Array.isArray(data?.tradeJournal) ? data.tradeJournal : []).reduce(
-      (sum, x) =>
-        sum +
-        (Array.isArray(x?.images) && x.images.length
-          ? x.images.length
-          : x?.image
-            ? 1
-            : 0),
-      0
-    );
+    count(data?.financeSavings, 'cryptoLogo');
   const voices =
-    count(data?.tradeJournal, 'voice') +
     ALARM_SOUND_KINDS.filter((kind) => alarmMeta?.[kind]).length;
   return { photos, voices };
 }
@@ -4879,16 +4766,6 @@ const AI_OP_ALIASES = {
   move_item: 'reorder_items',
   set_balance: 'set_dollar_balance',
   adjust_balance: 'set_dollar_balance',
-  clear_calculator: 'set_calculator',
-  set_news_filter: 'set_news_filters',
-  set_telegram_settings: 'set_telegram',
-  telegram_settings: 'set_telegram',
-  set_trade_telegram: 'set_telegram',
-  set_session_color: 'set_trade_session',
-  set_session_colour: 'set_trade_session',
-  set_trade_session_color: 'set_trade_session',
-  set_trade_session_colour: 'set_trade_session',
-  set_trade_session_time: 'set_trade_session',
   set_field: 'patch_data',
   set_value: 'patch_data',
   update_field: 'patch_data',
@@ -5121,7 +4998,6 @@ function runFullWipeOnce() {
     financeSavings: [],
     financeGoals: [],
     dollarBalanceAdjustment: 0,
-    tradeJournal: [],
     roadmaps: [],
     roadmap: [],
     roadmapWorkspace: emptyRoadmapWorkspace()
@@ -5508,14 +5384,9 @@ function SetlifestCore() {
   const [newCourseLink, setNewCourseLink] = useState('');
   const [courseLinkError, setCourseLinkError] = useState('');
   const [courseDateMenuPartId, setCourseDateMenuPartId] = useState(null);
-  const [homeSubView, setHomeSubView] = useState(null); // null | 'habits_hub' | 'good' | 'bad' | 'timer' | 'calendar' | 'calculator' | 'roadmap' | 'trade'
+  const [homeSubView, setHomeSubView] = useState(null); // null | 'habits_hub' | 'good' | 'bad' | 'timer' | 'calendar' | 'roadmap'
   // Home tabs under the header: خانه (default) | ابزار
   const [homeGroup, setHomeGroup] = useState('home');
-  // Which ترید section is open (hub/journal/time/news), for the AI label.
-  const [tradeSection, setTradeSection] = useState('hub');
-  // Deep link into ترید (AI navigate operation): the section
-  // TradeSection opens on.
-  const [tradeInitialSection, setTradeInitialSection] = useState('hub');
   // Hidden settings entry inside the Setlifest header box, opposite the
   // title: the dates sit there, pulling them up swaps in the Settings
   // gear in the same spot, and pulling up again brings the dates back.
@@ -5550,33 +5421,10 @@ function SetlifestCore() {
   // here), keyed by section: normal / pomodoro / wake.
   const [alarmFileUrls, setAlarmFileUrls] = useState({
     normal: '',
-    pomodoro: '',
-    wake: ''
+    pomodoro: ''
   });
   const [alarmFileErrors, setAlarmFileErrors] = useState({});
   const [alarmTesting, setAlarmTesting] = useState(null); // null | section
-  // Wake-up alarm form + the ringing challenge overlay
-  const [wakeForm, setWakeForm] = useState({
-    id: null,
-    time: '07:00',
-    label: '',
-    days: [6, 0, 1, 2, 3, 4, 5],
-    challenge: 'math',
-    difficulty: 'medium',
-    snoozeMin: 5
-  });
-  const [wakeFormError, setWakeFormError] = useState('');
-  const [wakeFormOpen, setWakeFormOpen] = useState(false);
-  // Leaving the alarm section (another time tab or another page)
-  // closes the form, so coming back shows the big + again.
-  useEffect(() => {
-    if (homeSubView !== 'timer' || timerState.mode !== 'alarm') {
-      setWakeFormOpen(false);
-    }
-  }, [homeSubView, timerState.mode]);
-  // null | { alarmId, label, time, challenge, snoozeMin, test, data,
-  //          input, error, progress, phase }
-  const [wakeRinging, setWakeRinging] = useState(null);
   const alarmCtxRef = useRef(null);
   const alarmAudioRef = useRef(null); // HTMLAudioElement for the picked file
   const alarmIntervalsRef = useRef([]);
@@ -5586,7 +5434,7 @@ function SetlifestCore() {
   // scheduled with AlarmManager. Armed kinds ring full-screen
   // natively, so the in-app ring stays quiet for them; anything
   // native could not arm still rings in-app as before.
-  const nativeAlarmArmedRef = useRef({ wake: 0, timer: false, pomodoro: false });
+  const nativeAlarmArmedRef = useRef({ timer: false, pomodoro: false });
   const [nativeAlarmReady, setNativeAlarmReady] = useState(false);
   const [alarmStatus, setAlarmStatus] = useState(null);
   const [goodCategoryTab, setGoodCategoryTab] = useState('normal'); // 'normal' | 'morning' | 'night'
@@ -5724,48 +5572,6 @@ function SetlifestCore() {
     () => loadAiConfig() || defaultAiDraft()
   );
   const [aiShowKey, setAiShowKey] = useState(false);
-  // Trade → Telegram channel automation (token field lives here with
-  // the AI/API keys, at the user's request; local-only storage).
-  const [telegramSettings, setTelegramSettings] = useState(() =>
-    loadTelegramSettings()
-  );
-  const [telegramShowToken, setTelegramShowToken] = useState(false);
-  const [telegramTesting, setTelegramTesting] = useState(false);
-  const [telegramMsg, setTelegramMsg] = useState('');
-  const [telegramError, setTelegramError] = useState('');
-  const updateTelegramSettings = (patch) => {
-    setTelegramSettings((prev) => saveTelegramSettings({ ...prev, ...patch }));
-    setTelegramMsg('');
-    setTelegramError('');
-  };
-  const handleTestTelegram = async () => {
-    const settings = loadTelegramSettings();
-    if (!settings.botToken) {
-      setTelegramError(
-        t('اول توکن بات را وارد کنید.', 'Enter the bot token first.')
-      );
-      return;
-    }
-    setTelegramTesting(true);
-    setTelegramMsg('');
-    setTelegramError('');
-    const result = await sendTelegramTest(settings, isEn);
-    setTelegramTesting(false);
-    if (result.ok)
-      setTelegramMsg(
-        t(
-          '✅ پیام تست به کانال ارسال شد.',
-          '✅ Test message sent to the channel.'
-        )
-      );
-    else
-      setTelegramError(
-        t(
-          `ارسال نشد: ${result.error || ''} — توکن، ادمین بودن بات در کانال و آدرس کانال را بررسی کنید.`,
-          `Not sent: ${result.error || ''} — check the token, that the bot is a channel admin, and the channel address.`
-        )
-      );
-  };
   const [aiSettingsMsg, setAiSettingsMsg] = useState('');
   const [aiSettingsError, setAiSettingsError] = useState('');
   const [aiTesting, setAiTesting] = useState(false);
@@ -5809,7 +5615,6 @@ function SetlifestCore() {
     trips: true,
     finance: true,
     roadmap: true,
-    trade: true,
     calendarNotes: true
   });
   const [newPeriodKeepProgress, setNewPeriodKeepProgress] = useState(false);
@@ -5847,9 +5652,9 @@ function SetlifestCore() {
   const backNavRef = useRef(null);
   backNavRef.current = {
     activeTab, librarySection, libraryGroup, financeView, homeSubView,
-    tradeSection, planSubView, goalSection, goalMonth, goalWeek,
+    planSubView, goalSection, goalMonth, goalWeek,
     taskSection, taskPickMonth, settingsView, aiOpen, aiChatListOpen,
-    timerSettingsOpen, timerReportOpen, wakeFormOpen, triggerModalOpen,
+    timerSettingsOpen, timerReportOpen, triggerModalOpen,
     periodAdderOpen, courseForm, bookForm, movieForm, purchaseForm,
     challengeForm, savingForm, financeGoalForm, financeForm, balanceEdit,
     goalTransfer, selectedChallengeId, selectedPurchaseId, weekTimeDraft
@@ -5864,7 +5669,6 @@ function SetlifestCore() {
       if (n.periodAdderOpen) return close(() => setPeriodAdderOpen(false));
       if (n.timerSettingsOpen) return close(() => setTimerSettingsOpen(false));
       if (n.timerReportOpen) return close(() => setTimerReportOpen(false));
-      if (n.wakeFormOpen) return close(() => setWakeFormOpen(false));
       if (n.triggerModalOpen) return close(() => setTriggerModalOpen(false));
       if (n.courseForm?.open) return close(() => setCourseForm((f) => ({ ...f, open: false })));
       if (n.bookForm?.open) return close(() => setBookForm((f) => ({ ...f, open: false })));
@@ -5889,7 +5693,6 @@ function SetlifestCore() {
       if (n.financeView) return close(() => setFinanceView(null));
       if (n.librarySection) return close(() => setLibrarySection(null));
       if (n.libraryGroup !== 'library') return close(() => setLibraryGroup('library'));
-      if (n.tradeSection && n.tradeSection !== 'hub') return close(() => setTradeSection('hub'));
       if (n.homeSubView) return close(() => setHomeSubView(null));
       if (n.activeTab !== 'home') return close(() => setActiveTab('home'));
       return false;
@@ -6118,24 +5921,7 @@ function SetlifestCore() {
       let state = prev;
       for (const ev of events) {
         if (!ev || typeof ev !== 'object') continue;
-        if (ev.type === 'wake-fired' || ev.type === 'wake-dismissed' || ev.type === 'wake-snoozed' || ev.type === 'wake-missed') {
-          state = {
-            ...state,
-            wakeAlarms: (state.wakeAlarms || []).map((a) => {
-              if (a.id !== ev.alarmId) return a;
-              if (ev.type === 'wake-fired')
-                return { ...a, lastFiredKey: ev.firedKey || a.lastFiredKey, snoozeUntil: null };
-              if (ev.type === 'wake-snoozed')
-                return { ...a, snoozeUntil: ev.until || null };
-              // dismissed / missed: one-time alarms switch off
-              return {
-                ...a,
-                snoozeUntil: null,
-                enabled: a.days.length === 0 ? false : a.enabled
-              };
-            })
-          };
-        } else if (ev.type === 'timer-fired') {
+        if (ev.type === 'timer-fired') {
           if (state.endAt && ev.at >= state.endAt - 1000) {
             state = { ...state, running: false, endAt: null, remainingSec: 0, finished: true };
           }
@@ -6215,21 +6001,7 @@ function SetlifestCore() {
     const now = Date.now();
     const payload = {
       lang,
-      alarms: (timerState.wakeAlarms || [])
-        .filter((a) => a.enabled)
-        .map((a) => ({
-          id: a.id,
-          triggerAt: nextWakeAlarmAt(a, now),
-          time: a.time,
-          days: a.days,
-          label: a.label || '',
-          challenge: a.challenge,
-          difficulty: a.difficulty || 'medium',
-          snoozeMin: a.snoozeMin || 5,
-          sound: timerState.alarms.wake.enabled,
-          vibrate: timerState.alarms.wake.vibrate
-        }))
-        .filter((a) => a.triggerAt && a.triggerAt > now),
+      alarms: [],
       timer:
         timerState.running && timerState.endAt && timerState.endAt > now
           ? {
@@ -6251,25 +6023,21 @@ function SetlifestCore() {
             }
           : null
     };
-    if (timerState.alarmBackground)
-      exportAlarmBackgroundNative(timerState.alarmBackground);
     plugin
       .syncAlarms({ data: JSON.stringify(payload) })
       .then((res) => {
         nativeAlarmArmedRef.current = {
-          wake: res?.wake || 0,
           timer: Boolean(res?.timer),
           pomodoro: Boolean(res?.pomodoro)
         };
       })
       .catch(() => {
-        nativeAlarmArmedRef.current = { wake: 0, timer: false, pomodoro: false };
+        nativeAlarmArmedRef.current = { timer: false, pomodoro: false };
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     nativeAlarmReady,
     lang,
-    timerState.wakeAlarms,
     timerState.running,
     timerState.endAt,
     timerState.pomoRunning,
@@ -6278,8 +6046,7 @@ function SetlifestCore() {
     timerState.pomoRound,
     timerState.pomoCompleted,
     timerState.pomoSettings,
-    timerState.alarms,
-    timerState.alarmBackground
+    timerState.alarms
   ]);
 
   // Save everything the moment the app is closed or hidden, so the
@@ -6426,7 +6193,6 @@ function SetlifestCore() {
     alarmTimeoutRef.current = null;
     stopAlarmAudio();
     setAlarmRinging(null);
-    setWakeRinging(null);
     try {
       navigator.vibrate?.(0);
     } catch {
@@ -6472,166 +6238,6 @@ function SetlifestCore() {
     alarmTimeoutRef.current = setTimeout(stopAlarmRinging, 30000);
   };
 
-  // ----- Wake-up alarms: ring until the challenge is solved -----
-  const makeWakeChallengeData = (challenge, difficulty = 'medium') => {
-    if (challenge === 'math') {
-      if (difficulty === 'easy') {
-        const a = 2 + Math.floor(Math.random() * 18);
-        const b = 2 + Math.floor(Math.random() * 18);
-        return Math.random() < 0.5
-          ? { text: `${Math.max(a, b)} − ${Math.min(a, b)}`, answer: Math.abs(a - b) }
-          : { text: `${a} + ${b}`, answer: a + b };
-      }
-      if (difficulty === 'hard') {
-        const a = 12 + Math.floor(Math.random() * 18);
-        const b = 3 + Math.floor(Math.random() * 7);
-        return { text: `${a} × ${b}`, answer: a * b };
-      }
-      const a = 23 + Math.floor(Math.random() * 67);
-      const b = 17 + Math.floor(Math.random() * 63);
-      const minus = Math.random() < 0.5;
-      return minus
-        ? { text: `${Math.max(a, b)} − ${Math.min(a, b)}`, answer: Math.abs(a - b) }
-        : { text: `${a} + ${b}`, answer: a + b };
-    }
-    if (challenge === 'phrase') {
-      const phrases =
-        difficulty === 'easy'
-          ? isEn
-            ? ['I am awake', 'Time to get up', 'Good morning']
-            : ['بیدار شدم', 'بلند می شم', 'صبح بخیر']
-          : difficulty === 'hard'
-            ? isEn
-              ? [
-                  'I am awake, out of bed, and ready to build today step by step',
-                  'Sleep is over and the first step of today starts right now'
-                ]
-              : [
-                  'بیدار شدم و از تخت بلند می شم تا امروز رو قدم به قدم بسازم',
-                  'خواب تموم شد و قدم اول امروز رو همین حالا با انرژی برمی دارم'
-                ]
-            : isEn
-              ? [
-                  'I am awake and ready for today',
-                  'Sleep is over, time to build',
-                  'First step starts right now',
-                  'Today is mine and I am up'
-                ]
-              : [
-                  'بیدار شدم و آماده شروع روزم',
-                  'خواب تموم شد وقت ساختنه',
-                  'قدم اول رو همین حالا برمی دارم',
-                  'امروز روز منه و بلند می شم'
-                ];
-      return { phrase: phrases[Math.floor(Math.random() * phrases.length)] };
-    }
-    if (challenge === 'memory') {
-      const digits = difficulty === 'easy' ? 4 : difficulty === 'hard' ? 8 : 6;
-      const min = 10 ** (digits - 1);
-      return {
-        code: String(Math.floor(min + Math.random() * 9 * min))
-      };
-    }
-    return {};
-  };
-  // Ring the wake alarm: the picked sound loops (fallback tone when no
-  // file), the phone vibrates, and nothing stops it except solving the
-  // challenge or snoozing. A test run is silent.
-  const startWakeRinging = (alarm, opts = {}) => {
-    stopAlarmRinging();
-    setAlarmRinging('wake');
-    setWakeRinging({
-      alarmId: alarm.id,
-      label: alarm.label || '',
-      time: alarm.time,
-      challenge: alarm.challenge,
-      difficulty: alarm.difficulty || 'medium',
-      snoozeMin: alarm.snoozeMin || 5,
-      test: Boolean(opts.test),
-      data: makeWakeChallengeData(alarm.challenge, alarm.difficulty),
-      input: '',
-      error: '',
-      progress: 0,
-      stage: 'ring',
-      phase: alarm.challenge === 'memory' ? 'show' : 'do'
-    });
-    if (opts.test) return;
-    const audio = timerState.alarms.wake.enabled
-      ? getAlarmAudio('wake')
-      : null;
-    if (!timerState.alarms.wake.enabled) {
-      // Sound off for the wake section: the overlay (and vibration
-      // below) still demand the challenge.
-    } else if (audio) {
-      try {
-        audio.loop = true;
-        audio.muted = false;
-        audio.currentTime = 0;
-        const played = audio.play();
-        if (played && played.catch)
-          played.catch(() => {
-            playFallbackTone();
-            alarmIntervalsRef.current.push(
-              setInterval(playFallbackTone, 1700)
-            );
-          });
-      } catch {
-        playFallbackTone();
-        alarmIntervalsRef.current.push(setInterval(playFallbackTone, 1700));
-      }
-    } else {
-      playFallbackTone();
-      alarmIntervalsRef.current.push(setInterval(playFallbackTone, 1700));
-    }
-    if (timerState.alarms.wake.vibrate) {
-      const buzz = () => {
-        try {
-          navigator.vibrate?.([400, 160, 400, 160, 600]);
-        } catch {
-          /* ignore */
-        }
-      };
-      buzz();
-      alarmIntervalsRef.current.push(setInterval(buzz, 1900));
-    }
-  };
-
-  // Challenge solved: stop, and a one-time alarm switches itself off.
-  const finishWakeAlarm = () => {
-    const current = wakeRinging;
-    stopAlarmRinging();
-    if (!current || current.test) return;
-    setTimerState((prev) => ({
-      ...prev,
-      wakeAlarms: (prev.wakeAlarms || []).map((a) =>
-        a.id === current.alarmId
-          ? {
-              ...a,
-              snoozeUntil: null,
-              enabled: a.days.length === 0 ? false : a.enabled
-            }
-          : a
-      )
-    }));
-  };
-
-  // Dismiss circle tapped: sound/vibration stop, then the
-  // writing/challenge section shows. No snooze anywhere.
-  const silenceWakeRinging = () => {
-    alarmIntervalsRef.current.forEach((iv) => clearInterval(iv));
-    alarmIntervalsRef.current = [];
-    if (alarmTimeoutRef.current) clearTimeout(alarmTimeoutRef.current);
-    alarmTimeoutRef.current = null;
-    stopAlarmAudio();
-    setAlarmRinging(null);
-    try {
-      navigator.vibrate?.(0);
-    } catch {
-      /* ignore */
-    }
-    setWakeRinging((prev) => (prev ? { ...prev, stage: 'challenge' } : prev));
-  };
-
   // Load each section's picked alarm file (if any) once, from
   // IndexedDB. A legacy shared file is copied into every section the
   // first time, then removed, so each section can diverge from there.
@@ -6651,7 +6257,7 @@ function SetlifestCore() {
       }
       if (legacy) await deleteAlarmSoundFile().catch(() => {});
       if (cancelled) return;
-      const urls = { normal: '', pomodoro: '', wake: '' };
+      const urls = { normal: '', pomodoro: '' };
       for (const kind of ALARM_SOUND_KINDS) {
         if (records[kind]) {
           urls[kind] = URL.createObjectURL(records[kind].blob);
@@ -6827,47 +6433,6 @@ function SetlifestCore() {
     alarmFileUrls
   ]);
 
-
-  // Wake alarms fire while the app is open: check every second for a
-  // due alarm (its minute arrived, or a snooze ran out). lastFiredKey
-  // keeps the same minute from firing twice.
-  useEffect(() => {
-    const alarms = timerState.wakeAlarms || [];
-    if (!alarms.some((a) => a.enabled) && timerState.mode !== 'alarm')
-      return;
-    const iv = setInterval(() => {
-      const now = Date.now();
-      if (timerState.mode === 'alarm') setTimerNow(now);
-      if (wakeRinging) return;
-      const d = new Date(now);
-      const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(
-        d.getMinutes()
-      ).padStart(2, '0')}`;
-      const firedKey = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()} ${hhmm}`;
-      const due = (timerState.wakeAlarms || []).find(
-        (a) =>
-          a.enabled &&
-          ((a.snoozeUntil && now >= a.snoozeUntil) ||
-            (a.time === hhmm &&
-              a.lastFiredKey !== firedKey &&
-              (a.days.length === 0 || a.days.includes(d.getDay()))))
-      );
-      if (!due) return;
-      setTimerState((prev) => ({
-        ...prev,
-        wakeAlarms: (prev.wakeAlarms || []).map((a) =>
-          a.id === due.id
-            ? { ...a, lastFiredKey: firedKey, snoozeUntil: null }
-            : a
-        )
-      }));
-      // Native rings full-screen on Android; the in-app challenge
-      // overlay is the fallback when native could not arm.
-      if (nativeAlarmArmedRef.current.wake === 0) startWakeRinging(due);
-    }, 1000);
-    return () => clearInterval(iv);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timerState.wakeAlarms, timerState.mode, wakeRinging, timerState.alarms, alarmFileUrls]);
 
   // Keep the newest AI chat message in view
   useEffect(() => {
@@ -9923,120 +9488,6 @@ function SetlifestCore() {
   };
 
 
-  // ----- Wake-up alarms (add / edit / toggle / delete) -----
-  const handleSaveWakeAlarm = (e) => {
-    e.preventDefault();
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(wakeForm.time || '')) {
-      setWakeFormError(t('ساعت آلارم رو انتخاب کن.', 'Pick the alarm time.'));
-      return;
-    }
-    setWakeFormError('');
-    // Prime the sound inside this tap so the ring is allowed later.
-    unlockTimerAudio();
-    primeAlarmFile('wake');
-    const fields = {
-      time: wakeForm.time,
-      label: wakeForm.label.trim().slice(0, 80),
-      days: [...wakeForm.days],
-      challenge: wakeForm.challenge,
-      difficulty: wakeForm.difficulty,
-      snoozeMin: Math.max(1, Math.min(30, wakeForm.snoozeMin || 5))
-    };
-    setTimerState((prev) => {
-      const list = prev.wakeAlarms || [];
-      if (wakeForm.id) {
-        return {
-          ...prev,
-          wakeAlarms: list.map((a) =>
-            a.id === wakeForm.id
-              ? { ...a, ...fields, enabled: true, snoozeUntil: null }
-              : a
-          )
-        };
-      }
-      return {
-        ...prev,
-        wakeAlarms: [
-          ...list,
-          {
-            id: `wake-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            ...fields,
-            enabled: true,
-            lastFiredKey: '',
-            snoozeUntil: null
-          }
-        ].sort((a, b) => a.time.localeCompare(b.time))
-      };
-    });
-    setWakeForm((prev) => ({ ...prev, id: null, label: '' }));
-    setWakeFormOpen(false);
-  };
-
-  const handleEditWakeAlarm = (alarm) => {
-    setWakeFormError('');
-    setWakeFormOpen(true);
-    setWakeForm({
-      id: alarm.id,
-      time: alarm.time,
-      label: alarm.label || '',
-      days: [...alarm.days],
-      challenge: alarm.challenge,
-      difficulty: alarm.difficulty || 'medium',
-      snoozeMin: alarm.snoozeMin || 5
-    });
-  };
-
-  const handleToggleWakeAlarm = (alarm) => {
-    unlockTimerAudio();
-    primeAlarmFile('wake');
-    setTimerState((prev) => ({
-      ...prev,
-      wakeAlarms: (prev.wakeAlarms || []).map((a) =>
-        a.id === alarm.id
-          ? { ...a, enabled: !a.enabled, snoozeUntil: null }
-          : a
-      )
-    }));
-  };
-
-  const handleDeleteWakeAlarm = (alarm) => {
-    setTimerState((prev) => ({
-      ...prev,
-      wakeAlarms: (prev.wakeAlarms || []).filter((a) => a.id !== alarm.id)
-    }));
-    if (wakeForm.id === alarm.id) {
-      setWakeForm((prev) => ({ ...prev, id: null, label: '' }));
-      setWakeFormOpen(false);
-    }
-  };
-
-  // Alarm-screen background photo: downscale, store, export native.
-  const handlePickAlarmBackground = (file) => {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const scale = Math.min(1, 1080 / Math.max(img.width, img.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(img.width * scale));
-        canvas.height = Math.max(1, Math.round(img.height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
-        setTimerState((prev) => ({ ...prev, alarmBackground: dataUrl }));
-        exportAlarmBackgroundNative(dataUrl);
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
-  };
-  const handleRemoveAlarmBackground = () => {
-    setTimerState((prev) => ({ ...prev, alarmBackground: '' }));
-    nativePlugin()?.removeAlarmBackground?.().catch(() => {});
-  };
-
   const handleUpdateAlarm = (kind, key, value) => {
     if (key === 'enabled' && !value) stopAlarmRinging();
     setTimerState((prev) => ({
@@ -10210,7 +9661,6 @@ function SetlifestCore() {
     financeSavings: d.financeSavings || [],
     financeGoals: d.financeGoals || [],
     dollarBalanceAdjustment: Number(d.dollarBalanceAdjustment) || 0,
-    tradeJournal: normalizeTradeJournal(d.tradeJournal),
     roadmaps: d.roadmaps || [],
     roadmap: d.roadmap || [],
     roadmapWorkspace: d.roadmapWorkspace || emptyRoadmapWorkspace()
@@ -10243,7 +9693,6 @@ function SetlifestCore() {
               financeGoals: saved.financeGoals || [],
               dollarBalanceAdjustment:
                 Number(saved.dollarBalanceAdjustment) || 0,
-              tradeJournal: normalizeTradeJournal(saved.tradeJournal),
               roadmaps: saved.roadmaps || [],
               roadmap: saved.roadmap || [],
               roadmapWorkspace:
@@ -10315,8 +9764,7 @@ function SetlifestCore() {
         financeSavings: [],
         financeGoals: [],
         dollarBalanceAdjustment: 0,
-        tradeJournal: [],
-        roadmaps: [],
+            roadmaps: [],
         roadmap: [],
         roadmapWorkspace: emptyRoadmapWorkspace()
       };
@@ -10343,7 +9791,6 @@ function SetlifestCore() {
         next.roadmap = carry(src.roadmap);
         next.roadmapWorkspace = carry(src.roadmapWorkspace);
       }
-      if (sel.trade) next.tradeJournal = src.tradeJournal;
       if (sel.calendarNotes) next.calendarNotes = src.calendarNotes;
       if (sel.goodHabits)
         next.goodHabits = src.goodHabits.map((h) => (keep ? h : { ...h, logs: {} }));
@@ -10588,7 +10035,6 @@ function SetlifestCore() {
       financeGoals: normalizeFinanceGoals(imported?.financeGoals),
       dollarBalanceAdjustment:
         Number(imported?.dollarBalanceAdjustment) || 0,
-      tradeJournal: normalizeTradeJournal(imported?.tradeJournal),
       ...roadmapDataFields(restoredRoadmaps)
     };
     setData(restored);
@@ -10669,8 +10115,8 @@ function SetlifestCore() {
     );
     const alarmSounds = payload?.files?.alarmSounds;
     if (alarmSounds && typeof alarmSounds === 'object') {
-      const urls = { normal: '', pomodoro: '', wake: '' };
-      const names = { normal: '', pomodoro: '', wake: '' };
+      const urls = { normal: '', pomodoro: '' };
+      const names = { normal: '', pomodoro: '' };
       for (const kind of ALARM_SOUND_KINDS) {
         const record = alarmSounds[kind];
         try {
@@ -10703,7 +10149,6 @@ function SetlifestCore() {
         alarms: {
           normal: { ...prev.alarms.normal, fileName: names.normal },
           pomodoro: { ...prev.alarms.pomodoro, fileName: names.pomodoro },
-          wake: { ...prev.alarms.wake, fileName: names.wake }
         }
       }));
     }
@@ -11685,8 +11130,7 @@ function SetlifestCore() {
         listEmpty(localData.tasks) &&
         listEmpty(localData.goodHabits) &&
         listEmpty(localData.badHabits) &&
-        listEmpty(localData.tradeJournal) &&
-        listEmpty(localData.financeSavings) &&
+                listEmpty(localData.financeSavings) &&
         listEmpty(localData.financeGoals) &&
         listEmpty(localLibrary.books) &&
         listEmpty(localLibrary.courses) &&
@@ -12314,6 +11758,37 @@ function SetlifestCore() {
     };
   }, []);
 
+  // The news widget stays after the trade section's removal (v1.7.0):
+  // refresh its Forex calendar cache here when it is stale (12h).
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const cache = JSON.parse(
+          localStorage.getItem('setlifest_forex_calendar_v1') || 'null'
+        );
+        const fetched = Date.parse(cache?.fetchedAt || '');
+        if (Number.isFinite(fetched) && Date.now() - fetched < 12 * 3600e3)
+          return;
+        const result = await api.getForexCalendar({});
+        if (!cancelled && result.ok && result.events.length > 0) {
+          localStorage.setItem(
+            'setlifest_forex_calendar_v1',
+            JSON.stringify({ events: result.events, fetchedAt: result.fetchedAt })
+          );
+          window.dispatchEvent(new Event('setlifest:forex-cache'));
+        }
+      } catch {}
+    };
+    const id = window.setTimeout(refresh, 4000);
+    const iv = window.setInterval(refresh, 3600e3);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(id);
+      window.clearInterval(iv);
+    };
+  }, []);
+
   // Widget taps queued while the app was closed (tick a task)
   // plus the section a widget asked to open.
   const applyWidgetPendingActions = async () => {
@@ -12518,42 +11993,6 @@ function SetlifestCore() {
         // Derived only: ticked subtasks / done nodes; 0 if none.
         progress: roadmapWorkspaceProgress(rest.workspace?.nodes)
       })),
-      tradeJournal: normalizeTradeJournal(d.tradeJournal).slice(-150).map(
-        ({ image, images, voice, ...rest }) => ({
-          ...rest,
-          hasImage: Boolean(image || images?.length),
-          photoCount: images?.length || (image ? 1 : 0),
-          hasVoice: Boolean(voice)
-        })
-      ),
-      tradeJournalSettings: readAiSideStorage(
-        'setlifest_trade_journal_settings_v2',
-        null
-      ),
-      tradeTime: {
-        mySessions: readAiSideStorage('setlifest_trade_my_sessions_v1', null),
-        sessionTimes: readAiSideStorage(
-          'setlifest_trade_session_times_v1',
-          null
-        ),
-        sessionColors: readAiSideStorage(
-          'setlifest_trade_session_colors_v1',
-          null
-        )
-      },
-      tradeNewsFilters: readAiSideStorage(
-        'setlifest_forex_news_filters_v1',
-        null
-      ),
-      // Telegram automation state — never the bot token itself.
-      tradeTelegram: (() => {
-        const tg = loadTelegramSettings();
-        return {
-          enabled: tg.enabled,
-          channel: tg.channel,
-          hasBotToken: Boolean(tg.botToken)
-        };
-      })(),
       time: {
         mode: timer.mode,
         normalTimer: {
@@ -12573,12 +12012,7 @@ function SetlifestCore() {
           historySessions: (timer.pomoHistory || []).length,
           recentHistory: (timer.pomoHistory || []).slice(-30)
         },
-        wakeAlarms: timer.wakeAlarms || [],
         rings: timer.alarms || {}
-      },
-      calculator: {
-        history: readAiSideStorage('setlifest_calculator_history_v1', []),
-        memory: readAiSideStorage('setlifest_calculator_memory_v1', 0)
       }
     };
     const text = JSON.stringify(snapshot);
@@ -12599,7 +12033,7 @@ function SetlifestCore() {
       : !isEn;
     const langName = replyPersian ? 'Persian (فارسی)' : 'English';
     const lines = [
-      `You are the AI assistant inside the user's personal app "Setlifest". You have FULL ACCESS to every section and all of the site's data: habits (good/bad, with logs), goals and tasks (general/monthly/weekly/daily blocks), a Jalali calendar with day notes, زمان (normal timer, pomodoro, wake-up alarms), a calculator, a node-based roadmap workspace (boxes with milestone/task/habit/resource nodes), a ترید (trade) section (ژورنال journal with accounts/setups/checklists/symbols/withdrawals/challenge settings, زمان market-session times, خبر Forex Factory news), and a library (courses with chapters/parts, books, movies, series, shopping, best moments, challenges, trips, and finance: دلاری dollar income/expense with categories, پس‌انداز savings in تومان, هدف مالی financial goals). The user can also send you photos and files in this chat; read them and act on them (e.g. record the trade/expense/task shown in a photo) when asked.`,
+      `You are the AI assistant inside the user's personal app "Setlifest". You have FULL ACCESS to every section and all of the site's data: habits (good/bad, with logs), goals and tasks (general/monthly/weekly/daily blocks), a Jalali calendar with day notes, زمان (normal timer and pomodoro), a node-based roadmap workspace (boxes with milestone/task/habit/resource nodes), a library (courses with chapters/parts, books, movies, series, shopping, best moments, challenges, trips, and finance: دلاری dollar income/expense with categories, پس‌انداز savings in تومان, هدف مالی financial goals). The user can also send you photos and files in this chat; read them and act on them (e.g. record the expense/task shown in a photo) when asked.`,
       context
         ? `The user opened you from the "${context.en}" section of the app (${context.fa}), but you are NOT limited to it: whatever change the user asks for, in any section of the app, apply it there in the same reply. The opened section is only a hint when the request names no section (opened from the calendar, "add a meeting tomorrow" means a calendar note; opened from finance, a money amount means a dollar income/expense row; opened from trips, it means a trip bullet).${context.detail ? ` ${context.detail}` : ''}`
         : `You are not limited to any section: whatever change the user asks for, in any section of the app, apply it there in the same reply.`,
@@ -12614,7 +12048,6 @@ function SetlifestCore() {
       `- {"op":"add_library_item","category":"courses|books|movies|series|shopping|moments|challenges|trips|finance","title":"..."} (movies=فیلم‌ها, series=سریال‌ها; for courses also optional: "description":"...","parts":0,"link":"...","status":"started|in_progress|ended" where started=شروع نشده/Not started, in_progress=شروع شده/Started, ended=پایان یافته/Ended; for books also optional: "author":"..."; for shopping also optional: "shoppingGroup":"self|big|like|previous" where self=برای خودم, big=خرید بزرگ, like=دوستش دارم, previous=خریدهای قبلی, and for previous also "purchaseSubject":"موضوع خرید","purchaseDate":"YYYY-MM-DD","purchaseLink":"..."; for challenges also optional: "description":"...","days":30,"startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD","goal":"...","status":"started|in_progress|ended" where started=Not started, in_progress=Started, ended=Ended; trips is a plain bulleted list like moments (title only); for finance also: "kind":"income|expense","currency":"dollar" (دلاری, amount in dollars),"amount":250, and optional "financeDate":"YYYY-MM-DD","financeCategory":"...","description":"...")`,
       `- {"op":"update_library_item","category":"...","id":"...","title":"...","done":true|false} (for courses also optional description/parts/link/status as above; for books also optional author; for shopping also optional shoppingGroup/purchaseSubject/purchaseDate/purchaseLink as above; for challenges also optional description/days/startDate/endDate/goal/status as above; for finance also optional kind/amount/financeDate/financeCategory/description as above (currency is always dollar))`,
       `- {"op":"add_calendar_note","date":"YYYY-MM-DD","title":"..."} / {"op":"update_calendar_note","id":"...","date":"YYYY-MM-DD","title":"..."} / {"op":"delete_calendar_note","id":"..."} (notes pinned to calendar days; ids come from calendarNotes in the app data; dates are Gregorian YYYY-MM-DD)`,
-      `- {"op":"add_trade_journal","symbol":"BTCUSDT","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"commission":0,"setup":"...","note":"..."} / {"op":"update_trade_journal","id":"...","symbol":"...","direction":"long|short","status":"open|win|loss|breakeven","date":"YYYY-MM-DD","pnl":0,"setup":"...","note":"..."} / {"op":"delete_trade_journal","id":"..."} (ترید journal trades; pnl is signed gross dollars before commission, commission is deducted to get the net result; ids come from tradeJournal in the app data; each trade can hold several chart photos, photoCount in the data says how many, photos are added by the user in the form)`,
       `- {"op":"delete_library_item","category":"...","id":"..."}`,
       `- {"op":"add_roadmap_item","title":"...","roadmapId":"...","type":"milestone|task|habit|resource","status":"todo|doing|done|paused","description":"...","color":"#3B82F6","icon":"Target","priority":"low|normal|high","startDate":"YYYY-MM-DD","deadline":"YYYY-MM-DD","textAlign":"center|left|right","verticalAlign":"top|center|bottom","titleFontSize":11-32,"width":200-560,"height":110-900,"x":0,"y":0} / {"op":"update_roadmap_item","id":"...","title":"...","done":true|false,"status":"todo|doing|done|paused",...same fields...} / {"op":"delete_roadmap_item","id":"..."} (nodes inside a roadmap box; roadmapId optional, defaults to first box; node ids from roadmaps[].workspace.nodes; progress is ALWAYS derived from actual completion (ticked subtasks, or done status = 100%; nothing ticked/done = 0% at node and roadmap level) — there is no progress field to set, never invent or claim a percent; a node may also be named by its current title in "targetTitle" or "title" when no id is given)`,
       `- ROADMAP LAYOUT — you have FULL layout control, never refuse it: text alignment inside the box ("textAlign":"center|left|right"), vertical placement ("verticalAlign":"top|center|bottom"), title font size ("titleFontSize":11-32), box size ("width":200-560,"height":110-900, height 0 = auto), canvas position ("x":..,"y":.. or "position":{"x":..,"y":..}), relative move ("direction":"left|right|up|down","step":120 or "dx":..,"dy":..), centre everything ("center":true). Example: user says «متن Trade رو بیار وسط باکس، کنار باکسه» -> {"op":"update_roadmap_item","targetTitle":"Trade","textAlign":"center","verticalAlign":"center"}. «باکس رو بزرگ‌تر کن و فونت عنوانش رو بیشتر کن» -> {"op":"update_roadmap_item","targetTitle":"...","width":420,"titleFontSize":22}. «نود رو ببر سمت راست» -> {"op":"update_roadmap_item","targetTitle":"...","direction":"right"}.`,
@@ -12644,25 +12077,20 @@ function SetlifestCore() {
       `- {"op":"set_challenge_day","challengeId":"...","dayIndex":0,"done":true|false} (tick/untick one day of a challenge daily checklist; dayIndex is 0-based)`,
       `- {"op":"set_timer","durationMin":25,"action":"set|start|pause|reset"} (زمان normal timer; durationMin/durationSec optional)`,
       `- {"op":"set_pomodoro","focusMin":25,"breakMin":5,"longBreakMin":15,"rounds":4,"autoStart":true,"action":"start|pause|reset|skip"} (pomodoro settings and/or control; every field optional)`,
-      `- {"op":"add_wake_alarm","time":"07:30","label":"...","days":[0,1,2,3,4,5,6],"challenge":"none|math|phrase|memory","difficulty":"easy|medium|hard","snoozeMin":5} / {"op":"update_wake_alarm","id":"...","enabled":true|false,...same fields} / {"op":"delete_wake_alarm","id":"..."} (wake-up alarms; days are JS weekday numbers 0=Sunday..6=Saturday, empty days = only once; ids from time.wakeAlarms)`,
-      `- {"op":"set_ring","kind":"normal|pomodoro|wake","enabled":true|false,"vibrate":true|false} (ring/vibration per زمان section)`,
-      `- {"op":"add_trade_account","name":"...","isProp":true|false} / {"op":"update_trade_account","id":"...","name":"...","isProp":true|false} / {"op":"delete_trade_account","id":"..."} / {"op":"set_active_trade_account","id":"..."} (journal accounts; ids from tradeJournalSettings.accounts)`,
-      `- {"op":"add_trade_setup","name":"..."} / {"op":"delete_trade_setup","name":"..."} / {"op":"set_setup_checklist","setup":"...","items":["...","..."]} / {"op":"add_trade_symbol","symbol":"BTCUSDT"} / {"op":"delete_trade_symbol","symbol":"..."} (journal setups, their checklists, saved symbols)`,
-      `- {"op":"add_withdrawal","amount":250,"date":"YYYY-MM-DD","accountId":"...","note":"..."} / {"op":"delete_withdrawal","id":"..."} (account withdrawals; ids from tradeJournalSettings.withdrawals)`,
+      `- {"op":"set_ring","kind":"normal|pomodoro","enabled":true|false,"vibrate":true|false} (ring/vibration per زمان section)`,
       `- {"op":"set_challenge_settings","accountId":"...","initialBalance":1000,"target":10,"maxDrawdown":10,"dailyDrawdown":5,"dailyMode":"daily|initial"} (prop challenge settings per account; target/drawdowns are percents, null removes that limit)`,
       `- {"op":"add_course_chapter","courseId":"...","title":"...","parts":["..."]} / {"op":"update_course_chapter","courseId":"...","chapterId":"...","title":"..."} / {"op":"delete_course_chapter","courseId":"...","chapterId":"..."} / {"op":"add_course_part","courseId":"...","chapterId":"...","title":"..."} / {"op":"update_course_part","courseId":"...","partId":"...","newTitle":"...","done":true|false,"watchedDate":"YYYY-MM-DD"} / {"op":"delete_course_part","courseId":"...","partId":"..."} / {"op":"add_course_link","courseId":"...","url":"..."} / {"op":"delete_course_link","courseId":"...","linkId":"..."} (course chapters/parts/links; courseTitle/chapterTitle/partTitle also accepted)`,
       `- {"op":"reorder_items","list":"courses|books|movies|series|shopping|moments|challenges|trips|finance|tasks|goals|goodHabits|badHabits|roadmaps|roadmapNodes|subItems","id":"...","toIndex":0} (move an item in any ordered list; or "direction":"up|down|first|last"; roadmapNodes also takes roadmapId, subItems also takes goalId)`,
       `- {"op":"set_dollar_balance","balance":1250} (set the shown دلاری balance) / {"op":"update_withdrawal","id":"...","amount":250,"date":"YYYY-MM-DD","note":"..."} / {"op":"set_challenge_days","challengeId":"...","doneCount":10} (or "dayChecks":[true,false,...] or "done":true for all days)`,
-      `- {"op":"set_calculator","clearHistory":true,"clearMemory":true,"memory":42} / {"op":"set_trade_session","selected":["london-close","newyork","london","asia"],"sessionId":"newyork","color":"#60A5FA","start":"14:30","end":"21:00"} (زمان ترید sessions shown/colours/custom times; "resetTime":true restores a session) / {"op":"set_news_filters","period":"daily|weekly","selectedDay":"YYYY-MM-DD"|null,"currencies":["USD","EUR"],"impacts":["high","medium","low"]} / {"op":"set_telegram","enabled":true,"channel":"@mytradesetup1"} (trade→Telegram channel automation toggle/channel; the bot token is pasted by the user in Settings and is never visible to you)`,
       `- {"op":"switch_period","id":"..."} / {"op":"rename_period","id":"...","newLabel":"..."} (year periods; ids/labels from periods in the app data) / {"op":"remove_avatar"} (remove profile photo)`,
-      `- {"op":"navigate","section":"home|calculator|trade|trade-journal|trade-time|trade-news|habits|good-habits|bad-habits|roadmap|time|pomodoro|alarm|calendar|tasks|goals|library|courses|challenges|books|movies|shopping|moments|trips|finance|settings"} (open that section for the user, e.g. after applying a change there)`,
+      `- {"op":"navigate","section":"home|habits|good-habits|bad-habits|roadmap|time|pomodoro|calendar|tasks|goals|library|courses|challenges|books|movies|shopping|moments|trips|finance|settings"} (open that section for the user, e.g. after applying a change there)`,
       `- {"op":"set_design","preset":"midnight|violet|emerald|rose|amber|teal|graphite|ocean","accent":"#7C3AED","background":"#0A0614","surface":"#1B1430","radius":16,"fontScale":1.1} (change the app's internal design/theme instantly: theme preset and/or colours as #RRGGBB hex or a colour name, corner radius 0-36, font scale 0.8-1.4; every field optional, combine freely. Example: user says «رنگ برنامه رو بنفش کن» -> {"op":"set_design","preset":"violet"}; «گوشه‌ها رو گردتر و فونت رو بزرگ‌تر کن» -> {"op":"set_design","radius":28,"fontScale":1.15})`,
-      `- {"op":"set_section_accent","section":"trade|habits|roadmap|library|courses|finance|goals|calendar|timer","color":"#F59E0B"} (accent colour for one section)`,
+      `- {"op":"set_section_accent","section":"habits|roadmap|library|courses|finance|goals|calendar|timer","color":"#F59E0B"} (accent colour for one section)`,
       `- {"op":"reset_design"} (back to the default midnight-blue design)`,
-      `- {"op":"rename_label","section":"home|tools|goalsTasks|library|financeGroup|challengeGroup|trade|habits|goodHabits|badHabits|roadmap|timer|calendar|calculator|goals|tasks|courses|challenges|books|moviesSeries|shopping|moments|trips|finance|settings|ai","title":"..."} (rename ANY section/tab/box title in the app; current titles are in sectionLabels in the app data. Example: «اسم بخش ترید رو بذار بازار» -> {"op":"rename_label","section":"trade","title":"بازار"})`,
+      `- {"op":"rename_label","section":"home|tools|goalsTasks|library|financeGroup|challengeGroup|habits|goodHabits|badHabits|roadmap|timer|calendar|goals|tasks|courses|challenges|books|moviesSeries|shopping|moments|trips|finance|settings|ai","title":"..."} (rename ANY section/tab/box title in the app; current titles are in sectionLabels in the app data.)`,
       `- {"op":"reset_labels"} (restore all section titles to defaults)`,
-      `- {"op":"patch_data","path":"library.books.0.title","value":"..."} / {"op":"patch_data","patches":[{"path":"...","value":...}]} / {"op":"append_data","path":"tasks","item":{...}} / {"op":"delete_data","path":"library.moments","id":"..."} / {"op":"clear_list","list":"tasks|goals|goodHabits|badHabits|calendarNotes|tradeJournal|courses|books|movies|series|shopping|moments|challenges|trips|finance"} (GENERIC FULL ACCESS: every user-visible field in the app data is reachable by dotted path — language, profile, goodHabits, badHabits, goals, tasks, periods, weekTimes, library.*, calendarNotes, financeCategories, financeSavings, financeGoals, dollarBalanceAdjustment, tradeJournal, goalCategoryLabels, design, labelOverrides, roadmaps. Prefer the specific operations above; use patch_data for anything they do not cover. There is NO app surface you cannot reach this way — never say a field/section is inaccessible.)`,
-      `You CAN do EVERYTHING the user can do inside this app: every section's data, topics and titles, the internal design, roadmap layout (text alignment and placement inside boxes, node position/size/font, connections, auto-layout), habit logs for any day, course chapters/parts, ordering of any list, finance balances, timer/pomodoro/alarms, trade-time and news settings, calculator, language and year periods. NEVER refuse an in-app capability and NEVER claim something is fixed in the code or beyond your access — find the operation above that does it and emit it in the same reply. The only things outside your reach are rewriting the app's compiled program code itself, the login password/account credentials, and connecting external accounts (Google sign-in) — for those alone, say so briefly and offer the closest in-app change instead.`
+      `- {"op":"patch_data","path":"library.books.0.title","value":"..."} / {"op":"patch_data","patches":[{"path":"...","value":...}]} / {"op":"append_data","path":"tasks","item":{...}} / {"op":"delete_data","path":"library.moments","id":"..."} / {"op":"clear_list","list":"tasks|goals|goodHabits|badHabits|calendarNotes|courses|books|movies|series|shopping|moments|challenges|trips|finance"} (GENERIC FULL ACCESS: every user-visible field in the app data is reachable by dotted path — language, profile, goodHabits, badHabits, goals, tasks, periods, weekTimes, library.*, calendarNotes, financeCategories, financeSavings, financeGoals, dollarBalanceAdjustment, goalCategoryLabels, design, labelOverrides, roadmaps. Prefer the specific operations above; use patch_data for anything they do not cover. There is NO app surface you cannot reach this way — never say a field/section is inaccessible.)`,
+      `You CAN do EVERYTHING the user can do inside this app: every section's data, topics and titles, the internal design, roadmap layout (text alignment and placement inside boxes, node position/size/font, connections, auto-layout), habit logs for any day, course chapters/parts, ordering of any list, finance balances, timer/pomodoro, language and year periods. NEVER refuse an in-app capability and NEVER claim something is fixed in the code or beyond your access — find the operation above that does it and emit it in the same reply. The only things outside your reach are rewriting the app's compiled program code itself, the login password/account credentials, and connecting external accounts (Google sign-in) — for those alone, say so briefly and offer the closest in-app change instead.`
     ];
     lines.push(`Current app data — every section (JSON):`, buildAiSnapshot(dataRef.current));
     return lines.join('\n');
@@ -12704,7 +12132,6 @@ function SetlifestCore() {
       design: normalizeDesign(prev.design),
       labelOverrides: normalizeLabelOverrides(prev.labelOverrides),
       calendarNotes: normalizeCalendarNotes(prev.calendarNotes),
-      tradeJournal: normalizeTradeJournal(prev.tradeJournal),
       financeSavings: normalizeFinanceSavings(prev.financeSavings),
       financeGoals: normalizeFinanceGoals(prev.financeGoals),
       financeCategories: normalizeFinanceCategories(
@@ -12720,11 +12147,9 @@ function SetlifestCore() {
         nextTimer = {
           ...timerStateRef.current,
           pomoSettings: { ...timerStateRef.current.pomoSettings },
-          wakeAlarms: [...(timerStateRef.current.wakeAlarms || [])],
           alarms: {
             normal: { ...timerStateRef.current.alarms.normal },
             pomodoro: { ...timerStateRef.current.alarms.pomodoro },
-            wake: { ...timerStateRef.current.alarms.wake }
           }
         };
       }
@@ -14143,115 +13568,6 @@ function SetlifestCore() {
               );
               break;
             }
-            case 'add_trade_journal':
-            case 'update_trade_journal': {
-              const existing =
-                op === 'update_trade_journal'
-                  ? next.tradeJournal.find((x) => x.id === rawOp.id)
-                  : null;
-              if (op === 'update_trade_journal' && !existing) return;
-              const symbol =
-                cleanStr(rawOp.symbol, 60) || existing?.symbol || '';
-              if (!symbol) return;
-              const numOr = (value, fallback) =>
-                value !== '' &&
-                value !== null &&
-                value !== undefined &&
-                Number.isFinite(Number(value))
-                  ? Number(value)
-                  : fallback;
-              const row = {
-                id: existing ? existing.id : newId('trade', i),
-                accountId: existing?.accountId,
-                symbol,
-                direction:
-                  rawOp.direction === 'short' || rawOp.direction === 'long'
-                    ? rawOp.direction
-                    : existing?.direction || 'long',
-                status: ['open', 'win', 'loss', 'breakeven'].includes(
-                  rawOp.status
-                )
-                  ? rawOp.status
-                  : existing?.status || 'open',
-                date: isDateKey(rawOp.date)
-                  ? rawOp.date
-                  : existing?.date || getTodayKey(),
-                time:
-                  typeof rawOp.time === 'string' &&
-                  /^\d{2}:\d{2}$/.test(rawOp.time)
-                    ? rawOp.time
-                    : existing?.time,
-                session:
-                  cleanStr(rawOp.session, 60) || existing?.session || undefined,
-                lot: numOr(rawOp.lot, existing?.lot),
-                pnl: (() => {
-                  const comm = Math.abs(
-                    numOr(rawOp.commission, existing?.commission) || 0
-                  );
-                  const gross =
-                    rawOp.pnl !== '' &&
-                    rawOp.pnl !== null &&
-                    rawOp.pnl !== undefined &&
-                    Number.isFinite(Number(rawOp.pnl))
-                      ? Number(rawOp.pnl)
-                      : existing?.pnl !== undefined
-                        ? existing.pnl + (existing.commission || 0)
-                        : undefined;
-                  return gross === undefined
-                    ? undefined
-                    : Math.round((gross - comm) * 100) / 100;
-                })(),
-                commission:
-                  Math.abs(numOr(rawOp.commission, existing?.commission) || 0) > 0
-                    ? Math.abs(numOr(rawOp.commission, existing?.commission))
-                    : undefined,
-                setup:
-                  cleanStr(rawOp.setup, 200) || existing?.setup || undefined,
-                setups: cleanStr(rawOp.setup, 200)
-                  ? [cleanStr(rawOp.setup, 200)]
-                  : existing?.setups,
-                tags: Array.isArray(rawOp.tags)
-                  ? rawOp.tags
-                  : existing?.tags,
-                checklist: existing?.checklist,
-                psychology: existing?.psychology,
-                note:
-                  cleanStr(rawOp.note, 1000) || existing?.note || undefined,
-                image: existing?.image,
-                images: existing?.images,
-                voice: existing?.voice,
-                voiceDuration: existing?.voiceDuration
-              };
-              next.tradeJournal = normalizeTradeJournal(
-                existing
-                  ? next.tradeJournal.map((x) =>
-                      x.id === existing.id ? row : x
-                    )
-                  : [row, ...next.tradeJournal]
-              );
-              applied.push(
-                t(
-                  `${existing ? 'ویرایش' : 'ثبت'} معامله در ژورنال ترید: ${symbol}`,
-                  `${existing ? 'Updated' : 'Added'} trade journal entry: ${symbol}`
-                )
-              );
-              break;
-            }
-            case 'delete_trade_journal': {
-              const entry = next.tradeJournal.find((x) => x.id === rawOp.id);
-              if (!entry) return;
-              next.tradeJournal = next.tradeJournal.filter(
-                (x) => x.id !== rawOp.id
-              );
-              applied.push(
-                t(
-                  `حذف معامله از ژورنال ترید: ${entry.symbol}`,
-                  `Removed trade journal entry: ${entry.symbol}`
-                )
-              );
-              break;
-            }
-
             case 'add_finance_saving':
             case 'update_finance_saving': {
               const existing =
@@ -14710,86 +14026,6 @@ function SetlifestCore() {
               applied.push(t('تنظیم پومودورو', 'Set the pomodoro'));
               break;
             }
-            case 'add_wake_alarm':
-            case 'update_wake_alarm': {
-              const timer = ensureTimer();
-              const existing =
-                op === 'update_wake_alarm'
-                  ? timer.wakeAlarms.find((x) => x.id === rawOp.id)
-                  : null;
-              if (op === 'update_wake_alarm' && !existing) return;
-              const time =
-                typeof rawOp.time === 'string' &&
-                /^([01]\d|2[0-3]):[0-5]\d$/.test(rawOp.time)
-                  ? rawOp.time
-                  : existing?.time;
-              if (!time) return;
-              const row = {
-                ...(existing || {}),
-                id: existing ? existing.id : newId('wake', i),
-                time,
-                label:
-                  typeof rawOp.label === 'string'
-                    ? rawOp.label.slice(0, 80)
-                    : existing?.label || '',
-                enabled:
-                  typeof rawOp.enabled === 'boolean'
-                    ? rawOp.enabled
-                    : existing
-                      ? existing.enabled
-                      : true,
-                days: Array.isArray(rawOp.days)
-                  ? [
-                      ...new Set(
-                        rawOp.days.filter(
-                          (d) => Number.isInteger(d) && d >= 0 && d <= 6
-                        )
-                      )
-                    ]
-                  : existing?.days || [],
-                challenge: WAKE_CHALLENGE_IDS.includes(rawOp.challenge)
-                  ? rawOp.challenge
-                  : existing?.challenge || 'none',
-                difficulty: WAKE_DIFFICULTY_IDS.includes(rawOp.difficulty)
-                  ? rawOp.difficulty
-                  : existing?.difficulty || 'medium',
-                snoozeMin: Math.max(
-                  1,
-                  Math.min(
-                    30,
-                    Math.round(numOrNull(rawOp.snoozeMin) ?? existing?.snoozeMin ?? 5)
-                  )
-                ),
-                lastFiredKey: existing?.lastFiredKey || '',
-                snoozeUntil: null
-              };
-              timer.wakeAlarms = (
-                existing
-                  ? timer.wakeAlarms.map((x) =>
-                      x.id === existing.id ? row : x
-                    )
-                  : [...timer.wakeAlarms, row]
-              ).sort((a, b) => a.time.localeCompare(b.time));
-              applied.push(
-                t(
-                  `${existing ? 'ویرایش' : 'ثبت'} آلارم بیداری: ${time}`,
-                  `${existing ? 'Updated' : 'Added'} wake-up alarm: ${time}`
-                )
-              );
-              break;
-            }
-            case 'delete_wake_alarm': {
-              const timer = ensureTimer();
-              const alarm = timer.wakeAlarms.find((x) => x.id === rawOp.id);
-              if (!alarm) return;
-              timer.wakeAlarms = timer.wakeAlarms.filter(
-                (x) => x.id !== rawOp.id
-              );
-              applied.push(
-                t(`حذف آلارم بیداری: ${alarm.time}`, `Removed wake-up alarm: ${alarm.time}`)
-              );
-              break;
-            }
             case 'set_ring': {
               if (!ALARM_SOUND_KINDS.includes(rawOp.kind)) return;
               const timer = ensureTimer();
@@ -14798,180 +14034,6 @@ function SetlifestCore() {
               if (typeof rawOp.vibrate === 'boolean')
                 timer.alarms[rawOp.kind].vibrate = rawOp.vibrate;
               applied.push(t('تنظیم زنگ و لرزش', 'Set ring/vibration'));
-              break;
-            }
-            case 'add_trade_account':
-            case 'update_trade_account': {
-              const settings = ensureJournalSettings();
-              const existing =
-                op === 'update_trade_account'
-                  ? settings.accounts.find((x) => x.id === rawOp.id)
-                  : null;
-              if (op === 'update_trade_account' && !existing) return;
-              const name = cleanStr(rawOp.name, 80) || existing?.name || '';
-              if (!name) return;
-              if (existing) {
-                existing.name = name;
-                if (typeof rawOp.isProp === 'boolean')
-                  existing.isProp = rawOp.isProp;
-              } else {
-                settings.accounts.push({
-                  id: newId('account', i),
-                  name,
-                  isProp: rawOp.isProp === true
-                });
-              }
-              applied.push(
-                t(
-                  `${existing ? 'ویرایش' : 'افزودن'} حساب ژورنال: ${name}`,
-                  `${existing ? 'Updated' : 'Added'} journal account: ${name}`
-                )
-              );
-              break;
-            }
-            case 'delete_trade_account': {
-              const settings = ensureJournalSettings();
-              const account = settings.accounts.find((x) => x.id === rawOp.id);
-              if (!account || settings.accounts.length <= 1) return;
-              settings.accounts = settings.accounts.filter(
-                (x) => x.id !== rawOp.id
-              );
-              if (settings.activeAccountId === rawOp.id)
-                settings.activeAccountId = settings.accounts[0].id;
-              applied.push(
-                t(`حذف حساب ژورنال: ${account.name}`, `Removed journal account: ${account.name}`)
-              );
-              break;
-            }
-            case 'set_active_trade_account': {
-              const settings = ensureJournalSettings();
-              const account = settings.accounts.find((x) => x.id === rawOp.id);
-              if (!account) return;
-              settings.activeAccountId = account.id;
-              applied.push(
-                t(`حساب فعال ژورنال: ${account.name}`, `Active journal account: ${account.name}`)
-              );
-              break;
-            }
-            case 'add_trade_setup': {
-              const name = cleanStr(rawOp.name, 200);
-              if (!name) return;
-              const settings = ensureJournalSettings();
-              if (!settings.setups.includes(name)) settings.setups.push(name);
-              applied.push(t(`افزودن ستاپ: ${name}`, `Added setup: ${name}`));
-              break;
-            }
-            case 'delete_trade_setup': {
-              const name = cleanStr(rawOp.name, 200);
-              const settings = ensureJournalSettings();
-              if (!settings.setups.includes(name)) return;
-              settings.setups = settings.setups.filter((x) => x !== name);
-              delete settings.setupChecklists[name];
-              applied.push(t(`حذف ستاپ: ${name}`, `Removed setup: ${name}`));
-              break;
-            }
-            case 'set_setup_checklist': {
-              const setup = cleanStr(rawOp.setup, 200);
-              if (!setup || !Array.isArray(rawOp.items)) return;
-              const settings = ensureJournalSettings();
-              if (!settings.setups.includes(setup)) settings.setups.push(setup);
-              settings.setupChecklists[setup] = rawOp.items
-                .filter((x) => typeof x === 'string' && x.trim())
-                .slice(0, 100)
-                .map((text, itemIndex) => ({
-                  id: `setup-check-${itemIndex}-${Math.random().toString(36).slice(2, 7)}`,
-                  text: text.trim().slice(0, 300)
-                }));
-              applied.push(
-                t(`تنظیم چک‌لیست ستاپ: ${setup}`, `Set setup checklist: ${setup}`)
-              );
-              break;
-            }
-            case 'add_trade_symbol':
-            case 'delete_trade_symbol': {
-              const symbol = cleanStr(rawOp.symbol, 60).toUpperCase();
-              if (!symbol) return;
-              const settings = ensureJournalSettings();
-              if (op === 'add_trade_symbol') {
-                if (!settings.symbols.includes(symbol))
-                  settings.symbols.push(symbol);
-                applied.push(t(`افزودن نماد: ${symbol}`, `Added symbol: ${symbol}`));
-              } else {
-                settings.symbols = settings.symbols.filter(
-                  (x) => x !== symbol
-                );
-                applied.push(t(`حذف نماد: ${symbol}`, `Removed symbol: ${symbol}`));
-              }
-              break;
-            }
-            case 'add_withdrawal': {
-              const amount = numOrNull(rawOp.amount);
-              if (!(amount > 0)) return;
-              const settings = ensureJournalSettings();
-              const accountId = settings.accounts.some(
-                (x) => x.id === rawOp.accountId
-              )
-                ? rawOp.accountId
-                : settings.activeAccountId;
-              settings.withdrawals.push({
-                id: newId('withdrawal', i),
-                accountId,
-                amount,
-                date: isDateKey(rawOp.date) ? rawOp.date : getTodayKey(),
-                note: cleanStr(rawOp.note, 300) || undefined
-              });
-              applied.push(
-                t(`ثبت برداشت از حساب: ${amount}$`, `Recorded account withdrawal: $${amount}`)
-              );
-              break;
-            }
-            case 'delete_withdrawal': {
-              const settings = ensureJournalSettings();
-              const entry = settings.withdrawals.find((x) => x.id === rawOp.id);
-              if (!entry) return;
-              settings.withdrawals = settings.withdrawals.filter(
-                (x) => x.id !== rawOp.id
-              );
-              applied.push(t('حذف برداشت از حساب', 'Removed account withdrawal'));
-              break;
-            }
-            case 'set_challenge_settings': {
-              const settings = ensureJournalSettings();
-              const accountId = settings.accounts.some(
-                (x) => x.id === rawOp.accountId
-              )
-                ? rawOp.accountId
-                : settings.activeAccountId;
-              const current = settings.challengeByAccount[accountId] || {
-                initialBalance: 1000,
-                target: 10,
-                maxDrawdown: 10,
-                dailyDrawdown: 5,
-                dailyMode: 'daily',
-                percentMode: true
-              };
-              const pickLimit = (value, fallback) =>
-                value === null ? null : (numOrNull(value) ?? fallback);
-              settings.challengeByAccount[accountId] = {
-                initialBalance:
-                  numOrNull(rawOp.initialBalance) > 0
-                    ? numOrNull(rawOp.initialBalance)
-                    : current.initialBalance,
-                target: pickLimit(rawOp.target, current.target),
-                maxDrawdown: pickLimit(rawOp.maxDrawdown, current.maxDrawdown),
-                dailyDrawdown: pickLimit(
-                  rawOp.dailyDrawdown,
-                  current.dailyDrawdown
-                ),
-                dailyMode:
-                  rawOp.dailyMode === 'initial' || rawOp.dailyMode === 'daily'
-                    ? rawOp.dailyMode
-                    : current.dailyMode,
-                percentMode: true
-              };
-              applied.push(
-                t('تنظیم چالش پراپ', 'Set prop challenge settings')
-              );
               break;
             }
             case 'add_course_chapter':
@@ -15152,20 +14214,6 @@ function SetlifestCore() {
               );
               break;
             }
-            case 'update_withdrawal': {
-              const settings = ensureJournalSettings();
-              const entry = settings.withdrawals.find(
-                (x) => x.id === (rawOp.id || rawOp.withdrawalId)
-              );
-              if (!entry) return;
-              if (Number(rawOp.amount) > 0) entry.amount = Number(rawOp.amount);
-              if (isDateKey(rawOp.date)) entry.date = rawOp.date;
-              if (typeof rawOp.note === 'string')
-                entry.note = rawOp.note.slice(0, 500);
-              if (rawOp.accountId) entry.accountId = rawOp.accountId;
-              applied.push(t('برداشت ویرایش شد', 'Withdrawal updated'));
-              break;
-            }
             case 'set_challenge_days': {
               const challenge = findByIdOrTitle(next.library.challenges, {
                 id: rawOp.challengeId || rawOp.id,
@@ -15194,121 +14242,6 @@ function SetlifestCore() {
                   `Challenge “${challenge.title}” days updated`
                 )
               );
-              break;
-            }
-            case 'set_calculator': {
-              if (rawOp.clearHistory === true || rawOp.action === 'clearHistory')
-                writeSide('setlifest_calculator_history_v1', []);
-              if (rawOp.clearMemory === true || rawOp.action === 'clearMemory')
-                writeSide('setlifest_calculator_memory_v1', 0);
-              if (Number.isFinite(Number(rawOp.memory)) && rawOp.memory !== undefined)
-                writeSide('setlifest_calculator_memory_v1', Number(rawOp.memory));
-              if (!Object.keys(sideWrites).length) return;
-              applied.push(t('ماشین حساب تنظیم شد', 'Calculator updated'));
-              break;
-            }
-            case 'set_trade_session': {
-              // زمان ترید settings: which sessions show, their colours
-              // and custom start/end times.
-              const sessionIds = ['london-close', 'newyork', 'london', 'asia'];
-              let changed = false;
-              if (Array.isArray(rawOp.selected)) {
-                const selected = sessionIds.filter((id) =>
-                  rawOp.selected.includes(id)
-                );
-                if (selected.length) {
-                  writeSide('setlifest_trade_my_sessions_v1', selected);
-                  changed = true;
-                }
-              }
-              const sessionId = rawOp.sessionId || rawOp.session;
-              if (sessionIds.includes(sessionId)) {
-                const color = cleanColor(rawOp.color || rawOp.colour);
-                if (color) {
-                  const colors = {
-                    ...(readSide('setlifest_trade_session_colors_v1', {}) || {}),
-                    [sessionId]: color
-                  };
-                  writeSide('setlifest_trade_session_colors_v1', colors);
-                  changed = true;
-                }
-                const parseTime = (v) => {
-                  const m = String(v || '').match(/^(\d{1,2}):(\d{2})$/);
-                  if (!m) return null;
-                  const mins = Number(m[1]) * 60 + Number(m[2]);
-                  return mins >= 0 && mins <= 1440 ? mins : null;
-                };
-                const startMin = parseTime(rawOp.start);
-                const endMin = parseTime(rawOp.end);
-                if (startMin !== null && endMin !== null && startMin !== endMin) {
-                  const times = {
-                    ...(readSide('setlifest_trade_session_times_v1', {}) || {}),
-                    [sessionId]: { startMin, endMin: endMin === 0 ? 1440 : endMin }
-                  };
-                  writeSide('setlifest_trade_session_times_v1', times);
-                  changed = true;
-                }
-                if (rawOp.resetTime === true) {
-                  const times = {
-                    ...(readSide('setlifest_trade_session_times_v1', {}) || {})
-                  };
-                  delete times[sessionId];
-                  writeSide('setlifest_trade_session_times_v1', times);
-                  changed = true;
-                }
-              }
-              if (!changed) return;
-              applied.push(t('تنظیمات زمان ترید تغییر کرد', 'Trade time settings updated'));
-              break;
-            }
-            case 'set_telegram': {
-              // Trade → Telegram automation settings. The bot token is
-              // never set or echoed through the AI — only the toggle
-              // and channel; the token is pasted in Settings.
-              const current = loadTelegramSettings();
-              const nextTg = { ...current };
-              let changed = false;
-              if (typeof rawOp.enabled === 'boolean') {
-                nextTg.enabled = rawOp.enabled;
-                changed = true;
-              }
-              const channel = cleanStr(rawOp.channel || rawOp.chatId, 100);
-              if (channel) {
-                nextTg.channel = channel;
-                changed = true;
-              }
-              if (!changed) return;
-              writeSide(TELEGRAM_SETTINGS_KEY, nextTg);
-              applied.push(
-                t(
-                  'تنظیمات ارسال تلگرام تغییر کرد',
-                  'Telegram sending settings updated'
-                )
-              );
-              break;
-            }
-            case 'set_news_filters': {
-              const current = readSide('setlifest_forex_news_filters_v1', null) || {
-                period: 'daily',
-                selectedDay: null,
-                currencies: [],
-                impacts: []
-              };
-              const nextFilters = { ...current };
-              if (['daily', 'weekly'].includes(rawOp.period))
-                nextFilters.period = rawOp.period;
-              if (rawOp.selectedDay === null || isDateKey(rawOp.selectedDay))
-                nextFilters.selectedDay = rawOp.selectedDay;
-              if (Array.isArray(rawOp.currencies))
-                nextFilters.currencies = rawOp.currencies
-                  .filter((c) => typeof c === 'string' && /^[A-Z]{3}$/.test(c))
-                  .slice(0, 20);
-              if (Array.isArray(rawOp.impacts))
-                nextFilters.impacts = ['high', 'medium', 'low'].filter((x) =>
-                  rawOp.impacts.includes(x)
-                );
-              writeSide('setlifest_forex_news_filters_v1', nextFilters);
-              applied.push(t('فیلتر خبر تنظیم شد', 'News filters updated'));
               break;
             }
             case 'rename_period':
@@ -15350,7 +14283,6 @@ function SetlifestCore() {
                   financeGoals: d.financeGoals || [],
                   dollarBalanceAdjustment:
                     Number(d.dollarBalanceAdjustment) || 0,
-                  tradeJournal: normalizeTradeJournal(d.tradeJournal),
                   roadmaps: d.roadmaps || [],
                   roadmap: d.roadmap || [],
                   roadmapWorkspace:
@@ -15373,7 +14305,6 @@ function SetlifestCore() {
                         financeGoals: saved.financeGoals || [],
                         dollarBalanceAdjustment:
                           Number(saved.dollarBalanceAdjustment) || 0,
-                        tradeJournal: normalizeTradeJournal(saved.tradeJournal),
                         roadmaps: saved.roadmaps || [],
                         roadmap: saved.roadmap || [],
                         roadmapWorkspace:
@@ -15416,7 +14347,7 @@ function SetlifestCore() {
               // no surface is ever "not accessible". Credentials
               // and secrets are the only forbidden paths.
               const FORBIDDEN = /^(auth|password|passwd|token|api_?key|secret|bot_?token|google|credential)/i;
-              const TOP = ['language','profile','goodHabits','badHabits','goals','tasks','periods','weekTimes','library','calendarNotes','financeCategories','financeSavings','financeGoals','dollarBalanceAdjustment','tradeJournal','goalCategoryLabels','design','labelOverrides','roadmaps','roadmap','roadmapWorkspace'];
+              const TOP = ['language','profile','goodHabits','badHabits','goals','tasks','periods','weekTimes','library','calendarNotes','financeCategories','financeSavings','financeGoals','dollarBalanceAdjustment','goalCategoryLabels','design','labelOverrides','roadmaps','roadmap','roadmapWorkspace'];
               const parsePath = (raw) => {
                 const parts = String(raw || '').split('.').map((x) => x.trim()).filter(Boolean);
                 if (!parts.length || parts.length > 6) return null;
@@ -15435,7 +14366,7 @@ function SetlifestCore() {
                 return cur;
               };
               if (op === 'clear_list') {
-                const listMap = { tasks:'tasks', goals:'goals', goodHabits:'goodHabits', badHabits:'badHabits', calendarNotes:'calendarNotes', tradeJournal:'tradeJournal', financeSavings:'financeSavings', financeGoals:'financeGoals' };
+                const listMap = { tasks:'tasks', goals:'goals', goodHabits:'goodHabits', badHabits:'badHabits', calendarNotes:'calendarNotes', financeSavings:'financeSavings', financeGoals:'financeGoals' };
                 const lib = { courses:'courses', books:'books', movies:'movies', series:'series', shopping:'shopping', moments:'moments', challenges:'challenges', trips:'trips', finance:'finance' };
                 const name = String(rawOp.list || rawOp.section || rawOp.category || '').trim();
                 if (listMap[name]) { next[listMap[name]] = []; applied.push(t('لیست خالی شد', 'List cleared')); }
@@ -15586,23 +14517,6 @@ function SetlifestCore() {
               ? `The day currently selected in the calendar is ${calendarSelectedKey} (Gregorian). When the user says "this day" or gives no date for a calendar note, use that date.`
               : ''
         };
-      case 'calculator':
-        return { id: 'calculator', fa: 'ماشین حساب', en: 'Calculator' };
-      case 'trade': {
-        const tradeLabels = {
-          journal: ['ژورنال ترید', 'Trade Journal'],
-          time: ['زمان ترید', 'Trade Time'],
-          news: ['خبر ترید', 'Trade News']
-        };
-        const label = tradeLabels[tradeSection] || ['ترید', 'Trade'];
-        return {
-          id: 'trade',
-          fa: label[0],
-          en: label[1],
-          detail:
-            'The user is inside the ترید (trade) section (ژورنال journal, زمان market-session times, خبر Forex Factory calendar news). A trade the user asks to record goes into the trade journal with add_trade_journal; never invent prices or profit/loss the user did not give.'
-        };
-      }
       case 'timer':
         return { id: 'timer', fa: 'زمان', en: 'Time' };
       case 'roadmap':
@@ -19618,266 +18532,8 @@ function SetlifestCore() {
   // ---------------- LIBRARY SECTION ----------------
 
   // ---------------- TIMER (HOME): normal + pomodoro ----------------
-  // Full-screen wake-up overlay: the alarm keeps ringing behind it
-  // Dismiss circle stops the sound, then the challenge shows.
-  const renderWakeRinging = () => {
-    if (!wakeRinging) return null;
-    const r = wakeRinging;
-    const toLatinDigits = (value) =>
-      String(value || '')
-        .replace(/[۰-۹]/g, (c) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c)))
-        .replace(/[٠-٩]/g, (c) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c)));
-    const normalizePhrase = (value) =>
-      String(value || '')
-        .replace(/\u200c/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-    const setWake = (patch) =>
-      setWakeRinging((prev) => (prev ? { ...prev, ...patch } : prev));
-    const wrong = () =>
-      setWake({
-        error: t('اشتباهه، دوباره تلاش کن.', 'Wrong — try again.'),
-        input: ''
-      });
-    const challengeTitle =
-      r.challenge === 'math'
-        ? t('جواب رو حساب کن', 'Solve it')
-        : r.challenge === 'phrase'
-        ? t('این جمله رو تایپ کن', 'Type this phrase')
-        : r.challenge === 'memory'
-        ? t('کد رو حفظ کن', 'Memorize the code')
-        : t('وقت بیدار شدنه', 'Time to wake up');
-
-    return createPortal(
-      <div
-        dir={isEn ? 'ltr' : 'rtl'}
-        role="alertdialog"
-        aria-modal="true"
-        aria-label={t('آلارم بیدار شدن', 'Wake-up alarm')}
-        className="fixed inset-0 z-[130] h-dvh bg-[#06080D] text-white overflow-y-auto"
-        style={
-          timerState.alarmBackground
-            ? {
-                backgroundImage: `linear-gradient(rgba(0,0,0,0.55), rgba(0,0,0,0.55)), url(${timerState.alarmBackground})`,
-                backgroundSize: 'cover',
-                backgroundPosition: 'center'
-              }
-            : undefined
-        }
-      >
-        <div
-          className="min-h-full w-full max-w-lg mx-auto flex flex-col items-center justify-center px-5 py-8 text-center"
-          style={{
-            paddingTop: 'max(2rem, env(safe-area-inset-top))',
-            paddingBottom: 'max(2rem, env(safe-area-inset-bottom))'
-          }}
-        >
-          <span className="w-20 h-20 rounded-full bg-[#1D4ED8]/20 border border-[#3B82F6]/50 flex items-center justify-center animate-pulse">
-            <AlarmClock className="w-10 h-10 text-[#60A5FA]" />
-          </span>
-          <div
-            dir="ltr"
-            className="mt-5 text-6xl font-black tabular-nums leading-none"
-          >
-            {isEn
-              ? r.time
-              : r.time
-                  .split(':')
-                  .map((part) =>
-                    Number(part).toLocaleString('fa-IR')
-                  )
-                  .join(':')}
-          </div>
-          {r.label && (
-            <p className="mt-2 text-base font-black text-white/85">{r.label}</p>
-          )}
-          {r.stage !== 'ring' && (
-            <h2 className="mt-6 text-lg font-black">{challengeTitle}</h2>
-          )}
-
-          {r.stage === 'ring' ? (
-            <>
-              <div className="flex-1" />
-              <button
-                type="button"
-                onClick={() => {
-                  silenceWakeRinging();
-                  if (r.challenge === 'none') finishWakeAlarm();
-                }}
-                aria-label={t('خاموش کردن', 'Dismiss')}
-                className="mb-8 w-44 h-44 rounded-full text-2xl font-black text-white border-[3px] border-[#93C5FD] shadow-[0_18px_50px_rgba(37,99,235,0.55)] active:scale-95 transition flex items-center justify-center text-center leading-snug"
-                style={{
-                  background:
-                    'radial-gradient(circle at 32% 28%, #60A5FA 0%, #2563EB 45%, #1E3A8A 100%)'
-                }}
-              >
-                {t('خاموش کردن', 'Dismiss')}
-              </button>
-            </>
-          ) : (
-          <div className="w-full max-w-sm mt-4 space-y-4">
-            {r.challenge === 'none' && (
-              <button
-                type="button"
-                onClick={finishWakeAlarm}
-                className={`w-full py-4 rounded-2xl text-base font-black ${ui.primaryBtn}`}
-              >
-                {t('بیدار شدم، قطع کن', "I'm awake — stop")}
-              </button>
-            )}
-
-            {r.challenge === 'math' && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (
-                    Number(toLatinDigits(r.input).trim()) === r.data.answer
-                  )
-                    finishWakeAlarm();
-                  else wrong();
-                }}
-                className="space-y-3"
-              >
-                <p dir="ltr" className="text-4xl font-black tabular-nums">
-                  {r.data.text} = ?
-                </p>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  dir="ltr"
-                  autoFocus
-                  value={r.input}
-                  onChange={(e) => setWake({ input: e.target.value, error: '' })}
-                  aria-label={t('جواب ریاضی', 'Math answer')}
-                  className={`w-full rounded-2xl px-4 py-3.5 text-lg font-black text-center tabular-nums ${ui.input}`}
-                />
-                <button
-                  type="submit"
-                  className={`w-full py-3.5 rounded-2xl text-sm font-black ${ui.primaryBtn}`}
-                >
-                  {t('ثبت جواب و قطع آلارم', 'Answer and stop the alarm')}
-                </button>
-              </form>
-            )}
-
-            {r.challenge === 'phrase' && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (normalizePhrase(r.input) === normalizePhrase(r.data.phrase))
-                    finishWakeAlarm();
-                  else wrong();
-                }}
-                className="space-y-3"
-              >
-                <p className="text-xl font-black leading-relaxed bg-[#11151F] border border-white/[0.09] rounded-2xl px-4 py-3.5">
-                  {r.data.phrase}
-                </p>
-                <input
-                  type="text"
-                  autoFocus
-                  value={r.input}
-                  onChange={(e) => setWake({ input: e.target.value, error: '' })}
-                  placeholder={t('جمله رو اینجا تایپ کن...', 'Type the phrase here...')}
-                  aria-label={t('تایپ جمله', 'Type the phrase')}
-                  className={`w-full rounded-2xl px-4 py-3.5 text-base font-bold text-center ${ui.input}`}
-                />
-                <button
-                  type="submit"
-                  className={`w-full py-3.5 rounded-2xl text-sm font-black ${ui.primaryBtn}`}
-                >
-                  {t('ثبت و قطع آلارم', 'Submit and stop the alarm')}
-                </button>
-              </form>
-            )}
-
-            {r.challenge === 'memory' &&
-              (r.phase === 'show' ? (
-                <div className="space-y-3">
-                  <p
-                    dir="ltr"
-                    className="text-5xl font-black tabular-nums tracking-[0.2em] bg-[#11151F] border border-white/[0.09] rounded-2xl px-4 py-4"
-                  >
-                    {isEn
-                      ? r.data.code
-                      : Number(r.data.code).toLocaleString('fa-IR', {
-                          useGrouping: false
-                        })}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setWake({ phase: 'enter', input: '', error: '' })}
-                    className={`w-full py-3.5 rounded-2xl text-sm font-black ${ui.primaryBtn}`}
-                  >
-                    {t('حفظ کردم', 'I memorized it')}
-                  </button>
-                </div>
-              ) : (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (toLatinDigits(r.input).replace(/\s/g, '') === r.data.code)
-                      finishWakeAlarm();
-                    else
-                      setWake({
-                        error: t(
-                          'کد اشتباهه؛ دوباره نشونش می‌دم.',
-                          'Wrong code — showing it again.'
-                        ),
-                        input: '',
-                        phase: 'show'
-                      });
-                  }}
-                  className="space-y-3"
-                >
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    dir="ltr"
-                    autoFocus
-                    value={r.input}
-                    onChange={(e) =>
-                      setWake({ input: e.target.value, error: '' })
-                    }
-                    placeholder="------"
-                    aria-label={t('کد حفظ‌شده', 'Memorized code')}
-                    className={`w-full rounded-2xl px-4 py-3.5 text-lg font-black text-center tabular-nums tracking-[0.2em] ${ui.input}`}
-                  />
-                  <button
-                    type="submit"
-                    className={`w-full py-3.5 rounded-2xl text-sm font-black ${ui.primaryBtn}`}
-                  >
-                    {t('ثبت کد و قطع آلارم', 'Enter code and stop the alarm')}
-                  </button>
-                </form>
-              ))}
-
-            {r.error && (
-              <p role="alert" className="text-sm font-black text-red-400">
-                {r.error}
-              </p>
-            )}
-
-            {r.test && (
-              <button
-                type="button"
-                onClick={stopAlarmRinging}
-                className="w-full py-3 rounded-2xl bg-[#161B26] border border-white/[0.12] text-white/85 hover:text-white text-sm font-black"
-              >
-                {t('بستن امتحان', 'Close test')}
-              </button>
-            )}
-          </div>
-          )}
-        </div>
-      </div>,
-      document.body
-    );
-  };
-
   const renderTimerView = () => {
     const isPomo = timerState.mode === 'pomodoro';
-    const isAlarm = timerState.mode === 'alarm';
     const phase = timerState.pomoPhase;
     const phaseLabel =
       phase === 'break'
@@ -20332,8 +18988,7 @@ function SetlifestCore() {
               onChange: (v) => handleUpdateAlarm(kind, 'enabled', v)
             })}
           </div>
-          {alarmRinging === kind ||
-          (kind === 'wake' && alarmRinging === 'wake') ? (
+          {alarmRinging === kind ? (
             <button
               type="button"
               onClick={stopAlarmRinging}
@@ -20423,464 +19078,6 @@ function SetlifestCore() {
         </div>
       );
     };
-    // ---- Wake-up alarms: the third section of «زمان» ----
-    const wakeChallenges = [
-      {
-        id: 'none',
-        fa: 'بدون چالش',
-        en: 'No challenge',
-        descFa: 'فقط دکمه قطع',
-        descEn: 'Just a stop button',
-        icon: BellRing
-      },
-      {
-        id: 'math',
-        fa: 'ریاضی',
-        en: 'Math',
-        descFa: 'جواب یه جمع یا تفریق رو بده',
-        descEn: 'Solve a sum to stop it',
-        icon: Calculator
-      },
-      {
-        id: 'phrase',
-        fa: 'تایپ جمله',
-        en: 'Type a phrase',
-        descFa: 'جمله‌ای که نشون می‌ده رو تایپ کن',
-        descEn: 'Type the shown phrase',
-        icon: Keyboard
-      },
-      {
-        id: 'memory',
-        fa: 'حافظه',
-        en: 'Memory',
-        descFa: 'یه کد رو حفظ کن و واردش کن',
-        descEn: 'Memorize a code, then enter it',
-        icon: Hash
-      },
-    ];
-    const wakeChallengeMeta = (id) =>
-      wakeChallenges.find((c) => c.id === id) || wakeChallenges[0];
-    const wakeDifficulties = [
-      { id: 'easy', fa: 'راحت', en: 'Easy' },
-      { id: 'medium', fa: 'متوسط', en: 'Medium' },
-      { id: 'hard', fa: 'سخت', en: 'Hard' }
-    ];
-    const wakeDifficultyLabel = (id) => {
-      const found =
-        wakeDifficulties.find((d) => d.id === id) || wakeDifficulties[1];
-      return t(found.fa, found.en);
-    };
-    // Persian week order (Saturday first) mapped to JS getDay()
-    const wakeWeekDays = [
-      { day: 6, fa: 'شنبه', en: 'Sat' },
-      { day: 0, fa: 'یکشنبه', en: 'Sun' },
-      { day: 1, fa: 'دوشنبه', en: 'Mon' },
-      { day: 2, fa: 'سه‌شنبه', en: 'Tue' },
-      { day: 3, fa: 'چهارشنبه', en: 'Wed' },
-      { day: 4, fa: 'پنجشنبه', en: 'Thu' },
-      { day: 5, fa: 'جمعه', en: 'Fri' }
-    ];
-    const wakeDaysLabel = (alarm) => {
-      if (!alarm.days.length) return t('یک‌بار', 'Once');
-      if (alarm.days.length === 7) return t('هر روز', 'Every day');
-      return wakeWeekDays
-        .filter((d) => alarm.days.includes(d.day))
-        .map((d) => t(d.fa, d.en))
-        .join('، ');
-    };
-    const wakeTimeLabel = (time) =>
-      isEn
-        ? time
-        : time
-            .split(':')
-            .map((part, i) =>
-              Number(part).toLocaleString('fa-IR', {
-                minimumIntegerDigits: i === 0 ? 1 : 2
-              })
-            )
-            .join(':');
-    const wakeAlarms = timerState.wakeAlarms || [];
-    const nextWake = wakeAlarms
-      .map((a) => ({ alarm: a, at: nextWakeAlarmAt(a, timerNow) }))
-      .filter((x) => x.at)
-      .sort((a, b) => a.at - b.at)[0];
-    const wakeCountdown = (at) => {
-      const diffMin = Math.max(0, Math.round((at - timerNow) / 60000));
-      const h = Math.floor(diffMin / 60);
-      const m = diffMin % 60;
-      if (h >= 24)
-        return t(
-          `${faNum(Math.floor(h / 24))} روز و ${faNum(h % 24)} ساعت مانده`,
-          `in ${Math.floor(h / 24)}d ${h % 24}h`
-        );
-      if (h > 0)
-        return t(
-          `${faNum(h)} ساعت و ${faNum(m)} دقیقه مانده`,
-          `in ${h}h ${m}m`
-        );
-      return t(`${faNum(m)} دقیقه مانده`, `in ${m}m`);
-    };
-
-    const renderWakeAlarms = () => (
-      <div className="space-y-5">
-        {nextWake && (
-          <div className={`rounded-[30px] p-5 ${ui.card}`}>
-            <div className="flex items-center gap-3">
-              <span className="w-11 h-11 rounded-2xl bg-[#1D4ED8] border border-[#3B82F6]/50 shadow-lg shadow-[#1D4ED8]/30 flex items-center justify-center shrink-0">
-                <Sunrise className="w-5 h-5 text-white" />
-              </span>
-              <span className="flex-1 min-w-0">
-                <span className="block text-sm font-black text-white">
-                  {t('آلارم بعدی', 'Next alarm')}{' '}
-                  <span dir="ltr" className="tabular-nums">
-                    {wakeTimeLabel(nextWake.alarm.time)}
-                  </span>
-                  {nextWake.alarm.label ? ` • ${nextWake.alarm.label}` : ''}
-                </span>
-                <span className="block text-xs font-medium text-white/50 mt-0.5">
-                  {wakeCountdown(nextWake.at)}
-
-                </span>
-              </span>
-            </div>
-          </div>
-        )}
-
-        {!wakeFormOpen && (
-          <div className="flex justify-center">
-            <button
-              type="button"
-              onClick={() => {
-                setWakeFormError('');
-                setWakeForm((prev) => ({ ...prev, id: null, label: '' }));
-                setWakeFormOpen(true);
-              }}
-              className={`w-20 h-20 rounded-[24px] flex items-center justify-center ${ui.primaryBtn}`}
-              aria-label={t('افزودن آلارم', 'Add alarm')}
-            >
-              <Plus className="w-10 h-10 stroke-[2.5]" />
-            </button>
-          </div>
-        )}
-
-        {wakeFormOpen && (
-        <form
-          onSubmit={handleSaveWakeAlarm}
-          className={`rounded-[30px] p-5 space-y-4 ${ui.card}`}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-sm font-black text-white flex items-center gap-2">
-              <AlarmClock className="w-4 h-4 text-[#60A5FA]" />
-              <span>
-                {wakeForm.id
-                  ? t('ویرایش آلارم', 'Edit alarm')
-                  : t('آلارم بیدار شدن جدید', 'New wake-up alarm')}
-              </span>
-            </h3>
-            <button
-              type="button"
-              onClick={() => {
-                setWakeForm((prev) => ({ ...prev, id: null, label: '' }));
-                setWakeFormError('');
-                setWakeFormOpen(false);
-              }}
-              className="p-2 rounded-xl bg-[#161B26] border border-white/[0.12] text-white/70 hover:text-white shrink-0"
-              aria-label={t('بستن فرم آلارم', 'Close alarm form')}
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1.5">
-              <span className="block text-[11px] font-bold text-white/55">
-                {t('ساعت', 'Time')}
-              </span>
-              <input
-                type="time"
-                dir="ltr"
-                value={wakeForm.time}
-                onChange={(e) =>
-                  setWakeForm((prev) => ({ ...prev, time: e.target.value }))
-                }
-                aria-label={t('ساعت آلارم', 'Alarm time')}
-                className={`w-full min-w-0 rounded-2xl px-3 py-3 text-base font-black text-center tabular-nums ${ui.input}`}
-              />
-            </label>
-            <label className="block space-y-1.5">
-              <span className="block text-[11px] font-bold text-white/55">
-                {t('اسم آلارم', 'Alarm label')}
-              </span>
-              <input
-                type="text"
-                value={wakeForm.label}
-                maxLength={80}
-                onChange={(e) =>
-                  setWakeForm((prev) => ({ ...prev, label: e.target.value }))
-                }
-                placeholder={t('مثلاً: بیدار شدن', 'e.g. Wake up')}
-                aria-label={t('اسم آلارم', 'Alarm label')}
-                className={`w-full min-w-0 rounded-2xl px-3 py-3 text-sm font-bold ${ui.input}`}
-              />
-            </label>
-          </div>
-
-          <div className="space-y-2">
-            <span className="block text-[11px] font-bold text-white/55">
-              {t('روزهای تکرار', 'Repeat days')}
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {wakeWeekDays.map((d) => {
-                const active = wakeForm.days.includes(d.day);
-                return (
-                  <button
-                    key={d.day}
-                    type="button"
-                    aria-pressed={active}
-                    aria-label={t(d.fa, d.en)}
-                    onClick={() =>
-                      setWakeForm((prev) => ({
-                        ...prev,
-                        days: active
-                          ? prev.days.filter((x) => x !== d.day)
-                          : [...prev.days, d.day]
-                      }))
-                    }
-                    className={`px-3 py-2 rounded-xl text-xs font-black border transition ${
-                      active
-                        ? 'bg-[#1D4ED8] border-[#3B82F6] text-white'
-                        : 'bg-[#161B26] border-white/[0.12] text-white/60 hover:text-white'
-                    }`}
-                  >
-                    {t(d.fa, d.en)}
-                  </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              aria-pressed={wakeForm.days.length === 0}
-              aria-label={t('فقط یک بار', 'Only once')}
-              onClick={() =>
-                setWakeForm((prev) => ({ ...prev, days: [] }))
-              }
-              className={`w-full px-3 py-2.5 rounded-xl text-xs font-black border transition ${
-                wakeForm.days.length === 0
-                  ? 'bg-[#1D4ED8] border-[#3B82F6] text-white'
-                  : 'bg-[#161B26] border-white/[0.12] text-white/60 hover:text-white'
-              }`}
-            >
-              {t('فقط یک بار', 'Only once')}
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            <span className="block text-[11px] font-bold text-white/55">
-              {t('چالش بیدار شدن', 'Wake-up challenge')}
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              {wakeChallenges.map((c) => {
-                const active = wakeForm.challenge === c.id;
-                return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    aria-pressed={active}
-                    aria-label={`${t('چالش', 'Challenge')}: ${t(c.fa, c.en)}`}
-                    onClick={() =>
-                      setWakeForm((prev) => ({ ...prev, challenge: c.id }))
-                    }
-                    className={`rounded-2xl px-3 py-3 text-start border transition ${
-                      active
-                        ? 'bg-[#1D4ED8]/20 border-[#3B82F6] text-white'
-                        : 'bg-[#161B26] border-white/[0.12] text-white/70 hover:text-white'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 text-[13px] font-black">
-                      <c.icon className="w-4 h-4 shrink-0 text-[#60A5FA]" />
-                      {t(c.fa, c.en)}
-                    </span>
-                    <span className="block text-[11px] font-medium text-white/50 mt-1 leading-relaxed">
-                      {t(c.descFa, c.descEn)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            {wakeForm.challenge !== 'none' && (
-              <div className="space-y-2 pt-1">
-                <span className="block text-[11px] font-bold text-white/55">
-                  {t('سطح چالش', 'Challenge level')}
-                </span>
-                <div className="grid grid-cols-3 gap-2">
-                  {wakeDifficulties.map((d) => {
-                    const active = wakeForm.difficulty === d.id;
-                    return (
-                      <button
-                        key={d.id}
-                        type="button"
-                        aria-pressed={active}
-                        aria-label={`${t('سطح چالش', 'Challenge level')}: ${t(d.fa, d.en)}`}
-                        onClick={() =>
-                          setWakeForm((prev) => ({
-                            ...prev,
-                            difficulty: d.id
-                          }))
-                        }
-                        className={`py-2.5 rounded-xl text-xs font-black border transition ${
-                          active
-                            ? 'bg-[#1D4ED8] border-[#3B82F6] text-white'
-                            : 'bg-[#161B26] border-white/[0.12] text-white/60 hover:text-white'
-                        }`}
-                      >
-                        {t(d.fa, d.en)}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-            {wakeForm.challenge !== 'none' && (
-              <button
-                type="button"
-                onClick={() =>
-                  startWakeRinging(
-                    {
-                      id: 'wake-test',
-                      time: wakeForm.time || '07:00',
-                      label: t('امتحان چالش', 'Challenge test'),
-                      challenge: wakeForm.challenge,
-                      difficulty: wakeForm.difficulty,
-                      snoozeMin: wakeForm.snoozeMin
-                    },
-                    { test: true }
-                  )
-                }
-                className="w-full py-2.5 rounded-2xl bg-[#161B26] border border-white/[0.12] text-white/85 hover:text-white text-[13px] font-black"
-              >
-                {t('امتحان این چالش', 'Try this challenge')}
-              </button>
-            )}
-          </div>
-
-          {wakeFormError && (
-            <p role="alert" className="text-xs font-bold text-red-400">
-              {wakeFormError}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              className={`flex-1 py-3.5 rounded-2xl text-sm font-black flex items-center justify-center gap-2 ${ui.primaryBtn}`}
-            >
-              <AlarmClock className="w-4 h-4 shrink-0" />
-              <span>
-                {wakeForm.id
-                  ? t('ذخیره تغییرات', 'Save changes')
-                  : t('افزودن آلارم', 'Add alarm')}
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setWakeForm((prev) => ({ ...prev, id: null, label: '' }));
-                setWakeFormOpen(false);
-              }}
-              className="px-4 py-3.5 rounded-2xl bg-[#161B26] border border-white/[0.12] text-white/80 hover:text-white text-sm font-black"
-            >
-              {t('لغو', 'Cancel')}
-            </button>
-          </div>
-          <p className="text-[11px] font-medium text-white/45 leading-relaxed">
-            {t(
-              'زنگ این بخش مخصوص خودشه و در تنظیمات انتخابش می‌کنی؛ برای زنگ خوردن، برنامه باید باز باشه.',
-              'This section has its own ring, chosen in settings; the app needs to be open for it to ring.'
-            )}
-          </p>
-        </form>
-        )}
-
-        {wakeAlarms.length > 0 && (
-          <div className="space-y-3">
-            {wakeAlarms.map((alarm) => {
-              const meta = wakeChallengeMeta(alarm.challenge);
-              return (
-                <div
-                  key={alarm.id}
-                  className={`rounded-[24px] p-4 ${ui.card} ${
-                    alarm.enabled ? '' : 'opacity-55'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="flex-1 min-w-0">
-                      <span
-                        dir="ltr"
-                        className="block text-3xl font-black tabular-nums leading-none text-white"
-                      >
-                        {wakeTimeLabel(alarm.time)}
-                      </span>
-                      <span className="block text-xs font-bold text-white/60 mt-1.5 leading-relaxed">
-                        {alarm.label ? `${alarm.label} • ` : ''}
-                        {wakeDaysLabel(alarm)}
-                      </span>
-                      {alarm.enabled && nextWakeAlarmAt(alarm, timerNow) && (
-                        <span className="block text-xs font-black text-emerald-300 mt-1">
-                          ⏳{' '}
-                          {wakeCountdown(nextWakeAlarmAt(alarm, timerNow))}
-                        </span>
-                      )}
-                      <span className="flex items-center gap-1.5 text-xs font-bold text-[#60A5FA] mt-1">
-                        <meta.icon className="w-3.5 h-3.5 shrink-0" />
-                        {t('چالش', 'Challenge')}: {t(meta.fa, meta.en)}
-                        {alarm.challenge !== 'none'
-                          ? ` • ${t('سطح', 'Level')} ${wakeDifficultyLabel(alarm.difficulty)}`
-                          : ''}
-                      </span>
-                    </span>
-                    {renderTimerToggle({
-                      label: `${t('آلارم', 'Alarm')} ${alarm.time}`,
-                      checked: alarm.enabled,
-                      onChange: () => handleToggleWakeAlarm(alarm)
-                    })}
-                  </div>
-                  <div className="flex gap-2 mt-3">
-                    <button
-                      type="button"
-                      onClick={() => handleEditWakeAlarm(alarm)}
-                      aria-label={t('ویرایش آلارم', 'Edit alarm')}
-                      className="flex-1 py-2.5 rounded-xl bg-[#161B26] border border-white/[0.12] text-white/85 hover:text-white text-xs font-black flex items-center justify-center gap-1.5"
-                    >
-                      <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                      {t('ویرایش', 'Edit')}
-                    </button>
-                    {alarm.challenge !== 'none' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          startWakeRinging(alarm, { test: true })
-                        }
-                        aria-label={t('امتحان چالش آلارم', 'Try alarm challenge')}
-                        className="flex-1 py-2.5 rounded-xl bg-[#161B26] border border-white/[0.12] text-white/85 hover:text-white text-xs font-black"
-                      >
-                        {t('امتحان چالش', 'Try challenge')}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteWakeAlarm(alarm)}
-                      aria-label={t('حذف آلارم', 'Delete alarm')}
-                      className="px-3.5 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 flex items-center justify-center"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    );
-
     // ---- Pomodoro report: daily / weekly / monthly dashboard built from
     // the logged completed phases (pomoHistory). Months follow the Jalali
     // calendar in Persian, Gregorian in English; weeks start on Saturday.
@@ -21679,7 +19876,6 @@ function SetlifestCore() {
           </button>
           {renderAlarmCard('normal', 'زنگ تایمر عادی', 'Normal timer ring')}
           {renderAlarmCard('pomodoro', 'زنگ پومودورو', 'Pomodoro ring')}
-          {renderAlarmCard('wake', 'زنگ آلارم بیدار شدن', 'Wake-up alarm ring')}
         </div>
       );
     }
@@ -21696,7 +19892,7 @@ function SetlifestCore() {
             <BackIcon />
             <span>{t('زمان', 'Time')}</span>
           </button>
-          {!isAlarm && (
+          {(
           <button
             type="button"
             onClick={() =>
@@ -21713,14 +19909,13 @@ function SetlifestCore() {
 
         {/* Three sections: pomodoro / normal timer / wake-up alarm */}
         <div
-          className={`rounded-2xl p-1.5 grid grid-cols-3 gap-1.5 ${ui.card}`}
+          className={`rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 ${ui.card}`}
           role="tablist"
           aria-label={t('بخش زمان', 'Time section')}
         >
           {[
             { id: 'pomodoro', fa: 'پومودورو', en: 'Pomodoro', icon: Brain },
-            { id: 'normal', fa: 'تایمر عادی', en: 'Normal timer', icon: Timer },
-            { id: 'alarm', fa: 'آلارم', en: 'Alarm', icon: AlarmClock }
+            { id: 'normal', fa: 'تایمر عادی', en: 'Normal timer', icon: Timer }
           ].map((m) => (
             <button
               key={m.id}
@@ -21740,9 +19935,7 @@ function SetlifestCore() {
           ))}
         </div>
 
-        {isAlarm ? (
-          renderWakeAlarms()
-        ) : isPomo ? (
+        {isPomo ? (
           <div className={`rounded-[30px] p-5 sm:p-6 space-y-5 ${ui.card}`}>
             {renderTimerRing({
               fraction: pomoFraction,
@@ -22901,7 +21094,7 @@ function SetlifestCore() {
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             {COURSE_STATUS_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -25390,7 +23583,7 @@ function SetlifestCore() {
             </div>
           )}
 
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5">
             {CHALLENGE_STATUS_OPTIONS.map((statusOpt) => (
               <button
                 key={statusOpt.id}
@@ -31114,61 +29307,9 @@ function SetlifestCore() {
     );
   };
 
-  const renderAlarmBackgroundCard = () => (
-      <div className={`rounded-[24px] p-4 ${ui.card}`}>
-        <div className="flex items-center gap-3">
-          {timerState.alarmBackground ? (
-            <img
-              src={timerState.alarmBackground}
-              alt=""
-              className="w-14 h-14 rounded-2xl object-cover shrink-0"
-            />
-          ) : (
-            <span className="w-14 h-14 rounded-2xl bg-[#161B26] border border-white/[0.12] flex items-center justify-center shrink-0">
-              <AlarmClock className="w-6 h-6 text-[#60A5FA]" />
-            </span>
-          )}
-          <span className="flex-1 min-w-0">
-            <span className="block text-sm font-black text-white">
-              {t('بک‌گراند صفحه آلارم', 'Alarm screen background')}
-            </span>
-            <span className="block text-xs font-bold text-white/50 mt-0.5">
-              {timerState.alarmBackground
-                ? t('عکس انتخاب شده', 'Photo selected')
-                : t('یه عکس برای صفحه آلارم انتخاب کن', 'Pick a photo for the alarm screen')}
-            </span>
-          </span>
-        </div>
-        <div className="flex gap-2 mt-3">
-          <label className="flex-1 py-2.5 rounded-xl bg-[#1D4ED8] text-white text-xs font-black flex items-center justify-center cursor-pointer">
-            {t('انتخاب عکس', 'Choose photo')}
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                handlePickAlarmBackground(e.target.files?.[0]);
-                e.target.value = '';
-              }}
-            />
-          </label>
-          {timerState.alarmBackground && (
-            <button
-              type="button"
-              onClick={handleRemoveAlarmBackground}
-              className="px-4 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-black"
-            >
-              {t('حذف', 'Remove')}
-            </button>
-          )}
-        </div>
-      </div>
-  );
-
   const renderSettingsMain = () => (
     <div className="space-y-3">
       {renderProfilePhotoCard()}
-      {renderAlarmBackgroundCard()}
       {renderSettingsRow({
         title: t('زبان برنامه', 'App Language'),
         icon: <Globe className="w-4.5 h-4.5 text-white" />,
@@ -31247,7 +29388,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.6.5</span>
+        <span dir="ltr">1.7.0</span>
       </p>
     </div>
   );
@@ -31479,7 +29620,6 @@ function SetlifestCore() {
       { id: 'trips', fa: 'سفرها', en: 'Trips' },
       { id: 'finance', fa: 'مدیریت مالی و پس‌انداز', en: 'Finance & savings' },
       { id: 'roadmap', fa: 'نقشه راه', en: 'Roadmap' },
-      { id: 'trade', fa: 'ژورنال ترید', en: 'Trade journal' },
       { id: 'calendarNotes', fa: 'یادداشت‌های تقویم', en: 'Calendar notes' }
     ];
     const Check4 = ({ on, onClick, label }) => (
@@ -31848,123 +29988,6 @@ function SetlifestCore() {
             </div>
           )}
         </form>
-
-        <div className={`rounded-[28px] p-6 space-y-4 ${ui.card}`}>
-          <p className="text-sm font-black text-white">
-            {t('ارسال ترید به تلگرام', 'Send trades to Telegram')}
-          </p>
-          <p className="text-xs text-white/55 leading-relaxed">
-            {t(
-              'توکن بات تلگرام را اینجا بگذارید؛ هر ترید جدیدی که در ژورنال اضافه کنید، اطلاعات کاملش با عکسش خودکار در کانال ارسال می‌شود. بات باید در کانال ادمین باشد. لینک هر ترید هم خودکار به پیام پین‌شده کانال اضافه می‌شود. توکن فقط روی همین گوشی می‌ماند و داخل بکاپ و همگام‌سازی نمی‌رود.',
-              'Paste your Telegram bot token here; every new trade you add in the journal is posted to the channel automatically, with its photo. The bot must be a channel admin. Each trade link is also added to the pinned message in the channel automatically. The token stays on this phone only and never goes into backup or sync.'
-            )}
-          </p>
-          <div>
-            <label
-              htmlFor="telegram-bot-token"
-              className="block text-xs font-bold text-white/65 mb-1.5"
-            >
-              {t('توکن بات تلگرام', 'Telegram bot token')}
-            </label>
-            <div className="flex gap-2">
-              <input
-                id="telegram-bot-token"
-                type={telegramShowToken ? 'text' : 'password'}
-                dir="ltr"
-                autoComplete="off"
-                value={telegramSettings.botToken}
-                onChange={(e) =>
-                  updateTelegramSettings({ botToken: e.target.value })
-                }
-                placeholder="123456789:AA..."
-                className={`flex-1 min-w-0 rounded-2xl px-4 py-3 text-sm text-left ${ui.input}`}
-              />
-              <button
-                type="button"
-                onClick={() => setTelegramShowToken((v) => !v)}
-                className="px-3.5 rounded-2xl bg-[#161B26] border border-white/[0.12] text-white/75 hover:text-white shrink-0"
-                aria-label={t('نمایش یا مخفی کردن توکن', 'Show or hide the token')}
-              >
-                {telegramShowToken ? (
-                  <EyeOff className="w-4 h-4" />
-                ) : (
-                  <Eye className="w-4 h-4" />
-                )}
-              </button>
-            </div>
-          </div>
-          <div>
-            <label
-              htmlFor="telegram-channel"
-              className="block text-xs font-bold text-white/65 mb-1.5"
-            >
-              {t('کانال تلگرام', 'Telegram channel')}
-            </label>
-            <input
-              id="telegram-channel"
-              type="text"
-              dir="ltr"
-              autoComplete="off"
-              value={telegramSettings.channel}
-              onChange={(e) =>
-                updateTelegramSettings({ channel: e.target.value })
-              }
-              placeholder="@mytradesetup1"
-              className={`w-full rounded-2xl px-4 py-3 text-sm text-left ${ui.input}`}
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() =>
-              updateTelegramSettings({ enabled: !telegramSettings.enabled })
-            }
-            aria-pressed={telegramSettings.enabled}
-            className="w-full flex items-center justify-between gap-3 rounded-2xl bg-[#11151F] border border-white/[0.09] px-4 py-3 text-sm font-bold text-white/85"
-          >
-            <span>
-              {t(
-                'ارسال خودکار ترید جدید به کانال',
-                'Automatically send new trades to the channel'
-              )}
-            </span>
-            <span
-              className={`w-11 h-6 rounded-full shrink-0 relative transition ${
-                telegramSettings.enabled ? 'bg-[#2563EB]' : 'bg-white/15'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all ${
-                  telegramSettings.enabled ? 'start-[22px]' : 'start-0.5'
-                }`}
-              />
-            </span>
-          </button>
-          {telegramError && (
-            <div className="rounded-2xl bg-red-500/15 border border-red-500/30 px-4 py-2.5 text-xs font-bold text-red-400 leading-relaxed">
-              {telegramError}
-            </div>
-          )}
-          {telegramMsg && (
-            <div className="rounded-2xl bg-emerald-500/15 border border-emerald-500/30 px-4 py-2.5 text-xs font-bold text-emerald-400 leading-relaxed">
-              {telegramMsg}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={handleTestTelegram}
-            disabled={telegramTesting}
-            className="w-full py-3.5 px-3 rounded-2xl bg-[#161B26] border border-white/[0.12] hover:border-white/25 text-white text-xs font-black transition disabled:opacity-50"
-          >
-            <span className="flex items-center justify-center gap-2">
-              {telegramTesting && (
-                <span className="w-3.5 h-3.5 rounded-full border-2 border-white/25 border-t-white animate-spin shrink-0" />
-              )}
-              {telegramTesting
-                ? t('در حال ارسال تست…', 'Sending test…')
-                : t('ارسال پیام تست به کانال', 'Send test message to channel')}
-            </span>
-          </button>
-        </div>
 
         {aiRegistered && (
           <div className="space-y-2.5">
@@ -32870,11 +30893,6 @@ function SetlifestCore() {
       setHomeSubView(subView);
       setHomeGroup(HOME_GROUP_OF_SUBVIEW[subView] || 'home');
     };
-    const openTrade = (section) => {
-      setTradeInitialSection(section);
-      setTradeSection(section);
-      openHome('trade');
-    };
     const openTimer = (mode) => {
       if (mode) handleSetTimerMode(mode);
       setTimerNow(Date.now());
@@ -32893,21 +30911,6 @@ function SetlifestCore() {
     switch (sectionId) {
       case 'home':
         openHome(null);
-        break;
-      case 'calculator':
-        openHome('calculator');
-        break;
-      case 'trade':
-        openTrade('hub');
-        break;
-      case 'trade-journal':
-        openTrade('journal');
-        break;
-      case 'trade-time':
-        openTrade('time');
-        break;
-      case 'trade-news':
-        openTrade('news');
         break;
       case 'habits':
         openHome('habits_hub');
@@ -32930,9 +30933,6 @@ function SetlifestCore() {
         break;
       case 'pomodoro':
         openTimer('pomodoro');
-        break;
-      case 'alarm':
-        openTimer('alarm');
         break;
       case 'calendar':
         openHome('calendar');
@@ -33057,55 +31057,8 @@ function SetlifestCore() {
                   </span>
                 </button>
               ))}
-            {(() => {
-              const upcoming = (timerState.wakeAlarms || [])
-                .map((a) => ({ alarm: a, at: nextWakeAlarmAt(a, timerNow) }))
-                .filter((x) => x.at)
-                .sort((a, b) => a.at - b.at)[0];
-              if (!upcoming) return null;
-              return (
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleSetTimerMode('alarm');
-                    setTimerSettingsOpen(false);
-                    setTimerReportOpen(false);
-                    setHomeSubView('timer');
-                  }}
-                  className="w-full rounded-2xl px-4 py-3 bg-[#1D4ED8]/15 border border-[#3B82F6]/40 text-sm font-black text-white flex items-center justify-center gap-2"
-                >
-                  <AlarmClock className="w-4 h-4 text-[#60A5FA]" />
-                  <span>
-                    {t('آلارم بعدی', 'Next alarm')}
-                    {upcoming.alarm.label
-                      ? ` • ${upcoming.alarm.label}`
-                      : ''}
-                  </span>
-                  <span dir="ltr" className="tabular-nums">
-                    {isEn
-                      ? upcoming.alarm.time
-                      : upcoming.alarm.time
-                          .split(':')
-                          .map((part) =>
-                            Number(part).toLocaleString('fa-IR')
-                          )
-                          .join(':')}
-                  </span>
-                </button>
-              );
-            })()}
             {homeGroup === 'home' && (
               <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
-            <HubCard
-              title={sl('trade')}
-              icon={ChartCandlestick}
-              onClick={() => {
-                setTradeSection('hub');
-                setTradeInitialSection('hub');
-                setHomeSubView('trade');
-                window.scrollTo({ top: 0 });
-              }}
-            />
             <HubCard
               title={sl('habits')}
               icon={Layers}
@@ -33138,14 +31091,6 @@ function SetlifestCore() {
               title={sl('calendar')}
               icon={CalendarDays}
               onClick={() => setHomeSubView('calendar')}
-            />
-            <HubCard
-              title={sl('calculator')}
-              icon={Calculator}
-              onClick={() => {
-                setHomeSubView('calculator');
-                window.scrollTo({ top: 0 });
-              }}
             />
               </div>
             )}
@@ -33205,36 +31150,6 @@ function SetlifestCore() {
           </div>
         )}
 
-        {activeTab === 'home' && homeSubView === 'calculator' && (
-          <div className="setlifest-narrow space-y-4">
-            <button
-              type="button"
-              onClick={() => setHomeSubView(null)}
-              className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#11151F] border border-white/[0.09] text-sm font-bold text-white/85 hover:text-white"
-            >
-              <BackIcon />
-              <span>{sl('calculator')}</span>
-            </button>
-            <Suspense fallback={<SectionLoading />}>
-              <CalculatorBox isEn={isEn} />
-            </Suspense>
-          </div>
-        )}
-
-        {activeTab === 'home' && homeSubView === 'trade' && (
-          <Suspense fallback={<SectionLoading />}>
-          <TradeSection
-            isEn={isEn}
-            entries={normalizeTradeJournal(data.tradeJournal)}
-            onChange={(next) =>
-              setData((prev) => ({ ...prev, tradeJournal: next }))
-            }
-            onBack={() => setHomeSubView(null)}
-            onSectionChange={setTradeSection}
-            initialSection={tradeInitialSection}
-          />
-          </Suspense>
-        )}
         {activeTab === 'home' && homeSubView === 'good' && renderGoodHabits()}
         {activeTab === 'home' && homeSubView === 'bad' && renderBadHabits()}
         {activeTab === 'home' && homeSubView === 'timer' && renderTimerView()}
@@ -33603,10 +31518,9 @@ function SetlifestCore() {
         </div>
       )}
 
-      {renderWakeRinging()}
 
       {/* Ringing end alarm: stop it from anywhere in the app */}
-      {alarmRinging && alarmRinging !== 'wake' && (
+      {alarmRinging && (
         <div className="fixed top-4 inset-x-0 z-[95] px-4">
           <button
             type="button"
@@ -33649,7 +31563,7 @@ function SetlifestCore() {
       >
         <div
           dir="ltr"
-          className={`setlifest-nav-inner max-w-[300px] mx-auto rounded-[30px] p-2.5 grid grid-cols-3 gap-1.5 ${ui.cardStrong}`}
+          className={`setlifest-nav-inner max-w-[300px] mx-auto rounded-[30px] p-2.5 grid grid-cols-2 gap-1.5 ${ui.cardStrong}`}
         >
           {/* Library */}
           <button

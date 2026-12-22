@@ -92,13 +92,37 @@ public final class WidgetData {
             Intent.ACTION_BOOT_COMPLETED.equals(action);
     }
 
-    // Per-widget configuration (chosen in WidgetConfigActivity when
-    // the trade widget is placed, or later through its ✎ button):
-    //   trade_type_<id>   "sessions" (زمان) or "news" (خبر)
+    // Per-widget configuration (chosen in WidgetConfigActivity on
+    // placement / reconfigure; the calendar widget also opens it
+    // on tap):
+    //   trade_type_<id>          "sessions" (زمان) or "news" (خبر)
+    //   calendar_jalali_<id>     show the Jalali date (default on)
+    //   calendar_gregorian_<id>  show the Gregorian date (default on)
+    //   calendar_clock_<id>      show the centre clock (default on)
     // The Daily Tasks widget has no configuration: it follows the
     // week selected in the app (snapshot "selectedTaskPeriod").
     static String tradeTypeKey(int widgetId) {
         return "trade_type_" + widgetId;
+    }
+
+    static String calendarJalaliKey(int widgetId) {
+        return "calendar_jalali_" + widgetId;
+    }
+
+    static String calendarGregorianKey(int widgetId) {
+        return "calendar_gregorian_" + widgetId;
+    }
+
+    static String calendarClockKey(int widgetId) {
+        return "calendar_clock_" + widgetId;
+    }
+
+    static boolean configFlag(
+        Context context,
+        String key,
+        boolean fallback
+    ) {
+        return prefs(context).getBoolean(key, fallback);
     }
 
     static String configValue(
@@ -203,12 +227,12 @@ public final class WidgetData {
             // trade-off: Android shows it as the next alarm (small
             // alarm icon / "next alarm" in clock widgets). For a
             // clock widget that must never lag, that is worth it.
-            // The show intent opens the app at the calendar.
+            // The show intent just opens the app.
             try {
                 alarms.setAlarmClock(
                     new AlarmManager.AlarmClockInfo(
                         nextMinute,
-                        openSectionIntent(context, "calendar", 9002)
+                        openSectionIntent(context, "home", 9002)
                     ),
                     pending
                 );

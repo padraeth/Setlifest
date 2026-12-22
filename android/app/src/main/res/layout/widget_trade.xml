@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- RemoteViews-safe layout only: FrameLayout + ImageView + TextView.
+<!-- RemoteViews-safe layout only: FrameLayout + ImageView.
      The design itself is a bitmap drawn by WidgetArt (session clock
-     or economic calendar, one type per widget); the ✎ button opens
-     the widget's edit/settings to choose زمان or خبر. -->
+     or economic calendar, one type per widget, chosen in the
+     widget configuration). Tapping does nothing. -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_trade_root"
     android:layout_width="match_parent"
@@ -13,16 +13,4 @@
         android:layout_height="match_parent"
         android:scaleType="fitXY"
         android:contentDescription="ویجت ترید" />
-    <TextView
-        android:id="@+id/widget_trade_edit"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_gravity="top|start"
-        android:layout_margin="8dp"
-        android:background="@drawable/widget_edit_bg"
-        android:gravity="center"
-        android:text="✎"
-        android:textColor="#C4B5FD"
-        android:textSize="15sp"
-        android:textStyle="bold" />
 </FrameLayout>

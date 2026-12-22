@@ -8,9 +8,9 @@
     android:orientation="vertical"
     android:padding="8dp">
     <!-- The chosen section's own icon (bold blue), set per widget in
-         ShortcutWidget.updateOne as a rendered Bitmap; the calculator
-         shortcut shows the calculator icon, the calendar one the
-         calendar, etc. The layout itself must NOT reference the
+         ShortcutWidget.updateOne as a rendered Bitmap; the calendar
+         shortcut shows the calendar icon, etc. The layout itself
+         must NOT reference the
          vector drawables: launchers inflate this layout in their own
          process, and a vector android:src there makes inflation fail
          on many phones ("Can't load widget"). The launcher icon is

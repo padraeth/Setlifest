@@ -9,5 +9,7 @@
     android:updatePeriodMillis="1800000"
     android:initialLayout="@layout/widget_calendar"
     android:previewLayout="@layout/widget_calendar"
+    android:configure="cv.setlifest.app.WidgetConfigActivity"
+    android:widgetFeatures="reconfigurable"
     android:description="@string/widget_calendar_desc"
     android:resizeMode="horizontal|vertical" />

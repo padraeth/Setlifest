@@ -5,11 +5,12 @@ import android.content.Context;
 import android.content.Intent;
 
 /**
- * Re-arms the native alarms after a reboot, an app update, or a
- * manual clock/timezone change — AlarmManager registrations do not
- * survive any of those. Exported because the system broadcasts
- * below only reach exported receivers; the worst a spoofed one can
- * do is re-schedule the alarms the user already set.
+ * Re-arms the timer/pomodoro ring after a reboot, an app update,
+ * or a manual clock/timezone change — AlarmManager registrations
+ * do not survive any of those. Exported because the system
+ * broadcasts below only reach exported receivers; the worst a
+ * spoofed one can do is re-schedule what the user already set
+ * (and drop legacy items from older versions).
  */
 public class AlarmBootReceiver extends BroadcastReceiver {
 

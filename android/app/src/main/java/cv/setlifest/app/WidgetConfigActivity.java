@@ -14,17 +14,24 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 /**
- * Edit/settings screen for the trade widget only: choose exactly
- * one type — «زمان» (sessions) or «خبر» (economic calendar); never
- * both in one widget. Shown when the widget is placed
- * (APPWIDGET_CONFIGURE) and again from its ✎ edit button. Always
- * Persian, like the trade widgets themselves. (The Daily Tasks
- * widget has no settings — it follows the week selected in the
- * app automatically.)
+ * Configuration/settings screen for two widgets:
+ *  - trade: choose exactly one type — «زمان» (sessions) or «خبر»
+ *    (economic calendar); never both in one widget. Shown when
+ *    the widget is placed (APPWIDGET_CONFIGURE) or reconfigured;
+ *    tapping the placed trade widget does nothing. Always
+ *    Persian, like the trade widgets themselves.
+ *  - calendar: show/hide the Jalali date, the Gregorian date and
+ *    the centre clock, persisted per widget and applied at once.
+ *    Shown on placement/reconfigure and whenever the placed
+ *    calendar widget is tapped.
+ * (The Daily Tasks widget has no settings — it follows the week
+ * selected in the app automatically.)
  */
 public class WidgetConfigActivity extends Activity {
 
     private int widgetId = AppWidgetManager.INVALID_APPWIDGET_ID;
+    private String kind = "trade";
+    private LinearLayout root;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -41,13 +48,18 @@ public class WidgetConfigActivity extends Activity {
             finish();
             return;
         }
+        kind = resolveKind();
 
-        LinearLayout root = new LinearLayout(this);
+        root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.parseColor("#0A0618"));
         int pad = dp(20);
         root.setPadding(pad, pad, pad, pad);
-        buildTrade(root);
+        if ("calendar".equals(kind)) {
+            buildCalendar();
+        } else {
+            buildTrade(root);
+        }
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.parseColor("#0A0618"));
@@ -138,6 +150,156 @@ public class WidgetConfigActivity extends Activity {
         );
         news.setOnClickListener(view -> chooseTrade("news"));
         root.addView(news);
+    }
+
+    /**
+     * Which widget is being configured: the "kind" extra when the
+     * calendar widget's tap opened us, otherwise (the system's
+     * APPWIDGET_CONFIGURE intent carries no kind) the provider
+     * class registered for this widget id.
+     */
+    private String resolveKind() {
+        String extra = getIntent().getStringExtra("kind");
+        if ("calendar".equals(extra) || "trade".equals(extra)) {
+            return extra;
+        }
+        try {
+            android.appwidget.AppWidgetProviderInfo info =
+                AppWidgetManager.getInstance(this)
+                    .getAppWidgetInfo(widgetId);
+            if (
+                info != null &&
+                info.provider != null &&
+                CalendarWidget.class.getName().equals(
+                    info.provider.getClassName()
+                )
+            ) {
+                return "calendar";
+            }
+        } catch (Exception ignored) {
+            // fall through to the trade default
+        }
+        return "trade";
+    }
+
+    private void buildCalendar() {
+        root.removeAllViews();
+        boolean isEn = WidgetData.isEn(WidgetData.read(this));
+        boolean jalali = WidgetData.configFlag(
+            this,
+            WidgetData.calendarJalaliKey(widgetId),
+            true
+        );
+        boolean gregorian = WidgetData.configFlag(
+            this,
+            WidgetData.calendarGregorianKey(widgetId),
+            true
+        );
+        boolean clock = WidgetData.configFlag(
+            this,
+            WidgetData.calendarClockKey(widgetId),
+            true
+        );
+        root.addView(title(isEn ? "Calendar widget" : "ویجت تقویم"));
+        root.addView(
+            subtitle(
+                isEn
+                    ? "Tap to show or hide. At least one stays on."
+                    : "برای نمایش یا پنهان کردن بزنید. دست‌کم یکی روشن می‌ماند."
+            )
+        );
+        root.addView(
+            calendarToggle(
+                isEn ? "Jalali date" : "تاریخ شمسی",
+                jalali,
+                isEn,
+                WidgetData.calendarJalaliKey(widgetId)
+            )
+        );
+        root.addView(
+            calendarToggle(
+                isEn ? "Gregorian date" : "تاریخ میلادی",
+                gregorian,
+                isEn,
+                WidgetData.calendarGregorianKey(widgetId)
+            )
+        );
+        root.addView(
+            calendarToggle(
+                isEn ? "Clock" : "ساعت",
+                clock,
+                isEn,
+                WidgetData.calendarClockKey(widgetId)
+            )
+        );
+        Button done = choiceCard(
+            isEn ? "Done" : "تمام",
+            isEn ? "Back to the home screen" : "بازگشت به صفحهٔ اصلی",
+            true
+        );
+        done.setOnClickListener(view -> finishCalendar());
+        root.addView(done);
+    }
+
+    private Button calendarToggle(
+        String name,
+        boolean shown,
+        boolean isEn,
+        String key
+    ) {
+        Button button = choiceCard(
+            name,
+            shown
+                ? (isEn ? "Shown" : "نمایش داده می‌شود")
+                : (isEn ? "Hidden" : "پنهان است"),
+            shown
+        );
+        button.setOnClickListener(view -> toggleCalendar(key, shown));
+        return button;
+    }
+
+    private void toggleCalendar(String key, boolean shown) {
+        boolean jalali = WidgetData.configFlag(
+            this,
+            WidgetData.calendarJalaliKey(widgetId),
+            true
+        );
+        boolean gregorian = WidgetData.configFlag(
+            this,
+            WidgetData.calendarGregorianKey(widgetId),
+            true
+        );
+        boolean clock = WidgetData.configFlag(
+            this,
+            WidgetData.calendarClockKey(widgetId),
+            true
+        );
+        int visible = (jalali ? 1 : 0) +
+            (gregorian ? 1 : 0) +
+            (clock ? 1 : 0);
+        // Never leave a completely blank widget.
+        if (shown && visible <= 1) return;
+        WidgetData.prefs(this).edit().putBoolean(key, !shown).apply();
+        CalendarWidget.updateOne(
+            this,
+            AppWidgetManager.getInstance(this),
+            widgetId
+        );
+        WidgetData.scheduleMinuteRefresh(this);
+        buildCalendar();
+    }
+
+    private void finishCalendar() {
+        CalendarWidget.updateOne(
+            this,
+            AppWidgetManager.getInstance(this),
+            widgetId
+        );
+        WidgetData.scheduleMinuteRefresh(this);
+        Intent result = new Intent();
+        result.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
+        setResult(RESULT_OK, result);
+        finish();
     }
 
     private void chooseTrade(String type) {

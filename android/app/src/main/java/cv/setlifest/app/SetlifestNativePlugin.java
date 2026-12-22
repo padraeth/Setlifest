@@ -18,7 +18,6 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -231,16 +230,16 @@ public class SetlifestNativePlugin extends Plugin {
     }
 
 
-    // ---------- native alarms (wake / timer / pomodoro) ----------
+    // ---------- native timer / pomodoro ring ----------
 
     /**
-     * The web app pushes the full desired alarm schedule (JSON
-     * string): enabled wake alarms with their next ring time, a
-     * running timer / pomodoro end. Native replaces its whole set,
-     * so pause/reset/delete/disable all arrive as "not in the set".
-     * Resolves with per-kind armed counts; the web app stays quiet
-     * in-app for kinds native has armed (the full-screen page rings
-     * instead), and rings itself when native could not arm.
+     * The web app pushes the full desired ring schedule (JSON
+     * string): a running timer / pomodoro end. Native replaces
+     * its whole set, so pause/reset/delete all arrive as "not in
+     * the set". Resolves with per-kind armed flags; the web app
+     * stays quiet in-app for kinds native has armed (the
+     * full-screen page rings instead), and rings itself when
+     * native could not arm.
      */
     @PluginMethod
     public void syncAlarms(PluginCall call) {
@@ -255,7 +254,6 @@ public class SetlifestNativePlugin extends Plugin {
                 new JSONObject(raw)
             );
             JSObject out = new JSObject();
-            out.put("wake", result.optInt("wake", 0));
             out.put("timer", result.optBoolean("timer", false));
             out.put("pomodoro", result.optBoolean("pomodoro", false));
             call.resolve(out);
@@ -264,7 +262,7 @@ public class SetlifestNativePlugin extends Plugin {
         }
     }
 
-    /** Fired/dismissed/snoozed outcomes since the app last asked. */
+    /** Fired outcomes since the app last asked. */
     @PluginMethod
     public void getAlarmEvents(PluginCall call) {
         JSObject result = new JSObject();
@@ -323,8 +321,8 @@ public class SetlifestNativePlugin extends Plugin {
 
     /**
      * Export the user's picked ring file for one section
-     * (normal/pomodoro/wake) into app storage so the native ring
-     * can play it with the app closed. Base64 in the call; the web
+     * (normal/pomodoro) into app storage so the native ring can
+     * play it with the app closed. Base64 in the call; the web
      * app only sends files up to ~10 MB.
      */
     @PluginMethod
@@ -333,9 +331,7 @@ public class SetlifestNativePlugin extends Plugin {
         String base64 = call.getString("base64");
         String ext = call.getString("ext", "mp3");
         if (
-            !("normal".equals(kind) ||
-                "pomodoro".equals(kind) ||
-                "wake".equals(kind)) ||
+            !("normal".equals(kind) || "pomodoro".equals(kind)) ||
             base64 == null
         ) {
             call.reject("kind and base64 are required");
@@ -368,6 +364,10 @@ public class SetlifestNativePlugin extends Plugin {
     @PluginMethod
     public void removeAlarmSound(PluginCall call) {
         String kind = call.getString("kind", "");
+        if (!"normal".equals(kind) && !"pomodoro".equals(kind)) {
+            call.resolve();
+            return;
+        }
         File dir = getContext().getFilesDir();
         File[] old = dir.listFiles();
         if (old != null) {
@@ -378,34 +378,6 @@ public class SetlifestNativePlugin extends Plugin {
                 }
             }
         }
-        call.resolve();
-    }
-
-    /** User-chosen alarm-screen background photo (JPEG base64). */
-    @PluginMethod
-    public void saveAlarmBackground(PluginCall call) {
-        String base64 = call.getString("base64");
-        if (base64 == null) {
-            call.reject("base64 is required");
-            return;
-        }
-        try {
-            byte[] bytes = Base64.getDecoder().decode(base64);
-            File out = new File(getContext().getFilesDir(), "alarm-background.jpg");
-            try (FileOutputStream stream = new FileOutputStream(out)) {
-                stream.write(bytes);
-            }
-            call.resolve();
-        } catch (Exception e) {
-            call.reject("could not save alarm background");
-        }
-    }
-
-    @PluginMethod
-    public void removeAlarmBackground(PluginCall call) {
-        File out = new File(getContext().getFilesDir(), "alarm-background.jpg");
-        //noinspection ResultOfMethodCallIgnored
-        out.delete();
         call.resolve();
     }
 

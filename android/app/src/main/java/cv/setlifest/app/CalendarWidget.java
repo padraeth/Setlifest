@@ -16,8 +16,10 @@ import android.widget.RemoteViews;
  * dates are computed natively in the device's own timezone.
  * The centre clock is a TextClock in the layout, redrawn by the
  * launcher itself every minute (never lagging); the shared
- * per-minute refresh rolls both dates over at midnight. Tapping opens the app at the calendar section
- * (ابزار → تقویم).
+ * per-minute refresh rolls both dates over at midnight. Tapping
+ * opens this widget's own settings (WidgetConfigActivity): show
+ * or hide the Jalali date, the Gregorian date and the clock,
+ * persisted per widget.
  */
 public class CalendarWidget extends AppWidgetProvider {
 
@@ -50,6 +52,19 @@ public class CalendarWidget extends AppWidgetProvider {
     }
 
     @Override
+    public void onDeleted(Context context, int[] widgetIds) {
+        android.content.SharedPreferences.Editor editor =
+            WidgetData.prefs(context).edit();
+        for (int id : widgetIds) {
+            editor
+                .remove(WidgetData.calendarJalaliKey(id))
+                .remove(WidgetData.calendarGregorianKey(id))
+                .remove(WidgetData.calendarClockKey(id));
+        }
+        editor.apply();
+    }
+
+    @Override
     public void onReceive(Context context, Intent intent) {
         super.onReceive(context, intent);
         if (WidgetData.isRefreshBroadcast(intent)) {
@@ -68,9 +83,37 @@ public class CalendarWidget extends AppWidgetProvider {
             context.getPackageName(),
             R.layout.widget_calendar
         );
+        boolean showJalali = WidgetData.configFlag(
+            context,
+            WidgetData.calendarJalaliKey(widgetId),
+            true
+        );
+        boolean showGregorian = WidgetData.configFlag(
+            context,
+            WidgetData.calendarGregorianKey(widgetId),
+            true
+        );
+        boolean showClock = WidgetData.configFlag(
+            context,
+            WidgetData.calendarClockKey(widgetId),
+            true
+        );
         views.setImageViewBitmap(
             R.id.widget_calendar_image,
-            WidgetArt.calendar(context, size[0], size[1])
+            WidgetArt.calendar(
+                context,
+                size[0],
+                size[1],
+                showJalali,
+                showGregorian,
+                showClock
+            )
+        );
+        views.setViewVisibility(
+            R.id.widget_calendar_clock,
+            showClock
+                ? android.view.View.VISIBLE
+                : android.view.View.GONE
         );
         // The clock itself is the layout's TextClock: the launcher
         // redraws it every minute on its own, exactly like the
@@ -84,9 +127,15 @@ public class CalendarWidget extends AppWidgetProvider {
             TypedValue.COMPLEX_UNIT_DIP,
             WidgetArt.calendarClockSizeDp(context, size[0], size[1])
         );
+        // Tap = this widget's settings, not the app.
         views.setOnClickPendingIntent(
             R.id.widget_calendar_root,
-            WidgetData.openSectionIntent(context, "calendar", 3600 + widgetId)
+            WidgetData.openConfigIntent(
+                context,
+                "calendar",
+                widgetId,
+                3600 + widgetId
+            )
         );
         manager.updateAppWidget(widgetId, views);
     }

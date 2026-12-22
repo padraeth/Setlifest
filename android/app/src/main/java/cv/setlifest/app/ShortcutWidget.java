@@ -13,8 +13,8 @@ import androidx.core.content.ContextCompat;
 
 /**
  * 1×1 shortcut widget: the chosen section's own icon (bold blue,
- * the same Lucide icon the app uses for that section — calculator
- * shows the calculator, calendar the calendar, …) with the
+ * the same Lucide icon the app uses for that section — calendar
+ * shows the calendar, …) with the
  * section's name; a tap opens that section directly. The section is
  * picked in ShortcutConfigActivity when the widget is placed (and
  * can be changed later by long-pressing the widget -> reconfigure).
@@ -71,6 +71,12 @@ public class ShortcutWidget extends AppWidgetProvider {
             .getString(sectionKey(widgetId), "home");
         String label = WidgetData.prefs(context)
             .getString(labelKey(widgetId), "Setlifest");
+        if (!isKnownSection(section)) {
+            // A shortcut placed for a section that no longer
+            // exists opens home instead of a dead section.
+            section = "home";
+            label = "Setlifest";
+        }
         RemoteViews views = new RemoteViews(
             context.getPackageName(),
             R.layout.widget_shortcut
@@ -120,18 +126,40 @@ public class ShortcutWidget extends AppWidgetProvider {
         }
     }
 
+    /** Sections a shortcut may still open. */
+    private static boolean isKnownSection(String section) {
+        if (section == null) return false;
+        switch (section) {
+            case "home":
+            case "habits":
+            case "good-habits":
+            case "bad-habits":
+            case "roadmap":
+            case "time":
+            case "pomodoro":
+            case "calendar":
+            case "tasks":
+            case "goals":
+            case "library":
+            case "courses":
+            case "challenges":
+            case "books":
+            case "movies":
+            case "shopping":
+            case "moments":
+            case "trips":
+            case "finance":
+            case "settings":
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /** Bold blue section icon (res/drawable/widget_section_*.xml). */
     static int iconForSection(String section) {
         if (section == null) return R.drawable.widget_section_home;
         switch (section) {
-            case "trade":
-                return R.drawable.widget_section_trade;
-            case "trade-journal":
-                return R.drawable.widget_section_trade_journal;
-            case "trade-time":
-                return R.drawable.widget_section_trade_time;
-            case "trade-news":
-                return R.drawable.widget_section_trade_news;
             case "habits":
                 return R.drawable.widget_section_habits;
             case "good-habits":
@@ -144,12 +172,8 @@ public class ShortcutWidget extends AppWidgetProvider {
                 return R.drawable.widget_section_time;
             case "pomodoro":
                 return R.drawable.widget_section_pomodoro;
-            case "alarm":
-                return R.drawable.widget_section_alarm;
             case "calendar":
                 return R.drawable.widget_section_calendar;
-            case "calculator":
-                return R.drawable.widget_section_calculator;
             case "tasks":
                 return R.drawable.widget_section_tasks;
             case "goals":

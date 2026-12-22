@@ -8,8 +8,6 @@ import android.os.Build;
 
 import org.json.JSONObject;
 
-import java.util.Calendar;
-
 /**
  * Receives the AlarmManager fire broadcast plus the ring
  * notification's Dismiss action. Not exported: only our
@@ -20,7 +18,6 @@ public class AlarmReceiver extends BroadcastReceiver {
 
     static final String ACTION_FIRE = "cv.setlifest.app.ALARM_FIRE";
     static final String ACTION_DISMISS = "cv.setlifest.app.ALARM_DISMISS";
-    static final String ACTION_STOP_SOUND = "cv.setlifest.app.ALARM_STOP_SOUND";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -35,35 +32,18 @@ public class AlarmReceiver extends BroadcastReceiver {
         if (ACTION_FIRE.equals(action)) {
             fire(context, item);
         } else if (ACTION_DISMISS.equals(action)) {
+            // Dismiss (ring page, overlay or notification action /
+            // swipe): stop the sound and clear the item.
             AlarmOverlay.hide();
             stopRinging(context);
             AlarmScheduler.handleDismiss(context, item);
-        } else if (ACTION_STOP_SOUND.equals(action)) {
-            // Dismiss circle tapped: silence the ring, the activity
-            // now shows the writing/challenge section. No snooze.
-            stopRinging(context);
         }
     }
 
     private void fire(Context context, JSONObject item) {
         String kind = item.optString("kind");
         long now = System.currentTimeMillis();
-        if ("wake".equals(kind)) {
-            JSONObject ev = AlarmScheduler.event("wake-fired", item, now);
-            try {
-                Calendar cal = Calendar.getInstance();
-                String firedKey =
-                    cal.get(Calendar.YEAR) +
-                    "-" +
-                    (cal.get(Calendar.MONTH) + 1) +
-                    "-" +
-                    cal.get(Calendar.DAY_OF_MONTH) +
-                    " " +
-                    item.optString("time", "");
-                ev.put("firedKey", firedKey);
-            } catch (Exception ignored) {}
-            AlarmScheduler.queueEvent(context, ev);
-        } else if ("timer".equals(kind)) {
+        if ("timer".equals(kind)) {
             AlarmScheduler.queueEvent(
                 context,
                 AlarmScheduler.event(
@@ -85,6 +65,11 @@ public class AlarmReceiver extends BroadcastReceiver {
             } else {
                 AlarmScheduler.removeItem(context, item.optString("key"));
             }
+        } else {
+            // Legacy item from an older version whose PendingIntent
+            // survived the upgrade: clear it, never ring it.
+            AlarmScheduler.removeItem(context, item.optString("key"));
+            return;
         }
 
         // Ring: foreground service (sound + vibration loop) carrying

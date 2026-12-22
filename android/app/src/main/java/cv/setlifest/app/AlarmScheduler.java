@@ -16,27 +16,26 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.util.Calendar;
 
 /**
- * Native alarm scheduling for the wake-up alarms, the normal timer
- * and the pomodoro (v1.5.7). The web app pushes the whole desired
- * schedule through the plugin (syncAlarms); everything is kept in
+ * Native ring scheduling for the normal timer and the pomodoro
+ * only. The web app pushes the whole desired schedule through
+ * the plugin (syncAlarms); everything is kept in
  * SharedPreferences so the boot receiver can re-arm it after a
  * reboot / app update / clock change without the app ever opening.
  *
  * Each scheduled item is one JSON object:
- *   key       "wake:<alarmId>" | "timer" | "pomodoro"
- *   kind      "wake" | "timer" | "pomodoro"
- *   triggerAt epoch millis of the next ring
- *   label/time/days/challenge/difficulty/snoozeMin   (wake only)
+ *   key       "timer" | "pomodoro"
+ *   kind      "timer" | "pomodoro"
+ *   triggerAt epoch millis of the ring
  *   phase/round/completed/settings                  (pomodoro only)
  *   sound/vibrate/lang
  *
- * Fired / dismissed / snoozed outcomes are queued as events in
- * prefs; the web app drains them on open and folds them back into
- * its timer state (one-time alarm off, snooze time, pomodoro phase
- * advance), so native and in-app state never drift apart.
+ * Fired outcomes are queued as events in prefs; the web app
+ * drains them on open and folds them back into its timer state
+ * (pomodoro phase advance), so native and in-app state never
+ * drift apart. Items of any other kind left over from an older
+ * version are cancelled and dropped, never rung.
  */
 final class AlarmScheduler {
 
@@ -150,6 +149,12 @@ final class AlarmScheduler {
     }
 
     static void scheduleItem(Context context, JSONObject item) {
+        String kind = item.optString("kind");
+        if (!"timer".equals(kind) && !"pomodoro".equals(kind)) {
+            // Legacy item from an older version: cancel, never ring.
+            cancelItem(context, item.optString("key"));
+            return;
+        }
         long triggerAt = item.optLong("triggerAt", 0);
         if (triggerAt <= System.currentTimeMillis()) return;
         AlarmManager alarms = (AlarmManager) context.getSystemService(
@@ -232,27 +237,15 @@ final class AlarmScheduler {
     /**
      * The web app pushes the full desired schedule; anything stored
      * before that is not in the new set is cancelled (timer paused /
-     * reset, alarm deleted or disabled). Returns per-kind counts so
-     * the web app knows native ringing is armed and can stay quiet.
+     * reset, or a legacy item from an older version). Returns
+     * per-kind armed flags so the web app knows native ringing is
+     * armed and can stay quiet.
      */
     static synchronized JSONObject sync(Context context, JSONObject payload)
         throws Exception {
+        cleanupLegacyRingFiles(context);
         JSONArray desired = new JSONArray();
         String lang = payload.optString("lang", "fa");
-        JSONArray wake = payload.optJSONArray("alarms");
-        if (wake != null) {
-            for (int i = 0; i < wake.length(); i++) {
-                JSONObject a = wake.optJSONObject(i);
-                if (a == null) continue;
-                long triggerAt = a.optLong("triggerAt", 0);
-                if (triggerAt <= System.currentTimeMillis()) continue;
-                JSONObject item = new JSONObject(a.toString());
-                item.put("key", "wake:" + a.optString("id"));
-                item.put("kind", "wake");
-                item.put("lang", lang);
-                desired.put(item);
-            }
-        }
         JSONObject timer = payload.optJSONObject("timer");
         if (
             timer != null &&
@@ -291,34 +284,31 @@ final class AlarmScheduler {
             if (!kept) cancelItem(context, key);
         }
         saveItems(context, desired);
-        int wakeCount = 0;
         boolean timerArmed = false;
         boolean pomoArmed = false;
         for (int i = 0; i < desired.length(); i++) {
             JSONObject item = desired.optJSONObject(i);
             scheduleItem(context, item);
             String kind = item.optString("kind");
-            if ("wake".equals(kind)) wakeCount++;
-            else if ("timer".equals(kind)) timerArmed = true;
+            if ("timer".equals(kind)) timerArmed = true;
             else if ("pomodoro".equals(kind)) pomoArmed = true;
         }
         JSONObject result = new JSONObject();
-        result.put("wake", wakeCount);
         result.put("timer", timerArmed);
         result.put("pomodoro", pomoArmed);
         return result;
     }
 
     /**
-     * Re-arm everything after boot / update / clock change. A wake
-     * alarm whose moment passed while the phone was off cannot ring
-     * retroactively (nothing can ring a powered-off phone); a
-     * repeating one is moved to its next day, a one-time one is
-     * dropped and reported. Timer/pomodoro ends that passed are
-     * dropped (the web app lands them on their finished state; a
-     * pomodoro chain with auto-start is advanced to the live phase).
+     * Re-arm the timer/pomodoro after boot / update / clock change.
+     * Ends that passed while the phone was off are dropped (the web
+     * app lands them on their finished state; a pomodoro chain with
+     * auto-start is advanced to the live phase). Items of any other
+     * kind left over from an older version are cancelled and
+     * dropped, so an upgrade can never ring a removed alarm.
      */
     static synchronized void rescheduleAll(Context context) {
+        cleanupLegacyRingFiles(context);
         JSONArray items = loadItems(context);
         JSONArray next = new JSONArray();
         long now = System.currentTimeMillis();
@@ -327,38 +317,18 @@ final class AlarmScheduler {
             if (item == null) continue;
             String kind = item.optString("kind");
             long triggerAt = item.optLong("triggerAt", 0);
-            if (triggerAt > now) {
+            if (!"timer".equals(kind) && !"pomodoro".equals(kind)) {
+                cancelItem(context, item.optString("key"));
+            } else if (triggerAt > now) {
                 next.put(item);
                 scheduleItem(context, item);
-            } else if ("wake".equals(kind)) {
-                JSONArray days = item.optJSONArray("days");
-                if (days != null && days.length() > 0) {
-                    long nextAt = nextWakeAt(
-                        item.optString("time", "07:00"),
-                        days,
-                        now
-                    );
-                    if (nextAt > now) {
-                        try {
-                            item.put("triggerAt", nextAt);
-                            item.remove("snooze");
-                        } catch (Exception ignored) {}
-                        next.put(item);
-                        scheduleItem(context, item);
-                    }
-                } else {
-                    queueEvent(
-                        context,
-                        event("wake-missed", item, triggerAt)
-                    );
-                }
             } else if ("pomodoro".equals(kind)) {
                 JSONObject advanced = advancePomodoro(context, item, true);
                 if (advanced != null) {
                     next.put(advanced);
                     scheduleItem(context, advanced);
                 }
-            } else if ("timer".equals(kind)) {
+            } else {
                 queueEvent(context, event("timer-fired", item, triggerAt));
             }
         }
@@ -370,42 +340,9 @@ final class AlarmScheduler {
         try {
             event.put("type", type);
             event.put("kind", item.optString("kind"));
-            event.put("alarmId", item.optString("id"));
             event.put("at", at);
         } catch (Exception ignored) {}
         return event;
-    }
-
-    /** Next ring for a wake alarm ("HH:mm" + JS getDay() numbers). */
-    static long nextWakeAt(String time, JSONArray days, long from) {
-        int hh = 7;
-        int mm = 0;
-        try {
-            String[] parts = time.split(":");
-            hh = Integer.parseInt(parts[0]);
-            mm = Integer.parseInt(parts[1]);
-        } catch (Exception ignored) {}
-        for (int add = 0; add <= 8; add++) {
-            Calendar cal = Calendar.getInstance();
-            cal.setTimeInMillis(from);
-            cal.add(Calendar.DAY_OF_YEAR, add);
-            cal.set(Calendar.HOUR_OF_DAY, hh);
-            cal.set(Calendar.MINUTE, mm);
-            cal.set(Calendar.SECOND, 0);
-            cal.set(Calendar.MILLISECOND, 0);
-            if (cal.getTimeInMillis() <= from) continue;
-            if (days != null && days.length() > 0) {
-                // Calendar: Sunday=1..Saturday=7; JS getDay(): Sunday=0.
-                int jsDay = cal.get(Calendar.DAY_OF_WEEK) - 1;
-                boolean match = false;
-                for (int i = 0; i < days.length(); i++) {
-                    if (days.optInt(i, -1) == jsDay) match = true;
-                }
-                if (!match) continue;
-            }
-            return cal.getTimeInMillis();
-        }
-        return 0;
     }
 
     // ---------- pomodoro chain (mirrors pomoNextPhase in App.tsx) ----------
@@ -485,46 +422,10 @@ final class AlarmScheduler {
     // ---------- dismiss (activity, notification, receiver) ----------
 
     static void handleDismiss(Context context, JSONObject item) {
-        String kind = item.optString("kind");
-        if ("wake".equals(kind)) {
-            JSONArray days = item.optJSONArray("days");
-            boolean repeating = days != null && days.length() > 0;
-            JSONObject ev = event(
-                "wake-dismissed",
-                item,
-                System.currentTimeMillis()
-            );
-            try {
-                ev.put("oneTime", !repeating);
-            } catch (Exception ignored) {}
-            queueEvent(context, ev);
-            if (repeating) {
-                // Arm the next day right away, even if the app is
-                // never opened again; the web app's next sync computes
-                // the same moment and simply replaces it.
-                long nextAt = nextWakeAt(
-                    item.optString("time", "07:00"),
-                    days,
-                    System.currentTimeMillis()
-                );
-                if (nextAt > 0) {
-                    try {
-                        JSONObject next = new JSONObject(item.toString());
-                        next.put("triggerAt", nextAt);
-                        next.remove("snooze");
-                        upsertItem(context, next);
-                        return;
-                    } catch (Exception ignored) {}
-                }
-            }
-            removeItem(context, item.optString("key"));
-        } else {
-            // Timer / pomodoro: the fired event was queued when the
-            // ring started; dismissing just clears the item.
-            removeItem(context, item.optString("key"));
-        }
+        // Timer / pomodoro: the fired event was queued when the
+        // ring started; dismissing just clears the item.
+        removeItem(context, item.optString("key"));
     }
-
 
     // ---------- ring notification (full-screen intent) ----------
 
@@ -533,13 +434,19 @@ final class AlarmScheduler {
         NotificationManager manager = (NotificationManager) context
             .getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return;
+        NotificationChannel existing =
+            manager.getNotificationChannel(CHANNEL_ID);
+        if (existing != null) {
+            existing.setDescription("Timer and pomodoro rings");
+            manager.createNotificationChannel(existing);
+            return;
+        }
         NotificationChannel channel = new NotificationChannel(
             CHANNEL_ID,
             "Setlifest alarm",
             NotificationManager.IMPORTANCE_HIGH
         );
-        channel.setDescription("Wake-up alarm, timer and pomodoro rings");
+        channel.setDescription("Timer and pomodoro rings");
         // The ring service plays the sound and vibrates itself.
         channel.setSound(null, null);
         channel.enableVibration(false);
@@ -560,7 +467,7 @@ final class AlarmScheduler {
         }
         String label = item.optString("label", "");
         if (!label.isEmpty()) return label;
-        return fa ? "آلارم بیداری" : "Wake-up alarm";
+        return "Setlifest";
     }
 
 
@@ -699,6 +606,31 @@ final class AlarmScheduler {
             )
         );
         return builder.build();
+    }
+
+    /**
+     * Delete ring files exported by older versions for kinds that
+     * no longer exist (anything that is not the timer's "normal"
+     * or the pomodoro sound, including the old ring-page photo).
+     */
+    private static void cleanupLegacyRingFiles(Context context) {
+        try {
+            File[] files = context.getFilesDir().listFiles();
+            if (files == null) return;
+            for (File file : files) {
+                String name = file.getName();
+                if (
+                    name.startsWith("alarm-") &&
+                    !name.startsWith("alarm-normal.") &&
+                    !name.startsWith("alarm-pomodoro.")
+                ) {
+                    //noinspection ResultOfMethodCallIgnored
+                    file.delete();
+                }
+            }
+        } catch (Exception ignored) {
+            // leftover files are inert; never block scheduling
+        }
     }
 
     /** The user's picked ring file for a section, if exported. */

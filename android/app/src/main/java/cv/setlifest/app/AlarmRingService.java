@@ -21,10 +21,11 @@ import org.json.JSONObject;
 import java.io.File;
 
 /**
- * Keeps the alarm ringing with the app closed / screen off: loops
- * the ring sound (the user's picked file when exported, else the
- * system alarm tone) on the alarm audio stream and vibrates, until
- * Dismiss or the hard 2-minute auto-stop (all kinds).
+ * Keeps a timer/pomodoro ring going with the app closed / screen
+ * off: loops the ring sound (the user's picked file when
+ * exported, else the system alarm tone) on the alarm audio
+ * stream and vibrates, until Dismiss or the hard 2-minute
+ * auto-stop.
  */
 public class AlarmRingService extends Service {
 
@@ -35,8 +36,8 @@ public class AlarmRingService extends Service {
     private Vibrator vibrator;
     private PowerManager.WakeLock wakeLock;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    // Hard cap: every alarm (wake/timer/pomodoro) auto-stops
-    // after 2 minutes — never rings on and on.
+    // Hard cap: every ring auto-stops after 2 minutes — never
+    // rings on and on.
     private final Runnable timeout = () -> {
         AlarmOverlay.hide();
         stopSelf();
@@ -98,7 +99,13 @@ public class AlarmRingService extends Service {
         // AlarmActivity hides this overlay if it comes up.
         AlarmOverlay.show(this, item);
         if (item.optBoolean("sound", true)) {
-            startSound(item.optString("kind", "wake"));
+            // Sound files are exported per ring section: the
+            // normal timer's is "normal", pomodoro's "pomodoro".
+            startSound(
+                "pomodoro".equals(item.optString("kind"))
+                    ? "pomodoro"
+                    : "normal"
+            );
         }
         if (item.optBoolean("vibrate", true)) {
             startVibration();

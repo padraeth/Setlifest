@@ -10,7 +10,7 @@ import org.json.JSONObject;
 
 /**
  * Trade widget — exactly ONE type per widget, chosen in its
- * edit/settings (WidgetConfigActivity, also the ✎ button):
+ * configuration (WidgetConfigActivity on placement / reconfigure):
  *  - «زمان» (sessions): «سشن‌های من» session rows with colours,
  *    Tehran time ranges, live countdowns and a progress bar per
  *    session that fills as its time passes. On the weekend it shows the
@@ -18,9 +18,11 @@ import org.json.JSONObject;
  *    countdowns are never negative.
  *  - «خبر» (news): the تقویم اقتصادی card with the next important
  *    event, its countdown, forecast/previous and the following
- *    events, like ترید > خبر.
- * The design is drawn as a bitmap (WidgetArt); taps open the
- * matching trade section.
+ *    events.
+ * The design is drawn as a bitmap (WidgetArt) from the widget
+ * snapshot (sessions fall back to the built-in defaults), so it
+ * keeps working standalone with no in-app trade section. Tapping
+ * the widget does nothing: no click PendingIntent is attached.
  */
 public class TradeWidget extends AppWidgetProvider {
 
@@ -75,23 +77,6 @@ public class TradeWidget extends AppWidgetProvider {
             news
                 ? WidgetArt.tradeNews(context, data, size[0], size[1])
                 : WidgetArt.tradeTime(context, data, size[0], size[1])
-        );
-        views.setOnClickPendingIntent(
-            R.id.widget_trade_root,
-            WidgetData.openSectionIntent(
-                context,
-                news ? "trade-news" : "trade-time",
-                2000 + widgetId
-            )
-        );
-        views.setOnClickPendingIntent(
-            R.id.widget_trade_edit,
-            WidgetData.openConfigIntent(
-                context,
-                "trade",
-                widgetId,
-                2100 + widgetId
-            )
         );
         manager.updateAppWidget(widgetId, views);
     }

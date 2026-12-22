@@ -447,7 +447,9 @@ final class WidgetArt {
             }
             if (!out.isEmpty()) return out;
         }
-        // Defaults = ترید > زمان sessions (New York anchored windows).
+        // Built-in default sessions (New York anchored windows),
+        // used when the snapshot carries none — the widget is
+        // standalone and needs no in-app trade section.
         out.add(session("asia", "آسیا", "Asia", "#5FA8A0", 20 * 60, 24 * 60,
             new int[] {0, 1, 2, 3, 4}));
         out.add(session("london", "لندن", "London", "#7BAE7F", 2 * 60, 5 * 60,
@@ -616,7 +618,7 @@ final class WidgetArt {
         Instant reopen = marketReopenAt(now);
 
         // Header: chip + «سشن‌های من» on the right, a Tehran clock
-        // pill on the left (clear of the ✎ edit button in the corner).
+        // pill on the left.
         // On a short widget (an already-placed 5×3) the header and
         // the market-closed banner compress so the session rows keep
         // a readable height instead of colliding.
@@ -639,13 +641,13 @@ final class WidgetArt {
         pillBg.reset();
         pillBg.setAntiAlias(true);
         pillBg.setColor(alpha(Color.WHITE, 20));
-        board.roundRect(52, 15, 52 + clockW, 15 + 28, 14, pillBg);
+        board.roundRect(16, 15, 16 + clockW, 15 + 28, 14, pillBg);
         pillBg.setStyle(Paint.Style.STROKE);
         pillBg.setStrokeWidth(1f);
         pillBg.setColor(alpha(Color.WHITE, 40));
-        board.roundRect(52, 15, 52 + clockW, 15 + 28, 14, pillBg);
+        board.roundRect(16, 15, 16 + clockW, 15 + 28, 14, pillBg);
         pillBg.setStyle(Paint.Style.FILL);
-        board.centre(tehranClock, 52 + clockW / 2, 15 + 19, clockPaint);
+        board.centre(tehranClock, 16 + clockW / 2, 15 + 19, clockPaint);
 
         float contentTop = compact ? 52 : 56;
         if (showBanner) {
@@ -980,9 +982,9 @@ final class WidgetArt {
         float h = board.h;
         long nowMs = System.currentTimeMillis();
 
-        // The snapshot already carries only the events matching the
-        // filters set inside the app's خبر section (currency and
-        // impact); the widget shows them as they are.
+        // The snapshot carries the upcoming events (already
+        // filtered by currency/impact); the widget shows them
+        // as they are.
         List<JSONObject> shown = new ArrayList<>();
         JSONArray news = data.optJSONArray("news");
         if (news != null) {
@@ -1000,12 +1002,12 @@ final class WidgetArt {
         Paint title = board.text(19, Color.WHITE, true);
         String titleText = "تقویم اقتصادی";
         board.right(titleText, w - 16 - 44, 13 + 25, title);
-        // Filter pill on the left, clear of the ✎ edit button and
-        // never overlapping the title: its width is whatever space
+        // Filter pill on the left, never overlapping the title:
+        // its width is whatever space
         // the title leaves, and it is dropped when that is too
         // narrow to read.
         float titleW = board.measure(titleText, title);
-        float pillMaxW = w - 52 - (44 + titleW) - 28;
+        float pillMaxW = w - 16 - (44 + titleW) - 28;
         if (pillMaxW >= 64) {
             Paint pillText = board.text(10.5f, alpha(Color.WHITE, 220), true);
             String pillLabel = newsFilterLabel(data, isEn);
@@ -1022,20 +1024,20 @@ final class WidgetArt {
             pillBg.reset();
             pillBg.setAntiAlias(true);
             pillBg.setColor(alpha(Color.parseColor("#8B5CF6"), 46));
-            board.roundRect(52, 15, 52 + pillW, 15 + 28, 14, pillBg);
+            board.roundRect(16, 15, 16 + pillW, 15 + 28, 14, pillBg);
             pillBg.setStyle(Paint.Style.STROKE);
             pillBg.setStrokeWidth(1f);
             pillBg.setColor(alpha(Color.parseColor("#A78BFA"), 110));
-            board.roundRect(52, 15, 52 + pillW, 15 + 28, 14, pillBg);
+            board.roundRect(16, 15, 16 + pillW, 15 + 28, 14, pillBg);
             pillBg.setStyle(Paint.Style.FILL);
-            board.centre(pill, 52 + pillW / 2, 15 + 19.5f, pillText);
+            board.centre(pill, 16 + pillW / 2, 15 + 19.5f, pillText);
         }
 
         if (shown.isEmpty()) {
             Paint empty = board.text(14.5f, alpha(Color.WHITE, 215), true);
             board.centre(
                 board.fit(
-                    "خبر پیش‌رویی با فیلترهای برنامه نیست.",
+                    "خبر پیش‌رویی نیست.",
                     w - 48,
                     empty
                 ),
@@ -1045,7 +1047,7 @@ final class WidgetArt {
             );
             Paint emptySub = board.text(11.5f, alpha(Color.WHITE, 140), true);
             board.centre(
-                "فیلترها از بخش خبر داخل برنامه گرفته می‌شود.",
+                "دادهٔ خبر هنوز دریافت نشده است.",
                 w / 2,
                 h / 2 + 20,
                 emptySub
@@ -1053,7 +1055,7 @@ final class WidgetArt {
             return board.bitmap;
         }
 
-        // Next event, laid out like the in-app خبر section: title
+        // Next event: title
         // and currency chip on the right with the impact bar at the
         // edge, day/time/forecast/previous under it, and the live
         // countdown in its own column on the left.
@@ -2280,8 +2282,23 @@ final class WidgetArt {
      * the shared refresh rolls the dates over at midnight. Every size is derived from the placed
      * width/height and shrunk until it measures inside its block —
      * nothing clips or overlaps at 5×2 or when resized.
+     * The widget's settings can hide the Jalali date, the
+     * Gregorian date and/or the clock (the TextClock itself is
+     * hidden by CalendarWidget; here a hidden clock frees its
+     * centre room for the date blocks).
      */
     static Bitmap calendar(Context context, int widthDp, int heightDp) {
+        return calendar(context, widthDp, heightDp, true, true, true);
+    }
+
+    static Bitmap calendar(
+        Context context,
+        int widthDp,
+        int heightDp,
+        boolean showJalali,
+        boolean showGregorian,
+        boolean showClock
+    ) {
         Board board = new Board(context, widthDp, heightDp);
         calendarBackground(board);
         float w = board.w;
@@ -2323,12 +2340,15 @@ final class WidgetArt {
             clock
         );
         Paint clockPaint = board.text(clockSize, Color.WHITE, true);
-        float clockW = board.measure(clock, clockPaint);
+        float clockW = showClock ? board.measure(clock, clockPaint) : 0;
         float sideAvail = w / 2 - clockW / 2 - padX - gap;
 
         float dateSize = fitSize(
             board,
-            Math.max(11f, Math.min(17f, h * 0.135f)),
+            Math.max(
+                11f,
+                Math.min(showClock ? 17f : 22f, h * (showClock ? 0.135f : 0.18f))
+            ),
             7.5f,
             sideAvail,
             true,
@@ -2352,7 +2372,7 @@ final class WidgetArt {
         float dateBaseline = weekdayBaseline + lineGap + dateSize * 0.75f;
 
         // Left: Gregorian.
-        board.left(
+        if (showGregorian) board.left(
             enWeekday,
             padX,
             weekdayBaseline,
@@ -2362,7 +2382,7 @@ final class WidgetArt {
                 false
             )
         );
-        board.left(
+        if (showGregorian) board.left(
             enDate,
             padX,
             dateBaseline,
@@ -2370,7 +2390,7 @@ final class WidgetArt {
         );
 
         // Right: Jalali.
-        board.right(
+        if (showJalali) board.right(
             faWeekday,
             w - padX,
             weekdayBaseline,
@@ -2380,7 +2400,7 @@ final class WidgetArt {
                 false
             )
         );
-        board.right(
+        if (showJalali) board.right(
             faDate,
             w - padX,
             dateBaseline,

@@ -5,7 +5,8 @@
      real TextClock, which the launcher itself redraws every minute
      (the same mechanism every accurate clock widget uses), so it
      can never lag behind the phone clock waiting for this app to
-     be woken. Tapping anywhere opens the app at the calendar. -->
+     be woken. Tapping anywhere opens this widget's settings
+     (show/hide Jalali date, Gregorian date, clock). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_calendar_root"
     android:layout_width="match_parent"
