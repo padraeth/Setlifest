@@ -1,0 +1,50 @@
+name: Build Android APK
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install --no-cache
+      - name: Fetch external data
+        run: node scripts/fetch-data.mjs
+      - name: Build client
+        run: bun run build
+      - name: Sync Capacitor Android
+        run: bunx cap sync android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install Android SDK packages
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+      - name: Decode signing keystore
+        run: base64 -d keystore.b64 > android/keystore.jks
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/android/keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk setlifest.apk
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete v1.7.0 --yes --cleanup-tag || true
+          gh release create v1.7.0 setlifest.apk \
+            --title "Setlifest v1.7.0" \
+            --notes "Setlifest Android app v1.7.0 — Trade, Telegram sending, calculator and wake alarms removed; trade widgets kept, calendar widget settings on tap." \
+            --latest
