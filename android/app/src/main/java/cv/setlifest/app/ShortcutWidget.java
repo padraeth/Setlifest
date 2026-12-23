@@ -135,8 +135,6 @@ public class ShortcutWidget extends AppWidgetProvider {
             case "good-habits":
             case "bad-habits":
             case "roadmap":
-            case "time":
-            case "pomodoro":
             case "calendar":
             case "tasks":
             case "goals":
@@ -168,10 +166,6 @@ public class ShortcutWidget extends AppWidgetProvider {
                 return R.drawable.widget_section_bad_habits;
             case "roadmap":
                 return R.drawable.widget_section_roadmap;
-            case "time":
-                return R.drawable.widget_section_time;
-            case "pomodoro":
-                return R.drawable.widget_section_pomodoro;
             case "calendar":
                 return R.drawable.widget_section_calendar;
             case "tasks":

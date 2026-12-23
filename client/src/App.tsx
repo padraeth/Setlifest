@@ -88,17 +88,12 @@ KeyRound,
 MessageCircle,
 RotateCcw,
 Play,
-Pause,
 Route, Search,
 Link2,
 ExternalLink,
 ImagePlus,
 Paperclip,
 History,
-Minimize2,
-SkipForward,
-BellRing,
-Volume2,
 ChevronLeft,
 FolderOpen,
 Plane,
@@ -175,16 +170,17 @@ const RoadmapWorkspace = lazy(() =>
   }))
 );
 const PersianCalendar = lazy(() => import('./PersianCalendar'));
-// NOTE (2026-12-11): the home-screen widget modules (1×1, 5×3, 2×2,
-// pomodoro/timer) stay in the project code only (client/src/Widgets.tsx)
-// at the user's request — no widgets box on Home and no entry in
-// Settings. He will ask for them again later; re-mount WidgetsPage then.
+// NOTE: home-screen widgets are native (android/); there is no
+// widgets box on Home and no entry in Settings.
 // The app logo (the user's silver sparkle mark, transparent):
 // transparent version for the dark UI (login + header);
 // the original square file and a 1024px dark app-icon version sit
 // beside it in client/src/assets for the Android/GitHub packaging.
 import setlifestLogo from './assets/setlifest-logo.png';
 import {
+  appDataLooksEmpty,
+  flushStorageMirror,
+  googleSyncDecision,
   installStorageMirror,
   restoreStorageMirror,
   storageMirrorFastPath
@@ -202,15 +198,18 @@ const FIELDS = {
 // IndexedDB (see storageMirror.ts) so nothing the user writes or
 // places is lost when localStorage fills up or is evicted.
 installStorageMirror();
-// v1.7.0: trade / telegram / calculator / wake alarms were removed at
-// the user's request — purge their stored data once on startup. The
-// trade-widget session/news keys stay (widgets keep working).
+// Removed sections purge their stored data on startup: v1.7.0 trade /
+// telegram / calculator / wake alarms, v1.7.1 the whole Time section
+// (normal timer + pomodoro). The trade-widget session/news keys stay
+// (widgets keep working). Only these dead keys are touched — user
+// data in the main state is never wiped by an update.
 try {
   [
     'setlifest_trade_telegram_v1',
     'setlifest_trade_journal_settings_v2',
     'setlifest_calculator_history_v1',
-    'setlifest_calculator_memory_v1'
+    'setlifest_calculator_memory_v1',
+    'setlifest_timer_v1'
   ].forEach((k) => localStorage.removeItem(k));
 } catch {}
 
@@ -617,7 +616,6 @@ function applyDesignVars(design) {
 // data.labelOverrides[id] win over these defaults in both languages.
 const SECTION_LABELS = [
   { id: 'home', fa: 'خانه', en: 'Home' },
-  { id: 'tools', fa: 'ابزار', en: 'Tools' },
   { id: 'goalsTasks', fa: 'اهداف و کارها', en: 'Goals & Tasks' },
   { id: 'library', fa: 'کتابخانه', en: 'Library' },
   { id: 'financeGroup', fa: 'مالی', en: 'Finance' },
@@ -626,7 +624,6 @@ const SECTION_LABELS = [
   { id: 'goodHabits', fa: 'عادت‌های خوب', en: 'Good Habits' },
   { id: 'badHabits', fa: 'عادت‌های بد', en: 'Bad Habits' },
   { id: 'roadmap', fa: 'نقشه راه', en: 'Roadmap' },
-  { id: 'timer', fa: 'زمان', en: 'Time' },
   { id: 'calendar', fa: 'تقویم', en: 'Calendar' },
   { id: 'goals', fa: 'اهداف', en: 'Goals' },
   { id: 'tasks', fa: 'کارها', en: 'Tasks' },
@@ -1288,11 +1285,9 @@ function computeBadHabitStats(habit) {
 // DEFAULT DATA & SAFE STORAGE
 // ============================================================================
 const STORAGE_KEY = 'setlifest_os_state_v4';
-// One-time full wipe requested 2026-12-11 (raw/empty app). A fresh
-// flag key (v3), so it runs on the first load of this build in the
-// user's browser even though the v1/v2 wipe flags may already be set
-// there — the user still saw courses/books/trades after v2, so this
-// build empties everything again, unconditionally on first load.
+// Legacy flag of the deleted 2026-12-11 one-time wipe. Named only
+// so backups keep excluding it; nothing reads or writes it anymore
+// and no load path can wipe data (see loadInitialData).
 const FULL_WIPE_KEY = 'setlifest_data_wiped_v3';
 
 // Persistent login (2026-12-12, user's request): once the password has
@@ -1394,6 +1389,9 @@ function buildInitialData() {
     financeCategories: defaultFinanceCategories(),
     // پس‌انداز entries and هدف مالی goals (the other two finance boxes).
     financeSavings: [],
+    // Digital currencies the user created for پس‌انداز (name + logo),
+    // kept so the picker can offer them again on the next entry.
+    financeCurrencies: [],
     financeGoals: [],
     // Manual dollar-balance correction from the pencil next to Balance.
     dollarBalanceAdjustment: 0,
@@ -1505,7 +1503,7 @@ const FINANCE_CATEGORY_ICONS = [
   { key: 'Droplets', comp: Droplets, fa: 'آب', en: 'Water' },
   { key: 'Flame', comp: Flame, fa: 'آتش و گاز', en: 'Fire and gas' },
   { key: 'Wrench', comp: Wrench, fa: 'تعمیر', en: 'Repair' },
-  { key: 'Hammer', comp: Hammer, fa: 'ابزار', en: 'Tools' },
+  { key: 'Hammer', comp: Hammer, fa: 'چکش', en: 'Hammer' },
   { key: 'Scissors', comp: Scissors, fa: 'قیچی', en: 'Scissors' },
   { key: 'Gift', comp: Gift, fa: 'هدیه', en: 'Gift' },
   { key: 'Ticket', comp: Ticket, fa: 'بلیت', en: 'Ticket' },
@@ -1721,6 +1719,43 @@ function normalizeFinanceSavings(raw) {
       };
     })
     .filter((x) => x.amountToman > 0 || x.legacyUsdAmount > 0);
+}
+
+// Saved digital currencies for پس‌انداز: every currency the user
+// created (name + logo photo) is kept here so the next savings entry
+// can pick it again instead of re-entering name and logo. Entries
+// saved before this list existed carry their currency inline; those
+// are backfilled into the list on load, so nothing already entered
+// is lost from the picker.
+function normalizeFinanceCurrencies(raw, savings = []) {
+  const out = [];
+  const seen = new Set();
+  const push = (name, logo) => {
+    const cleanName =
+      typeof name === 'string' ? name.trim().slice(0, 60) : '';
+    const cleanLogo =
+      typeof logo === 'string' &&
+      logo.startsWith('data:image/') &&
+      logo.length <= 600000
+        ? logo
+        : '';
+    if (!cleanName && !cleanLogo) return;
+    const key = `${cleanName.toLowerCase()}|${cleanLogo.slice(0, 64)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      id: `currency-${out.length}-${cleanName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'logo'}`,
+      name: cleanName,
+      logo: cleanLogo || undefined
+    });
+  };
+  if (Array.isArray(raw)) {
+    for (const c of raw.slice(0, 100)) push(c?.name, c?.logo);
+  }
+  for (const entry of Array.isArray(savings) ? savings : []) {
+    push(entry?.cryptoName, entry?.cryptoLogo);
+  }
+  return out.slice(0, 100);
 }
 
 // هدف مالی (financial goals): a target amount in dollars, how much is
@@ -2194,312 +2229,10 @@ function roadmapDataFields(roadmaps) {
   };
 }
 
-// Timer (home tab) persists in its own key so a running countdown survives
-// reloads via its end timestamp; it rides in the complete backup.
+// The Time section (normal timer + pomodoro) was removed in v1.7.1
+// at the user's request. Its old storage key is named here only so
+// startup/backup code can purge and exclude it; nothing reads it.
 const TIMER_KEY = 'setlifest_timer_v1';
-
-function defaultPomoSettings() {
-  return {
-    focusMin: 25,
-    breakMin: 5,
-    longBreakMin: 15,
-    rounds: 4, // focus rounds before a long break
-    autoStart: true // start the next phase by itself
-  };
-}
-
-function pomoPhaseDurationSec(settings, phase) {
-  const min =
-    phase === 'break'
-      ? settings.breakMin
-      : phase === 'longBreak'
-      ? settings.longBreakMin
-      : settings.focusMin;
-  return Math.max(1, Math.round(min)) * 60;
-}
-
-// What comes after the current pomodoro phase. A finished focus round counts
-// as completed; skipping one does not.
-function pomoNextPhase(state, countCompleted) {
-  const rounds = state.pomoSettings.rounds;
-  if (state.pomoPhase === 'focus') {
-    return {
-      phase: state.pomoRound >= rounds ? 'longBreak' : 'break',
-      round: state.pomoRound,
-      completed: state.pomoCompleted + (countCompleted ? 1 : 0)
-    };
-  }
-  if (state.pomoPhase === 'longBreak') {
-    return { phase: 'focus', round: 1, completed: state.pomoCompleted };
-  }
-  return {
-    phase: 'focus',
-    round: Math.min(rounds, state.pomoRound + 1),
-    completed: state.pomoCompleted
-  };
-}
-
-// Completed pomodoro phases are logged so the report dashboard can build
-// daily / weekly / monthly stats from real sessions. A session id is the
-// phase + its end timestamp, so the same finish can never be logged twice.
-function normalizePomoHistory(raw) {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set();
-  const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const phase = ['focus', 'break', 'longBreak'].includes(item.phase)
-      ? item.phase
-      : null;
-    const endedAt =
-      typeof item.endedAt === 'number' && item.endedAt > 0 ? item.endedAt : null;
-    const minutes =
-      typeof item.minutes === 'number' && item.minutes > 0 && item.minutes <= 600
-        ? item.minutes
-        : null;
-    if (!phase || !endedAt || !minutes) continue;
-    const id =
-      typeof item.id === 'string' && item.id ? item.id : `${phase}:${endedAt}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    out.push({ id, phase, minutes, endedAt });
-  }
-  out.sort((a, b) => a.endedAt - b.endedAt);
-  return out.slice(-3000);
-}
-
-function appendPomoSession(history, state, endedAt) {
-  const session = {
-    id: `${state.pomoPhase}:${endedAt}`,
-    phase: state.pomoPhase,
-    minutes: Math.max(1, Math.round(state.pomoDurationSec / 60)),
-    endedAt
-  };
-  const list = normalizePomoHistory(history);
-  if (list.some((x) => x.id === session.id)) return list;
-  return [...list, session].slice(-3000);
-}
-
-function defaultTimerState() {
-  const pomoSettings = defaultPomoSettings();
-  return {
-    mode: 'normal', // 'normal' | 'pomodoro'
-    // Normal timer
-    durationSec: 25 * 60,
-    remainingSec: 25 * 60,
-    endAt: null,
-    running: false,
-    finished: false,
-    // Pomodoro
-    pomoSettings,
-    pomoPhase: 'focus', // 'focus' | 'break' | 'longBreak'
-    pomoRound: 1,
-    pomoCompleted: 0,
-    pomoDurationSec: pomoPhaseDurationSec(pomoSettings, 'focus'),
-    pomoRemainingSec: pomoPhaseDurationSec(pomoSettings, 'focus'),
-    pomoEndAt: null,
-    pomoRunning: false,
-    pomoFinished: false,
-    pomoHistory: [], // completed phases, for the report dashboard
-    // Each section has its own ring: normal timer, pomodoro, and the
-    // wake-up alarm. The sound is a file the user picks from their own
-    // files (the blob itself lives in IndexedDB, below); only its name
-    // is kept here.
-    alarms: {
-      normal: { enabled: true, vibrate: true, fileName: '' },
-      pomodoro: { enabled: true, vibrate: true, fileName: '' }
-    },
-    // Legacy stopwatch fields, kept so old saves load untouched
-    swElapsedSec: 0,
-    swStartedAt: null,
-    swRunning: false,
-    laps: []
-  };
-}
-
-function loadTimerState() {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(TIMER_KEY) || 'null');
-    if (!parsed || typeof parsed !== 'object') return defaultTimerState();
-    const num = (v, fallback) =>
-      typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : fallback;
-    const clampInt = (v, fallback, min, max) =>
-      Math.max(min, Math.min(max, Math.round(num(v, fallback))));
-    const rawSettings =
-      parsed.pomoSettings && typeof parsed.pomoSettings === 'object'
-        ? parsed.pomoSettings
-        : {};
-    const pomoSettings = {
-      focusMin: clampInt(rawSettings.focusMin, 25, 1, 180),
-      breakMin: clampInt(rawSettings.breakMin, 5, 1, 60),
-      longBreakMin: clampInt(rawSettings.longBreakMin, 15, 1, 90),
-      rounds: clampInt(rawSettings.rounds, 4, 1, 12),
-      autoStart: rawSettings.autoStart !== false
-    };
-    const pomoPhase = ['focus', 'break', 'longBreak'].includes(
-      parsed.pomoPhase
-    )
-      ? parsed.pomoPhase
-      : 'focus';
-    const rawAlarm =
-      parsed.alarm && typeof parsed.alarm === 'object' ? parsed.alarm : {};
-    const rawAlarms =
-      parsed.alarms && typeof parsed.alarms === 'object' ? parsed.alarms : {};
-    const normalizeRing = (kind) => {
-      const raw =
-        rawAlarms[kind] && typeof rawAlarms[kind] === 'object'
-          ? rawAlarms[kind]
-          : rawAlarm;
-      return {
-        enabled: raw.enabled !== false,
-        vibrate: raw.vibrate !== false,
-        fileName: typeof raw.fileName === 'string' ? raw.fileName : ''
-      };
-    };
-    const state = {
-      mode: parsed.mode === 'pomodoro' ? 'pomodoro' : 'normal',
-      durationSec: Math.max(1, num(parsed.durationSec, 25 * 60)),
-      remainingSec: num(parsed.remainingSec, 25 * 60),
-      endAt: typeof parsed.endAt === 'number' ? parsed.endAt : null,
-      running: Boolean(parsed.running && parsed.endAt),
-      finished: Boolean(parsed.finished),
-      pomoSettings,
-      pomoPhase,
-      pomoRound: clampInt(parsed.pomoRound, 1, 1, pomoSettings.rounds),
-      pomoCompleted: clampInt(parsed.pomoCompleted, 0, 0, 100000),
-      pomoDurationSec: Math.max(
-        1,
-        num(
-          parsed.pomoDurationSec,
-          pomoPhaseDurationSec(pomoSettings, pomoPhase)
-        )
-      ),
-      pomoRemainingSec: num(
-        parsed.pomoRemainingSec,
-        pomoPhaseDurationSec(pomoSettings, pomoPhase)
-      ),
-      pomoEndAt: typeof parsed.pomoEndAt === 'number' ? parsed.pomoEndAt : null,
-      pomoRunning: Boolean(parsed.pomoRunning && parsed.pomoEndAt),
-      pomoFinished: Boolean(parsed.pomoFinished),
-      pomoHistory: normalizePomoHistory(parsed.pomoHistory),
-      alarms: {
-        normal: normalizeRing('normal'),
-        pomodoro: normalizeRing('pomodoro')
-      },
-      swElapsedSec: num(parsed.swElapsedSec, 0),
-      swStartedAt: null,
-      swRunning: false,
-      laps: Array.isArray(parsed.laps)
-        ? parsed.laps.filter((x) => typeof x === 'number' && x >= 0)
-        : []
-    };
-    // A timer that ended while the app was closed lands on its finished
-    // state (no alarm on load — browsers block sound without a tap anyway).
-    if (state.running && state.endAt <= Date.now()) {
-      state.running = false;
-      state.endAt = null;
-      state.remainingSec = 0;
-      state.finished = true;
-    }
-    if (state.pomoRunning && state.pomoEndAt <= Date.now()) {
-      // The phase finished while the app was closed: log it for the report
-      // (once) and count a finished focus round.
-      const alreadyLogged = state.pomoHistory.some(
-        (x) => x.id === `${state.pomoPhase}:${state.pomoEndAt}`
-      );
-      if (!alreadyLogged) {
-        state.pomoHistory = appendPomoSession(
-          state.pomoHistory,
-          state,
-          state.pomoEndAt
-        );
-        if (state.pomoPhase === 'focus') state.pomoCompleted += 1;
-      }
-      state.pomoRunning = false;
-      state.pomoEndAt = null;
-      state.pomoRemainingSec = 0;
-      state.pomoFinished = true;
-    }
-    return state;
-  } catch {
-    return defaultTimerState();
-  }
-}
-
-function formatTimerClock(totalSec) {
-  const sec = Math.max(0, Math.round(totalSec));
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const ss = String(sec % 60).padStart(2, '0');
-  const mm = String(m).padStart(2, '0');
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
-}
-
-// The user's own alarm sound file: too big for localStorage, so the blob
-// lives in IndexedDB and only its name is kept in the timer state.
-const ALARM_DB_NAME = 'setlifest_alarm_v1';
-const ALARM_DB_STORE = 'files';
-const ALARM_DB_KEY = 'alarmSound'; // legacy shared key, migrated per section
-const ALARM_SOUND_KINDS = ['normal', 'pomodoro'];
-const alarmDbKey = (kind) => (kind ? `${ALARM_DB_KEY}:${kind}` : ALARM_DB_KEY);
-
-function alarmDbOpen() {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB unavailable'));
-      return;
-    }
-    const req = indexedDB.open(ALARM_DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(ALARM_DB_STORE)) {
-        req.result.createObjectStore(ALARM_DB_STORE);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function alarmDbRun(mode, run) {
-  const db = await alarmDbOpen();
-  try {
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(ALARM_DB_STORE, mode);
-      const req = run(tx.objectStore(ALARM_DB_STORE));
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-      tx.onerror = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
-  }
-}
-
-// Resolves to { blob, name } or null when no file was picked yet.
-// Each section (normal / pomodoro / wake) keeps its own sound file;
-// no kind reads the legacy shared record.
-function loadAlarmSoundFile(kind) {
-  return alarmDbRun('readonly', (store) => store.get(alarmDbKey(kind))).then(
-    (record) =>
-      record && record.blob
-        ? { blob: record.blob, name: record.name || '' }
-        : null
-  );
-}
-
-function saveAlarmSoundRecord(kind, record) {
-  return alarmDbRun('readwrite', (store) =>
-    store.put({ blob: record.blob, name: record.name || '' }, alarmDbKey(kind))
-  );
-}
-
-function saveAlarmSoundFile(kind, file) {
-  return saveAlarmSoundRecord(kind, { blob: file, name: file.name });
-}
-
-function deleteAlarmSoundFile(kind) {
-  return alarmDbRun('readwrite', (store) => store.delete(alarmDbKey(kind)));
-}
 
 function loadSafeState() {
   const defaults = buildInitialData();
@@ -2552,6 +2285,10 @@ function loadSafeState() {
         library.finance
       ),
       financeSavings: normalizeFinanceSavings(parsed?.financeSavings),
+      financeCurrencies: normalizeFinanceCurrencies(
+        parsed?.financeCurrencies,
+        normalizeFinanceSavings(parsed?.financeSavings)
+      ),
       financeGoals: normalizeFinanceGoals(parsed?.financeGoals),
       dollarBalanceAdjustment:
         Number(parsed?.dollarBalanceAdjustment) || 0,
@@ -2714,22 +2451,6 @@ function GlobalStyles() {
         overflow-wrap: anywhere;
       }
 
-      /* Timer ring: one calm entrance fade, nothing else moving */
-      @keyframes setlifestTimerIn {
-        from { opacity: 0; transform: scale(0.985); }
-        to { opacity: 1; transform: scale(1); }
-      }
-      .setlifest-timer-in {
-        animation: setlifestTimerIn 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-      }
-      /* Whole-page timer overlay: a quick fade so the tap feels instant */
-      @keyframes setlifestFullscreenIn {
-        from { opacity: 0; }
-        to { opacity: 1; }
-      }
-      .setlifest-fullscreen-in {
-        animation: setlifestFullscreenIn 0.16s ease-out;
-      }
       /* AI chat sheet: slides up from the floating button, transform only */
       @keyframes setlifestAiSheetIn {
         from { transform: translateY(28px); opacity: 0.4; }
@@ -2739,8 +2460,6 @@ function GlobalStyles() {
         animation: setlifestAiSheetIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
       }
       @media (prefers-reduced-motion: reduce) {
-        .setlifest-timer-in,
-        .setlifest-fullscreen-in,
         .setlifest-ai-sheet-in {
           animation: none !important;
         }
@@ -2825,8 +2544,8 @@ function HubCard({ title, icon: IconComp, onClick }) {
   );
 }
 
-// Segmented tab bar under the top header: خانه/ابزار on Home and
-// مالی/کتابخانه/چلنج in the Library (کتابخانه in the middle, default).
+// Segmented tab bar under the top header: مالی/کتابخانه/چلنج in
+// the Library (کتابخانه in the middle, default).
 function SegmentedTabs({ tabs, value, onChange, ariaLabel }) {
   return (
     <div
@@ -2868,16 +2587,6 @@ const LIBRARY_GROUP_OF_SECTION = {
   moments: 'library',
   challenges: 'challenge',
   courses: 'challenge'
-};
-
-// Which home tab each home sub-view belongs to.
-const HOME_GROUP_OF_SUBVIEW = {
-  habits_hub: 'home',
-  good: 'home',
-  bad: 'home',
-  roadmap: 'home',
-  timer: 'tools',
-  calendar: 'tools'
 };
 
 // Weekly Consistency Chart (placed ABOVE habit boxes in Good & Bad sections)
@@ -3232,12 +2941,9 @@ function HabitFormModal({
 // Connecting a Google account keeps a complete copy of everything the
 // site stores in the user's own Google Drive (the hidden app-data
 // folder, so it never mixes with their files): the main data (habits,
-// goals, tasks, library, finance, trade journal — including every
-// photo and voice note stored as a data URL inside it), every other
-// setlifest_* localStorage entry (timer/pomodoro/alarm settings,
-// journal accounts/setups/checklists, calculator, trade-time and news
-// settings, AI registration and chat, …) and the alarm sound files
-// kept in IndexedDB. The website and the Android app are one and the
+// goals, tasks, library, finance — including every photo stored as
+// a data URL inside it) and every other setlifest_* localStorage
+// entry (AI config/chat and the like). The website and the Android app are one and the
 // same through this copy: each surface needs its own one-time Google
 // sign-in with the same account (an OAuth token cannot move between
 // them), and after that they stay unified by two-way automatic sync —
@@ -3516,10 +3222,6 @@ function nativePlugin() {
         widgetClockStatus: call('widgetClockStatus'),
         openWidgetClockSettings: call('openWidgetClockSettings'),
         syncAlarms: call('syncAlarms'),
-        getAlarmEvents: call('getAlarmEvents'),
-        alarmStatus: call('alarmStatus'),
-        saveAlarmSound: call('saveAlarmSound'),
-        removeAlarmSound: call('removeAlarmSound'),
       };
     }
   } catch {
@@ -3528,26 +3230,6 @@ function nativePlugin() {
   return null;
 }
 
-// Export a picked ring file to the Android shell so the native
-// alarm can play it with the app closed / screen off. Files over
-// ~10 MB stay in-app only (the bridge call would be huge); the
-// native ring falls back to the system alarm tone for those.
-async function exportAlarmSoundNative(kind, blob, name) {
-  const plugin = nativePlugin();
-  if (!plugin?.saveAlarmSound || !blob || blob.size > 10 * 1024 * 1024)
-    return;
-  try {
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    }
-    const ext = (String(name || '').split('.').pop() || 'mp3').slice(0, 5);
-    await plugin.saveAlarmSound({ kind, base64: btoa(binary), ext });
-  } catch {
-    /* native ring uses the system tone instead */
-  }
-}
 
 
 // Google sign-in inside the Android app: Google blocks sign-in inside
@@ -3577,7 +3259,13 @@ const BACKUP_EXCLUDED_STORAGE_KEYS = [
   GOOGLE_PKCE_KEY,
   GOOGLE_OAUTH_STATE_KEY,
   GOOGLE_LOCAL_CHANGED_KEY,
-  // Removed in v1.7.0 (trade/telegram/calculator): never backed up.
+  // Storage-mirror bookkeeping: device-local, never backed up (a
+  // restored old timestamp could let a stale mirror win).
+  'setlifest_mirror_ok_v1',
+  'setlifest_mirror_meta_v1',
+  // Removed sections (trade/telegram/calculator v1.7.0, timer
+  // v1.7.1): never backed up, never restored.
+  TIMER_KEY,
   'setlifest_trade_telegram_v1',
   'setlifest_trade_journal_settings_v2',
   'setlifest_calculator_history_v1',
@@ -3620,27 +3308,24 @@ function backupHash(text) {
 }
 
 // Fingerprint of everything that matters in a backup, so automatic
-// sync uploads only when something actually changed. Alarm files are
-// represented by name/size/type (their bytes ride in the payload).
-function backupFingerprint(data, storage, alarmMeta) {
+// sync uploads only when something actually changed.
+function backupFingerprint(data, storage) {
   const filtered = {};
   for (const [key, value] of Object.entries(storage || {})) {
     if (!BACKUP_CACHE_STORAGE_KEYS.includes(key)) filtered[key] = value;
   }
   return backupHash(
-    JSON.stringify({ data, storage: filtered, alarmSounds: alarmMeta || {} })
+    JSON.stringify({ data, storage: filtered })
   );
 }
 
-// Fingerprint of only the side storage (journal settings, calculator,
-// trade-time/news settings, alarm files) — the parts the
-// main component does not hold in state, polled for automatic sync.
-function backupExtraFingerprint(storage, alarmMeta) {
+// Fingerprint of only the side storage — the parts the main
+// component does not hold in state, polled for automatic sync.
+function backupExtraFingerprint(storage) {
   const filtered = {};
   for (const [key, value] of Object.entries(storage || {})) {
     if (
       !BACKUP_CACHE_STORAGE_KEYS.includes(key) &&
-      key !== TIMER_KEY &&
       key !== 'setlifest_ai_config_v1' &&
       key !== 'setlifest_ai_chat_v1'
     ) {
@@ -3648,7 +3333,7 @@ function backupExtraFingerprint(storage, alarmMeta) {
     }
   }
   return backupHash(
-    JSON.stringify({ storage: filtered, alarmSounds: alarmMeta || {} })
+    JSON.stringify({ storage: filtered })
   );
 }
 
@@ -3669,36 +3354,8 @@ async function dataUrlToBlob(dataUrl) {
   return res.blob();
 }
 
-// Alarm sound records (normal / pomodoro / wake) from IndexedDB; a
-// legacy shared record stands in for any section without its own.
-async function loadAlarmSoundRecords() {
-  const legacy = await loadAlarmSoundFile().catch(() => null);
-  const records = {};
-  for (const kind of ALARM_SOUND_KINDS) {
-    records[kind] =
-      (await loadAlarmSoundFile(kind).catch(() => null)) || legacy || null;
-  }
-  return records;
-}
-
-function alarmSoundMeta(records) {
-  const meta = {};
-  for (const kind of ALARM_SOUND_KINDS) {
-    const record = records?.[kind];
-    meta[kind] = record?.blob
-      ? {
-          name: record.name || '',
-          type: record.blob.type || '',
-          size: record.blob.size || 0,
-          lastModified: record.blob.lastModified || 0
-        }
-      : null;
-  }
-  return meta;
-}
-
 // How many photos / voice notes a backup carries, for the UI message.
-function countBackupMedia(data, alarmMeta) {
+function countBackupMedia(data) {
   const lib = data?.library || {};
   const count = (list, field) =>
     (Array.isArray(list) ? list : []).filter((x) => x?.[field]).length;
@@ -3708,10 +3365,9 @@ function countBackupMedia(data, alarmMeta) {
     count(lib.courses, 'logo') +
     count(lib.challenges, 'logo') +
     count(data?.roadmaps, 'logo') +
-    count(data?.financeSavings, 'cryptoLogo');
-  const voices =
-    ALARM_SOUND_KINDS.filter((kind) => alarmMeta?.[kind]).length;
-  return { photos, voices };
+    count(data?.financeSavings, 'cryptoLogo') +
+    count(data?.financeCurrencies, 'logo');
+  return { photos, voices: 0 };
 }
 
 // ============================================================================
@@ -4944,119 +4600,15 @@ function AiMarkdown({ text }) {
 // ============================================================================
 // MAIN CORE APPLICATION
 // ============================================================================
-// One-time full wipe (2026-12-11, user asked for the app raw/empty
-// again from scratch — and again after the v2 wipe did not take
-// effect in his browser, where courses/books/trades were still
-// visible): on the first load of THIS build (fresh v3 flag, whatever
-// the v1/v2 flags say), every content section is emptied in this
-// browser — habits, goals/tasks, roadmap, library (courses,
-// challenges, books, movies, series, shopping, moments, trips,
-// finance), savings + financial goals, trade journal, calendar
-// notes, saved year periods, profile avatar. Every `setlifest_*`
-// side-storage entry is removed too (journal accounts/setups/
-// checklists/withdrawals/challenge, pomodoro history + wake alarms,
-// calculator history/memory, AI chat, refetchable caches, old
-// sample-seed/wipe flags) except the app settings, which stay
-// untouched: login, language, Google connection, AI registration,
-// timer/pomodoro settings, ring choices + alarm sound files,
-// trade-time session settings and news filters. The sample/demo
-// seeders are deleted from the code, so nothing can recreate sample
-// rows on a later load; the flag (written last, after the empty
-// state is stored) keeps data entered afterwards safe. Cached at
-// module level so a repeated state-initializer call can never
-// return the pre-wipe state.
-function runFullWipeOnce() {
-  try {
-    if (localStorage.getItem(FULL_WIPE_KEY)) return null;
-  } catch {
-    return null;
-  }
-  const current = loadSafeState();
-  const empty = {
-    language: current.language,
-    auth: current.auth,
-    profile: { avatar: '' },
-    goodHabits: [],
-    badHabits: [],
-    goals: [],
-    tasks: [],
-    periods: undefined,
-    weekTimes: {},
-    library: {
-      courses: [],
-      books: [],
-      movies: [],
-      series: [],
-      shopping: [],
-      moments: [],
-      challenges: [],
-      trips: [],
-      finance: []
-    },
-    calendarNotes: [],
-    financeCategories: defaultFinanceCategories(),
-    financeSavings: [],
-    financeGoals: [],
-    dollarBalanceAdjustment: 0,
-    roadmaps: [],
-    roadmap: [],
-    roadmapWorkspace: emptyRoadmapWorkspace()
-  };
-  // Timer data clears, timer settings stay (pomodoro settings, ring
-  // choices and the chosen normal-timer length).
-  const timer = loadTimerState();
-  const clearedTimer = {
-    ...defaultTimerState(),
-    durationSec: timer.durationSec,
-    remainingSec: timer.durationSec,
-    pomoSettings: timer.pomoSettings,
-    pomoDurationSec: pomoPhaseDurationSec(timer.pomoSettings, 'focus'),
-    pomoRemainingSec: pomoPhaseDurationSec(timer.pomoSettings, 'focus'),
-    alarms: timer.alarms
-  };
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(empty));
-    localStorage.setItem(TIMER_KEY, JSON.stringify(clearedTimer));
-    // Remove every other setlifest_* entry — all section data, the
-    // old v1/v2 wipe flags and the sample-seed flag included — so
-    // nothing written by an earlier build can survive this wipe.
-    // Only the app settings listed here are kept (the main state and
-    // timer were just rewritten empty/cleared above).
-    const keepKeys = [
-      STORAGE_KEY,
-      TIMER_KEY,
-      AI_CONFIG_KEY,
-      GOOGLE_ACCOUNTS_KEY,
-      GOOGLE_CLIENT_ID_KEY,
-      'setlifest_trade_my_sessions_v1',
-      'setlifest_trade_session_times_v1',
-      'setlifest_trade_session_colors_v1',
-      'setlifest_forex_news_filters_v1'
-    ];
-    const removeKeys = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key && key.startsWith('setlifest_') && !keepKeys.includes(key)) {
-        removeKeys.push(key);
-      }
-    }
-    for (const key of removeKeys) {
-      localStorage.removeItem(key);
-    }
-    localStorage.setItem(
-      FULL_WIPE_KEY,
-      JSON.stringify({ version: 3, wipedAt: new Date().toISOString() })
-    );
-  } catch {
-    /* storage unavailable: the empty state still shows this load */
-  }
-  return empty;
-}
-
+// v1.7.1: the old one-time full wipe (2026-12-11) is deleted. It
+// emptied every section whenever its flag key was missing, so a
+// lost/evicted flag next to intact data would wipe the user's data
+// on open. An update must never wipe user data; loading is now a
+// plain read + normalize, and unknown/removed fields are ignored.
 let initialDataCache = null;
 function loadInitialData() {
   if (!initialDataCache) {
-    initialDataCache = runFullWipeOnce() || loadSafeState();
+    initialDataCache = loadSafeState();
   }
   return initialDataCache;
 }
@@ -5384,9 +4936,7 @@ function SetlifestCore() {
   const [newCourseLink, setNewCourseLink] = useState('');
   const [courseLinkError, setCourseLinkError] = useState('');
   const [courseDateMenuPartId, setCourseDateMenuPartId] = useState(null);
-  const [homeSubView, setHomeSubView] = useState(null); // null | 'habits_hub' | 'good' | 'bad' | 'timer' | 'calendar' | 'roadmap'
-  // Home tabs under the header: خانه (default) | ابزار
-  const [homeGroup, setHomeGroup] = useState('home');
+  const [homeSubView, setHomeSubView] = useState(null); // null | 'habits_hub' | 'good' | 'bad' | 'calendar' | 'roadmap'
   // Hidden settings entry inside the Setlifest header box, opposite the
   // title: the dates sit there, pulling them up swaps in the Settings
   // gear in the same spot, and pulling up again brings the dates back.
@@ -5401,42 +4951,6 @@ function SetlifestCore() {
       const settled = Math.round(phase);
       return settled % 2 === 1 ? settled + 1 : settled;
     });
-  const [timerState, setTimerState] = useState(() => loadTimerState());
-  const [timerNow, setTimerNow] = useState(() => Date.now());
-  const [timerCustomMin, setTimerCustomMin] = useState('');
-  const [timerCustomHour, setTimerCustomHour] = useState('');
-  const [timerCustomSec, setTimerCustomSec] = useState('');
-  const [timerCustomError, setTimerCustomError] = useState('');
-  const [timerFullscreen, setTimerFullscreen] = useState(null); // null | 'normal' | 'pomodoro'
-  // Fullscreen chrome (exit button, controls) fades out after 5s so only
-  // the timer ring is left; any tap on the screen brings it back.
-  const [timerFullscreenControlsVisible, setTimerFullscreenControlsVisible] =
-    useState(true);
-  const [timerFullscreenWakeCount, setTimerFullscreenWakeCount] = useState(0);
-  const [timerSettingsOpen, setTimerSettingsOpen] = useState(false);
-  const [timerReportOpen, setTimerReportOpen] = useState(false);
-  const [timerReportClearConfirm, setTimerReportClearConfirm] = useState(false);
-  const [alarmRinging, setAlarmRinging] = useState(null); // null | 'normal' | 'pomodoro'
-  // Each section's own alarm sound file (blob in IndexedDB, object URL
-  // here), keyed by section: normal / pomodoro / wake.
-  const [alarmFileUrls, setAlarmFileUrls] = useState({
-    normal: '',
-    pomodoro: ''
-  });
-  const [alarmFileErrors, setAlarmFileErrors] = useState({});
-  const [alarmTesting, setAlarmTesting] = useState(null); // null | section
-  const alarmCtxRef = useRef(null);
-  const alarmAudioRef = useRef(null); // HTMLAudioElement for the picked file
-  const alarmIntervalsRef = useRef([]);
-  const alarmTimeoutRef = useRef(null);
-  const alarmFiredForRef = useRef('');
-  // Native (Android) alarm arming: which kinds the shell has
-  // scheduled with AlarmManager. Armed kinds ring full-screen
-  // natively, so the in-app ring stays quiet for them; anything
-  // native could not arm still rings in-app as before.
-  const nativeAlarmArmedRef = useRef({ timer: false, pomodoro: false });
-  const [nativeAlarmReady, setNativeAlarmReady] = useState(false);
-  const [alarmStatus, setAlarmStatus] = useState(null);
   const [goodCategoryTab, setGoodCategoryTab] = useState('normal'); // 'normal' | 'morning' | 'night'
   const [selectedHabitId, setSelectedHabitId] = useState(null);
   const [selectedBadHabitId, setSelectedBadHabitId] = useState(null);
@@ -5579,12 +5093,8 @@ function SetlifestCore() {
   const [aiConfirmRemove, setAiConfirmRemove] = useState(false);
   const dataRef = useRef(data);
   dataRef.current = data;
-  // Live mirrors for the complete-backup builder (timer + AI state
-  // persist to their own keys, possibly a render behind localStorage).
-  const timerStateRef = useRef(timerState);
-  timerStateRef.current = timerState;
-  const timerNowRef = useRef(timerNow);
-  timerNowRef.current = timerNow;
+  // Live mirrors for the complete-backup builder (AI state persists
+  // to its own keys, possibly a render behind localStorage).
   const aiConfigRef = useRef(aiConfig);
   aiConfigRef.current = aiConfig;
   const aiMessagesRef = useRef(aiMessages);
@@ -5654,7 +5164,7 @@ function SetlifestCore() {
     activeTab, librarySection, libraryGroup, financeView, homeSubView,
     planSubView, goalSection, goalMonth, goalWeek,
     taskSection, taskPickMonth, settingsView, aiOpen, aiChatListOpen,
-    timerSettingsOpen, timerReportOpen, triggerModalOpen,
+    triggerModalOpen,
     periodAdderOpen, courseForm, bookForm, movieForm, purchaseForm,
     challengeForm, savingForm, financeGoalForm, financeForm, balanceEdit,
     goalTransfer, selectedChallengeId, selectedPurchaseId, weekTimeDraft
@@ -5667,8 +5177,6 @@ function SetlifestCore() {
       if (n.aiChatListOpen) return close(() => setAiChatListOpen(false));
       if (n.aiOpen) return close(() => setAiOpen(false));
       if (n.periodAdderOpen) return close(() => setPeriodAdderOpen(false));
-      if (n.timerSettingsOpen) return close(() => setTimerSettingsOpen(false));
-      if (n.timerReportOpen) return close(() => setTimerReportOpen(false));
       if (n.triggerModalOpen) return close(() => setTriggerModalOpen(false));
       if (n.courseForm?.open) return close(() => setCourseForm((f) => ({ ...f, open: false })));
       if (n.bookForm?.open) return close(() => setBookForm((f) => ({ ...f, open: false })));
@@ -5709,16 +5217,6 @@ function SetlifestCore() {
     applyDesignVars(data.design);
   }, [data.design]);
   const sl = (id) => sectionLabel(data.labelOverrides, id, isEn);
-
-  // Live timer readings (normal + pomodoro remaining)
-  const timerRemainingSec =
-    timerState.running && timerState.endAt
-      ? Math.max(0, (timerState.endAt - timerNow) / 1000)
-      : timerState.remainingSec;
-  const pomoRemainingSec =
-    timerState.pomoRunning && timerState.pomoEndAt
-      ? Math.max(0, (timerState.pomoEndAt - timerNow) / 1000)
-      : timerState.pomoRemainingSec;
 
   // Persist to localStorage safely. The first run is the initial
   // load — re-stringifying the whole state (photos included) and
@@ -5898,156 +5396,18 @@ function SetlifestCore() {
     }
   }, [aiChats, aiMessages, activeAiChatId]);
 
-  // Persist the timer (own key; a running countdown keeps its end time)
-  const timerPersistReadyRef = useRef(false);
+  // v1.7.1: Time is deleted. On open, tell the Android shell the
+  // desired ring schedule is empty, so any timer/pomodoro ring an
+  // older version scheduled natively is cancelled and never rings.
   useEffect(() => {
-    if (!timerPersistReadyRef.current) {
-      timerPersistReadyRef.current = true;
-      return;
-    }
-    try {
-      localStorage.setItem(TIMER_KEY, JSON.stringify(timerState));
-    } catch (err) {
-      console.error('Timer save failed:', err);
-    }
-  }, [timerState]);
-
-  // Native alarm outcomes (fired / dismissed / snoozed while the app
-  // was closed) fold back into the timer state: a one-time alarm
-  // switches off, a snooze time lands, pomodoro phases advance.
-  const applyNativeAlarmEvents = (events) => {
-    if (!Array.isArray(events) || events.length === 0) return;
-    setTimerState((prev) => {
-      let state = prev;
-      for (const ev of events) {
-        if (!ev || typeof ev !== 'object') continue;
-        if (ev.type === 'timer-fired') {
-          if (state.endAt && ev.at >= state.endAt - 1000) {
-            state = { ...state, running: false, endAt: null, remainingSec: 0, finished: true };
-          }
-        } else if (ev.type === 'pomodoro-fired') {
-          const phaseMatches = ev.phase === state.pomoPhase;
-          const due =
-            phaseMatches &&
-            ((state.pomoEndAt && ev.at >= state.pomoEndAt - 1000) ||
-              (!state.pomoRunning && state.pomoFinished));
-          if (!due) continue;
-          const n = pomoNextPhase(state, true);
-          const sec = pomoPhaseDurationSec(state.pomoSettings, n.phase);
-          const auto = state.pomoSettings.autoStart;
-          state = {
-            ...state,
-            pomoHistory: appendPomoSession(state.pomoHistory, state, ev.at),
-            pomoPhase: n.phase,
-            pomoRound: n.round,
-            pomoCompleted: n.completed,
-            pomoDurationSec: sec,
-            pomoRemainingSec: auto ? Math.max(0, Math.round((ev.at + sec * 1000 - Date.now()) / 1000)) : sec,
-            pomoRunning: auto && ev.at + sec * 1000 > Date.now(),
-            pomoEndAt: auto ? ev.at + sec * 1000 : null,
-            pomoFinished: !auto
-          };
-          if (auto && ev.at + sec * 1000 <= Date.now()) {
-            // Chain still behind real time: keep it "finished" so the
-            // next queued phase event can advance it again.
-            state = { ...state, pomoRunning: false, pomoFinished: true };
-          }
-        }
-      }
-      return state;
-    });
-  };
-
-  // Drain native alarm events on open and whenever the app returns
-  // to the foreground (e.g. after dismissing the full-screen ring).
-  // The first drain gates the schedule sync below, so a stale
-  // in-app state can never cancel a native snooze/chain first.
-  useEffect(() => {
-    let cancelled = false;
-    const drain = async () => {
-      const plugin = nativePlugin();
-      if (plugin?.getAlarmEvents) {
-        try {
-          const res = await plugin.getAlarmEvents();
-          const events = JSON.parse(res?.events || '[]');
-          if (!cancelled) applyNativeAlarmEvents(events);
-        } catch {
-          /* no native events */
-        }
-      }
-      if (!cancelled) setNativeAlarmReady(true);
-    };
-    drain();
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') drain();
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      cancelled = true;
-      document.removeEventListener('visibilitychange', onVisible);
-    };
+    const plugin = nativePlugin();
+    plugin
+      ?.syncAlarms?.({
+        data: JSON.stringify({ lang, alarms: [], timer: null, pomodoro: null })
+      })
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Push the whole desired alarm schedule to the Android shell:
-  // enabled wake alarms (next ring), a running timer / pomodoro
-  // end. Pause/reset/delete/disable simply drop out of the set and
-  // native cancels them. This is what makes alarms ring with the
-  // app closed and the screen off.
-  useEffect(() => {
-    if (!nativeAlarmReady) return;
-    const plugin = nativePlugin();
-    if (!plugin?.syncAlarms) return;
-    const now = Date.now();
-    const payload = {
-      lang,
-      alarms: [],
-      timer:
-        timerState.running && timerState.endAt && timerState.endAt > now
-          ? {
-              triggerAt: timerState.endAt,
-              sound: timerState.alarms.normal.enabled,
-              vibrate: timerState.alarms.normal.vibrate
-            }
-          : null,
-      pomodoro:
-        timerState.pomoRunning && timerState.pomoEndAt && timerState.pomoEndAt > now
-          ? {
-              triggerAt: timerState.pomoEndAt,
-              phase: timerState.pomoPhase,
-              round: timerState.pomoRound,
-              completed: timerState.pomoCompleted,
-              settings: timerState.pomoSettings,
-              sound: timerState.alarms.pomodoro.enabled,
-              vibrate: timerState.alarms.pomodoro.vibrate
-            }
-          : null
-    };
-    plugin
-      .syncAlarms({ data: JSON.stringify(payload) })
-      .then((res) => {
-        nativeAlarmArmedRef.current = {
-          timer: Boolean(res?.timer),
-          pomodoro: Boolean(res?.pomodoro)
-        };
-      })
-      .catch(() => {
-        nativeAlarmArmedRef.current = { timer: false, pomodoro: false };
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    nativeAlarmReady,
-    lang,
-    timerState.running,
-    timerState.endAt,
-    timerState.pomoRunning,
-    timerState.pomoEndAt,
-    timerState.pomoPhase,
-    timerState.pomoRound,
-    timerState.pomoCompleted,
-    timerState.pomoSettings,
-    timerState.alarms
-  ]);
 
   // Save everything the moment the app is closed or hidden, so the
   // last change is on disk even if its effect had not run yet. Every
@@ -6057,7 +5417,6 @@ function SetlifestCore() {
     const saveAllNow = () => {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(dataRef.current));
-        localStorage.setItem(TIMER_KEY, JSON.stringify(timerStateRef.current));
         localStorage.setItem(
           AI_CHAT_KEY,
           JSON.stringify((aiMessagesRef.current || []).slice(-80))
@@ -6088,351 +5447,20 @@ function SetlifestCore() {
     window.addEventListener('pagehide', saveAllNow);
     window.addEventListener('beforeunload', saveAllNow);
     document.addEventListener('visibilitychange', onVisibility);
+    // Android pause: MainActivity.onPause calls this before the
+    // process can be killed in the background, so the last change
+    // and its IndexedDB mirror flush are on disk either way.
+    window.__setlifestFlush = () => {
+      saveAllNow();
+      void flushStorageMirror();
+    };
     return () => {
       window.removeEventListener('pagehide', saveAllNow);
       window.removeEventListener('beforeunload', saveAllNow);
       document.removeEventListener('visibilitychange', onVisibility);
+      delete window.__setlifestFlush;
     };
   }, []);
-
-  // ----- End alarm: the sound file the user picks from their own files --
-  // Audio is unlocked/primed on a tap (start/test) so the ring is allowed
-  // to play when the timer ends on its own. Until a file is picked, a
-  // plain fallback tone rings so the end is never silent.
-  const unlockTimerAudio = () => {
-    try {
-      const AudioCtor = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtor) return null;
-      if (!alarmCtxRef.current) alarmCtxRef.current = new AudioCtor();
-      if (alarmCtxRef.current.state === 'suspended') {
-        alarmCtxRef.current.resume().catch(() => {});
-      }
-      return alarmCtxRef.current;
-    } catch {
-      return null;
-    }
-  };
-
-  const getAlarmAudio = (kind) => {
-    const url = alarmFileUrls[kind];
-    if (!url) return null;
-    if (!alarmAudioRef.current) alarmAudioRef.current = new Audio();
-    const audio = alarmAudioRef.current;
-    if (audio.src !== url) audio.src = url;
-    return audio;
-  };
-
-  // Prime the picked file inside a tap: play it muted for an instant so
-  // the browser lets it play later, when the timer ends by itself.
-  const primeAlarmFile = (kind) => {
-    const audio = getAlarmAudio(kind);
-    if (!audio || !audio.paused) return;
-    try {
-      audio.muted = true;
-      const played = audio.play();
-      if (played && played.catch) {
-        played
-          .then(() => {
-            audio.pause();
-            audio.currentTime = 0;
-            audio.muted = false;
-          })
-          .catch(() => {
-            audio.muted = false;
-          });
-      } else {
-        audio.pause();
-        audio.muted = false;
-      }
-    } catch {
-      audio.muted = false;
-    }
-  };
-
-  const playFallbackTone = () => {
-    const ctx = unlockTimerAudio();
-    if (!ctx) return;
-    try {
-      [0, 0.45, 0.9].forEach((offset) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = 1318.5;
-        const at = ctx.currentTime + offset;
-        gain.gain.setValueAtTime(0.0001, at);
-        gain.gain.exponentialRampToValueAtTime(0.24, at + 0.02);
-        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.5);
-        osc.connect(gain).connect(ctx.destination);
-        osc.start(at);
-        osc.stop(at + 0.55);
-      });
-    } catch {
-      /* ignore */
-    }
-  };
-
-  const stopAlarmAudio = () => {
-    const audio = alarmAudioRef.current;
-    if (audio) {
-      try {
-        audio.pause();
-        audio.currentTime = 0;
-        audio.loop = false;
-        audio.muted = false;
-      } catch {
-        /* ignore */
-      }
-    }
-    setAlarmTesting(null);
-  };
-
-  const stopAlarmRinging = () => {
-    alarmIntervalsRef.current.forEach((iv) => clearInterval(iv));
-    alarmIntervalsRef.current = [];
-    if (alarmTimeoutRef.current) clearTimeout(alarmTimeoutRef.current);
-    alarmTimeoutRef.current = null;
-    stopAlarmAudio();
-    setAlarmRinging(null);
-    try {
-      navigator.vibrate?.(0);
-    } catch {
-      /* ignore */
-    }
-  };
-
-  // Ring until dismissed or ~30s pass: the picked file loops, the
-  // fallback tone repeats, and the phone vibrates alongside.
-  const startAlarmRinging = (kind) => {
-    const { enabled, vibrate } = timerState.alarms[kind];
-    if (!enabled && !vibrate) return;
-    stopAlarmRinging();
-    setAlarmRinging(kind);
-    if (enabled) {
-      const audio = getAlarmAudio(kind);
-      if (audio) {
-        try {
-          audio.loop = true;
-          audio.muted = false;
-          audio.currentTime = 0;
-          const played = audio.play();
-          if (played && played.catch) played.catch(() => playFallbackTone());
-        } catch {
-          playFallbackTone();
-        }
-      } else {
-        playFallbackTone();
-        alarmIntervalsRef.current.push(setInterval(playFallbackTone, 1700));
-      }
-    }
-    if (vibrate) {
-      const buzz = () => {
-        try {
-          navigator.vibrate?.([300, 140, 300, 140, 450]);
-        } catch {
-          /* ignore */
-        }
-      };
-      buzz();
-      alarmIntervalsRef.current.push(setInterval(buzz, 1700));
-    }
-    alarmTimeoutRef.current = setTimeout(stopAlarmRinging, 30000);
-  };
-
-  // Load each section's picked alarm file (if any) once, from
-  // IndexedDB. A legacy shared file is copied into every section the
-  // first time, then removed, so each section can diverge from there.
-  useEffect(() => {
-    let cancelled = false;
-    const objectUrls = [];
-    (async () => {
-      const legacy = await loadAlarmSoundFile().catch(() => null);
-      const records = {};
-      for (const kind of ALARM_SOUND_KINDS) {
-        let record = await loadAlarmSoundFile(kind).catch(() => null);
-        if (!record && legacy) {
-          record = legacy;
-          await saveAlarmSoundRecord(kind, legacy).catch(() => {});
-        }
-        records[kind] = record;
-      }
-      if (legacy) await deleteAlarmSoundFile().catch(() => {});
-      if (cancelled) return;
-      const urls = { normal: '', pomodoro: '' };
-      for (const kind of ALARM_SOUND_KINDS) {
-        if (records[kind]) {
-          urls[kind] = URL.createObjectURL(records[kind].blob);
-          objectUrls.push(urls[kind]);
-          // Keep the Android shell's copy fresh for native ringing.
-          exportAlarmSoundNative(kind, records[kind].blob, records[kind].name);
-        }
-      }
-      setAlarmFileUrls(urls);
-      setTimerState((prev) => {
-        let changed = false;
-        const alarms = { ...prev.alarms };
-        for (const kind of ALARM_SOUND_KINDS) {
-          const name = records[kind]?.name || '';
-          if (name && alarms[kind].fileName !== name) {
-            alarms[kind] = { ...alarms[kind], fileName: name };
-            changed = true;
-          }
-        }
-        return changed ? { ...prev, alarms } : prev;
-      });
-    })().catch(() => {
-      /* no picked files (or storage unavailable): fallback tone rings */
-    });
-    return () => {
-      cancelled = true;
-      objectUrls.forEach((url) => URL.revokeObjectURL(url));
-    };
-  }, []);
-  // Stop any ringing when the app unmounts
-  useEffect(
-    () => () => {
-      alarmIntervalsRef.current.forEach((iv) => clearInterval(iv));
-      if (alarmTimeoutRef.current) clearTimeout(alarmTimeoutRef.current);
-      if (alarmAudioRef.current) alarmAudioRef.current.pause();
-    },
-    []
-  );
-
-  // Fullscreen timer: Escape closes the overlay, the page behind it does
-  // not scroll, and the screen stays awake.
-  useEffect(() => {
-    if (!timerFullscreen) return;
-    const onKey = (e) => {
-      if (e.key === 'Escape') handleCloseTimerFullscreen();
-    };
-    document.addEventListener('keydown', onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    let wakeLock = null;
-    try {
-      navigator.wakeLock
-        ?.request('screen')
-        .then((lock) => {
-          wakeLock = lock;
-        })
-        .catch(() => {});
-    } catch {
-      /* ignore */
-    }
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = prevOverflow;
-      try {
-        wakeLock?.release?.().catch(() => {});
-      } catch {
-        /* ignore */
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timerFullscreen]);
-
-  // Fullscreen controls auto-hide: shown on open and on every tap
-  // (timerFullscreenWakeCount), then hidden after 5 seconds, leaving
-  // only the timer. While the end alarm rings they stay up so it can
-  // be stopped.
-  useEffect(() => {
-    if (!timerFullscreen) {
-      setTimerFullscreenControlsVisible(true);
-      return;
-    }
-    setTimerFullscreenControlsVisible(true);
-    if (alarmRinging) return;
-    const hideTimeout = setTimeout(
-      () => setTimerFullscreenControlsVisible(false),
-      5000
-    );
-    return () => clearTimeout(hideTimeout);
-  }, [timerFullscreen, timerFullscreenWakeCount, alarmRinging]);
-
-  // Tick while either timer runs, wherever the user is in the app; on the
-  // end, ring the alarm (pomodoro also moves to its next phase).
-  useEffect(() => {
-    if (!timerState.running && !timerState.pomoRunning) return;
-    const iv = setInterval(() => {
-      const now = Date.now();
-      // The whole app re-renders on timerNow, so only publish a new
-      // value when the displayed second actually changes (the end
-      // checks below still run every 250ms).
-      if (Math.floor(now / 1000) !== Math.floor(timerNowRef.current / 1000)) {
-        setTimerNow(now);
-      }
-
-      if (timerState.running && timerState.endAt && now >= timerState.endAt) {
-        const firedKey = `normal:${timerState.endAt}`;
-        setTimerState((prev) =>
-          prev.running && prev.endAt && Date.now() >= prev.endAt
-            ? {
-                ...prev,
-                running: false,
-                endAt: null,
-                remainingSec: 0,
-                finished: true
-              }
-            : prev
-        );
-        if (alarmFiredForRef.current !== firedKey) {
-          alarmFiredForRef.current = firedKey;
-          // Native full-screen ring covers Android; in-app ring is
-          // the fallback (website, or native could not arm).
-          if (!nativeAlarmArmedRef.current.timer) startAlarmRinging('normal');
-        }
-      }
-
-      if (
-        timerState.pomoRunning &&
-        timerState.pomoEndAt &&
-        now >= timerState.pomoEndAt
-      ) {
-        const firedKey = `pomodoro:${timerState.pomoEndAt}`;
-        setTimerState((prev) => {
-          if (!prev.pomoRunning || !prev.pomoEndAt || Date.now() < prev.pomoEndAt)
-            return prev;
-          const n = pomoNextPhase(prev, true);
-          const sec = pomoPhaseDurationSec(prev.pomoSettings, n.phase);
-          return {
-            ...prev,
-            pomoHistory: appendPomoSession(
-              prev.pomoHistory,
-              prev,
-              prev.pomoEndAt
-            ),
-            pomoPhase: n.phase,
-            pomoRound: n.round,
-            pomoCompleted: n.completed,
-            pomoDurationSec: sec,
-            pomoRemainingSec: sec,
-            pomoRunning: prev.pomoSettings.autoStart,
-            pomoEndAt: prev.pomoSettings.autoStart
-              ? Date.now() + sec * 1000
-              : null,
-            pomoFinished: !prev.pomoSettings.autoStart
-          };
-        });
-        if (alarmFiredForRef.current !== firedKey) {
-          alarmFiredForRef.current = firedKey;
-          if (!nativeAlarmArmedRef.current.pomodoro)
-            startAlarmRinging('pomodoro');
-        }
-      }
-    }, 250);
-    return () => clearInterval(iv);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    timerState.running,
-    timerState.endAt,
-    timerState.pomoRunning,
-    timerState.pomoEndAt,
-    timerState.pomoPhase,
-    timerState.pomoRound,
-    timerState.pomoSettings,
-    timerState.alarms,
-    alarmFileUrls
-  ]);
-
 
   // Keep the newest AI chat message in view
   useEffect(() => {
@@ -8325,6 +7353,19 @@ function SetlifestCore() {
       const rows = normalizeFinanceSavings(prev.financeSavings);
       return {
         ...prev,
+        // The chosen currency joins the saved list, so the next
+        // entry can pick it (logo + name) instead of re-entering it.
+        financeCurrencies: normalizeFinanceCurrencies(
+          [
+            ...(Array.isArray(prev.financeCurrencies)
+              ? prev.financeCurrencies
+              : []),
+            fields.cryptoName || fields.cryptoLogo
+              ? { name: fields.cryptoName || '', logo: fields.cryptoLogo || '' }
+              : null
+          ].filter(Boolean),
+          rows
+        ),
         financeSavings: savingForm.editingId
           ? rows.map((x) =>
               x.id === savingForm.editingId ? { ...x, ...fields } : x
@@ -9275,347 +8316,6 @@ function SetlifestCore() {
     closeRoadmapForm();
   };
 
-  // ----- Timer (normal + pomodoro, home tab) -----
-  const handleSetTimerMode = (mode) => {
-    setTimerNow(Date.now());
-    setTimerState((prev) => ({ ...prev, mode }));
-  };
-
-  const handleChooseTimerPreset = (minutes) => {
-    const sec = minutes * 60;
-    stopAlarmRinging();
-    setTimerCustomError('');
-    setTimerState((prev) => ({
-      ...prev,
-      mode: 'normal',
-      durationSec: sec,
-      remainingSec: sec,
-      endAt: null,
-      running: false,
-      finished: false
-    }));
-  };
-
-  const handleApplyCustomTimer = (e) => {
-    e.preventDefault();
-    const h = Math.floor(Number(timerCustomHour) || 0);
-    const m = Math.floor(Number(timerCustomMin) || 0);
-    const secPart = Math.floor(Number(timerCustomSec) || 0);
-    const total = h * 3600 + m * 60 + secPart;
-    if (!Number.isFinite(total) || total < 1 || total > 24 * 3600) {
-      setTimerCustomError(
-        t(
-          'یک زمان درست وارد کن (حداقل ۱ ثانیه).',
-          'Enter a valid time (at least 1 second).'
-        )
-      );
-      return;
-    }
-    stopAlarmRinging();
-    setTimerCustomError('');
-    setTimerState((prev) => ({
-      ...prev,
-      mode: 'normal',
-      durationSec: total,
-      remainingSec: total,
-      endAt: null,
-      running: false,
-      finished: false
-    }));
-    setTimerCustomHour('');
-    setTimerCustomMin('');
-    setTimerCustomSec('');
-  };
-
-  const handleStartPauseCountdown = () => {
-    unlockTimerAudio();
-    primeAlarmFile('normal');
-    stopAlarmRinging();
-    const now = Date.now();
-    setTimerNow(now);
-    setTimerState((prev) => {
-      if (prev.running && prev.endAt) {
-        return {
-          ...prev,
-          running: false,
-          endAt: null,
-          remainingSec: Math.max(0, Math.ceil((prev.endAt - now) / 1000))
-        };
-      }
-      const startFrom =
-        prev.finished || prev.remainingSec <= 0
-          ? prev.durationSec
-          : prev.remainingSec;
-      return {
-        ...prev,
-        running: true,
-        finished: false,
-        remainingSec: startFrom,
-        endAt: now + startFrom * 1000
-      };
-    });
-  };
-
-  const handleResetCountdown = () => {
-    stopAlarmRinging();
-    setTimerState((prev) => ({
-      ...prev,
-      running: false,
-      endAt: null,
-      finished: false,
-      remainingSec: prev.durationSec
-    }));
-  };
-
-  const handleAddTimerMinute = () =>
-    setTimerState((prev) => {
-      if (prev.finished) return prev;
-      if (prev.running && prev.endAt) {
-        return {
-          ...prev,
-          endAt: prev.endAt + 60000,
-          durationSec: prev.durationSec + 60
-        };
-      }
-      const remainingSec = prev.remainingSec + 60;
-      return {
-        ...prev,
-        remainingSec,
-        durationSec: Math.max(prev.durationSec, remainingSec)
-      };
-    });
-
-  // Pomodoro settings: changing a length while paused re-arms the current
-  // phase; while running it applies from the next phase on.
-  const handleUpdatePomoSetting = (key, value) => {
-    setTimerState((prev) => {
-      const limits = {
-        focusMin: [1, 180],
-        breakMin: [1, 60],
-        longBreakMin: [1, 90],
-        rounds: [1, 12]
-      };
-      let nextValue = value;
-      if (key !== 'autoStart') {
-        const [min, max] = limits[key] || [1, 999];
-        nextValue = Math.max(min, Math.min(max, Math.round(Number(value))));
-        if (!Number.isFinite(nextValue)) return prev;
-      }
-      const pomoSettings = { ...prev.pomoSettings, [key]: nextValue };
-      const pomoRound = Math.min(prev.pomoRound, pomoSettings.rounds);
-      if (prev.pomoRunning || key === 'autoStart') {
-        return { ...prev, pomoSettings, pomoRound };
-      }
-      const sec = pomoPhaseDurationSec(pomoSettings, prev.pomoPhase);
-      return {
-        ...prev,
-        pomoSettings,
-        pomoRound,
-        pomoDurationSec: sec,
-        pomoRemainingSec: sec,
-        pomoEndAt: null,
-        pomoFinished: false
-      };
-    });
-  };
-
-  const handleStartPausePomodoro = () => {
-    unlockTimerAudio();
-    primeAlarmFile('pomodoro');
-    stopAlarmRinging();
-    const now = Date.now();
-    setTimerNow(now);
-    setTimerState((prev) => {
-      if (prev.pomoRunning && prev.pomoEndAt) {
-        return {
-          ...prev,
-          pomoRunning: false,
-          pomoEndAt: null,
-          pomoRemainingSec: Math.max(
-            0,
-            Math.ceil((prev.pomoEndAt - now) / 1000)
-          )
-        };
-      }
-      const startFrom =
-        prev.pomoFinished || prev.pomoRemainingSec <= 0
-          ? prev.pomoDurationSec
-          : prev.pomoRemainingSec;
-      return {
-        ...prev,
-        pomoRunning: true,
-        pomoFinished: false,
-        pomoRemainingSec: startFrom,
-        pomoEndAt: now + startFrom * 1000
-      };
-    });
-  };
-
-  const handleResetPomodoro = () => {
-    stopAlarmRinging();
-    setTimerState((prev) => {
-      const sec = pomoPhaseDurationSec(prev.pomoSettings, 'focus');
-      return {
-        ...prev,
-        pomoPhase: 'focus',
-        pomoRound: 1,
-        pomoDurationSec: sec,
-        pomoRemainingSec: sec,
-        pomoEndAt: null,
-        pomoRunning: false,
-        pomoFinished: false
-      };
-    });
-  };
-
-  const handleSkipPomoPhase = () => {
-    stopAlarmRinging();
-    const now = Date.now();
-    setTimerNow(now);
-    setTimerState((prev) => {
-      const next = pomoNextPhase(prev, false);
-      const sec = pomoPhaseDurationSec(prev.pomoSettings, next.phase);
-      return {
-        ...prev,
-        pomoPhase: next.phase,
-        pomoRound: next.round,
-        pomoDurationSec: sec,
-        pomoRemainingSec: sec,
-        pomoFinished: false,
-        pomoEndAt: prev.pomoRunning ? now + sec * 1000 : null
-      };
-    });
-  };
-
-
-  const handleUpdateAlarm = (kind, key, value) => {
-    if (key === 'enabled' && !value) stopAlarmRinging();
-    setTimerState((prev) => ({
-      ...prev,
-      alarms: {
-        ...prev.alarms,
-        [kind]: { ...prev.alarms[kind], [key]: value }
-      }
-    }));
-  };
-
-  // Pick a section's alarm sound from the user's own files. The file
-  // itself is stored in IndexedDB under that section's key; only its
-  // name rides in the timer state.
-  const handlePickAlarmFile = async (kind, e) => {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    const setError = (message) =>
-      setAlarmFileErrors((prev) => ({ ...prev, [kind]: message }));
-    const looksAudio =
-      (file.type && file.type.startsWith('audio/')) ||
-      /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|webm)$/i.test(file.name);
-    if (!looksAudio) {
-      setError(
-        t('این فایل صوتی نیست. یک فایل صدا انتخاب کن.', 'That is not an audio file. Pick a sound file.')
-      );
-      return;
-    }
-    if (file.size > 25 * 1024 * 1024) {
-      setError(
-        t('فایل خیلی بزرگ است (حداکثر ۲۵ مگابایت).', 'File is too large (25 MB max).')
-      );
-      return;
-    }
-    try {
-      await saveAlarmSoundFile(kind, file);
-      exportAlarmSoundNative(kind, file, file.name);
-    } catch {
-      setError(
-        t('ذخیره فایل انجام نشد. دوباره تلاش کن.', 'Could not save the file. Try again.')
-      );
-      return;
-    }
-    stopAlarmAudio();
-    if (alarmFileUrls[kind]) URL.revokeObjectURL(alarmFileUrls[kind]);
-    setAlarmFileUrls((prev) => ({
-      ...prev,
-      [kind]: URL.createObjectURL(file)
-    }));
-    setError('');
-    setTimerState((prev) => ({
-      ...prev,
-      alarms: {
-        ...prev.alarms,
-        [kind]: { ...prev.alarms[kind], fileName: file.name }
-      }
-    }));
-  };
-
-  const handleRemoveAlarmFile = async (kind) => {
-    stopAlarmAudio();
-    nativePlugin()?.removeAlarmSound?.({ kind }).catch(() => {});
-    try {
-      await deleteAlarmSoundFile(kind);
-    } catch {
-      /* the name is cleared below either way */
-    }
-    if (alarmFileUrls[kind]) URL.revokeObjectURL(alarmFileUrls[kind]);
-    setAlarmFileUrls((prev) => ({ ...prev, [kind]: '' }));
-    setAlarmFileErrors((prev) => ({ ...prev, [kind]: '' }));
-    setTimerState((prev) => ({
-      ...prev,
-      alarms: {
-        ...prev.alarms,
-        [kind]: { ...prev.alarms[kind], fileName: '' }
-      }
-    }));
-  };
-
-  const handleTestAlarm = (kind) => {
-    if (alarmTesting) {
-      stopAlarmAudio();
-      return;
-    }
-    unlockTimerAudio();
-    const audio = getAlarmAudio(kind);
-    if (audio) {
-      try {
-        audio.loop = false;
-        audio.muted = false;
-        audio.currentTime = 0;
-        audio.onended = () => setAlarmTesting(null);
-        const played = audio.play();
-        setAlarmTesting(kind);
-        if (played && played.catch) {
-          played.catch(() => {
-            setAlarmTesting(null);
-            playFallbackTone();
-          });
-        }
-      } catch {
-        playFallbackTone();
-      }
-    } else {
-      playFallbackTone();
-    }
-    if (timerState.alarms[kind].vibrate) {
-      try {
-        navigator.vibrate?.([200, 100, 200]);
-      } catch {
-        /* ignore */
-      }
-    }
-  };
-  // Whole-page timer: a portal overlay covering the full viewport. The
-  // native fullscreen API is deliberately NOT requested: inside the app
-  // preview frame it lags badly or never opens, while the overlay covers
-  // the whole page instantly on the tap.
-  const handleOpenTimerFullscreen = (mode) => {
-    setTimerNow(Date.now());
-    setTimerFullscreen(mode);
-  };
-
-  const handleCloseTimerFullscreen = () => {
-    setTimerFullscreen(null);
-  };
-
   // ----- Week day-range (calendar button in weekly goals) -----
   const handleSaveWeekTime = (month, week, start, end) => {
     setData((prev) => ({
@@ -9867,10 +8567,10 @@ function SetlifestCore() {
     setTimeout(() => setSettingsSavedMsg(''), 3000);
   };
 
-  // Builds the complete backup: main data (with every photo and voice
-  // note inside it), every other setlifest_* storage entry, and the
-  // IndexedDB alarm sound files. The Google copy excludes the login
-  // password; the downloaded file keeps the previous behaviour.
+  // Builds the complete backup: main data (with every photo inside
+  // it) and every other setlifest_* storage entry. The Google copy
+  // excludes the login password; the downloaded file keeps the
+  // previous behaviour.
   const buildFullBackupPayload = async ({ includePassword = false } = {}) => {
     const current = dataRef.current;
     const { auth, ...rest } = current;
@@ -9879,7 +8579,6 @@ function SetlifestCore() {
       : { ...rest, auth: { username: auth?.username || '' } };
     const storage = collectBackupStorage();
     // Live state wins over a possibly one-render-old storage copy.
-    storage[TIMER_KEY] = JSON.stringify(timerStateRef.current);
     if (aiConfigRef.current) {
       storage[AI_CONFIG_KEY] = JSON.stringify(aiConfigRef.current);
     } else {
@@ -9898,21 +8597,7 @@ function SetlifestCore() {
         )
         .slice(0, 50)
     });
-    const records = await loadAlarmSoundRecords();
-    const alarmMeta = alarmSoundMeta(records);
-    const alarmSounds = {};
-    for (const kind of ALARM_SOUND_KINDS) {
-      const record = records[kind];
-      alarmSounds[kind] = record?.blob
-        ? {
-            name: record.name || '',
-            type: record.blob.type || '',
-            size: record.blob.size || 0,
-            dataUrl: await blobToDataUrl(record.blob)
-          }
-        : null;
-    }
-    const counts = countBackupMedia(payloadData, alarmMeta);
+    const counts = countBackupMedia(payloadData);
     const payload = {
       app: 'Setlifest',
       version: 2,
@@ -9924,13 +8609,13 @@ function SetlifestCore() {
       },
       data: payloadData,
       storage,
-      files: { alarmSounds }
+      files: { alarmSounds: {} }
     };
     return {
       payload,
       counts,
-      fingerprint: backupFingerprint(payloadData, storage, alarmMeta),
-      extraFingerprint: backupExtraFingerprint(storage, alarmMeta)
+      fingerprint: backupFingerprint(payloadData, storage),
+      extraFingerprint: backupExtraFingerprint(storage)
     };
   };
 
@@ -10032,9 +8717,20 @@ function SetlifestCore() {
         restoredLibrary.finance
       ),
       financeSavings: normalizeFinanceSavings(imported?.financeSavings),
+      financeCurrencies: normalizeFinanceCurrencies(
+        imported?.financeCurrencies,
+        normalizeFinanceSavings(imported?.financeSavings)
+      ),
       financeGoals: normalizeFinanceGoals(imported?.financeGoals),
       dollarBalanceAdjustment:
         Number(imported?.dollarBalanceAdjustment) || 0,
+      goalCategoryLabels:
+        imported?.goalCategoryLabels &&
+        typeof imported.goalCategoryLabels === 'object'
+          ? imported.goalCategoryLabels
+          : {},
+      design: normalizeDesign(imported?.design),
+      labelOverrides: normalizeLabelOverrides(imported?.labelOverrides),
       ...roadmapDataFields(restoredRoadmaps)
     };
     setData(restored);
@@ -10048,8 +8744,8 @@ function SetlifestCore() {
   };
 
   // Applies a complete backup (Google copy or backup file): main data
-  // plus every side storage entry and the alarm sound files, so
-  // photos, voice notes and every section's settings come back.
+  // plus every side storage entry, so photos and every section's
+  // settings come back.
   // Older backups without `storage`/`files` restore the main data
   // only, exactly as before.
   const applyFullBackup = async (payload, { preserveAuth = false } = {}) => {
@@ -10089,20 +8785,15 @@ function SetlifestCore() {
         /* a full storage must not fail the whole restore */
       }
     }
-    // A restore is exact: mark the one-time wipe as done so restored
-    // data is never wiped on the next load.
+    // A restore never resurrects removed sections: an old backup's
+    // timer entry is excluded above, and any dead key already on
+    // this device is purged here too.
     try {
-      if (!localStorage.getItem(FULL_WIPE_KEY)) {
-        localStorage.setItem(
-          FULL_WIPE_KEY,
-          JSON.stringify({ version: 3, restoredAt: new Date().toISOString() })
-        );
-      }
+      localStorage.removeItem(TIMER_KEY);
     } catch {
       /* ignore */
     }
     // Refresh the live states that read from side storage.
-    setTimerState(loadTimerState());
     const restoredAiConfig = loadAiConfig();
     setAiConfig(restoredAiConfig);
     setAiDraft(restoredAiConfig || defaultAiDraft());
@@ -10113,45 +8804,6 @@ function SetlifestCore() {
       restoredChats.chats.find((c) => c.id === restoredChats.activeId)
         ?.messages || []
     );
-    const alarmSounds = payload?.files?.alarmSounds;
-    if (alarmSounds && typeof alarmSounds === 'object') {
-      const urls = { normal: '', pomodoro: '' };
-      const names = { normal: '', pomodoro: '' };
-      for (const kind of ALARM_SOUND_KINDS) {
-        const record = alarmSounds[kind];
-        try {
-          if (
-            record &&
-            typeof record.dataUrl === 'string' &&
-            record.dataUrl.startsWith('data:') &&
-            record.dataUrl.length < 60_000_000
-          ) {
-            const blob = await dataUrlToBlob(record.dataUrl);
-            const name =
-              typeof record.name === 'string' ? record.name.slice(0, 200) : '';
-            await saveAlarmSoundRecord(kind, { blob, name });
-            urls[kind] = URL.createObjectURL(blob);
-            names[kind] = name;
-          } else {
-            await deleteAlarmSoundFile(kind);
-          }
-        } catch {
-          /* keep restoring the rest */
-        }
-      }
-      await deleteAlarmSoundFile().catch(() => {});
-      for (const kind of ALARM_SOUND_KINDS) {
-        if (alarmFileUrls[kind]) URL.revokeObjectURL(alarmFileUrls[kind]);
-      }
-      setAlarmFileUrls(urls);
-      setTimerState((prev) => ({
-        ...prev,
-        alarms: {
-          normal: { ...prev.alarms.normal, fileName: names.normal },
-          pomodoro: { ...prev.alarms.pomodoro, fileName: names.pomodoro },
-        }
-      }));
-    }
     return true;
   };
 
@@ -11023,7 +9675,7 @@ function SetlifestCore() {
   // restore itself never triggers a re-upload (no ping-pong between
   // the app and the website), and the local-change stamp is set to
   // the backup's own time for last-write-wins.
-  const pullGoogleBackup = async (file) => {
+  const pullGoogleBackup = async (file, { auto = false } = {}) => {
     const sync = googleSyncRef.current;
     const session = loadGoogleSession() || googleSessionRef.current;
     if (!session?.accessToken) throw new Error('not-connected');
@@ -11035,6 +9687,20 @@ function SetlifestCore() {
         `https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`
       );
       const parsed = await res.json();
+      // Automatic pulls never let an empty Drive backup overwrite a
+      // device that holds real data (the manual restore button is
+      // explicit and skips this guard). The local copy goes up
+      // instead, healing the empty remote.
+      if (
+        auto &&
+        appDataLooksEmpty(parsed?.data ? parsed.data : parsed) &&
+        !appDataLooksEmpty(dataRef.current)
+      ) {
+        sync.blocked = false;
+        sync.checkedFor = session.email;
+        await uploadGoogleBackup({ force: true });
+        return { counts: { photos: 0, voices: 0 }, skippedEmptyRemote: true };
+      }
       const ok = await applyFullBackup(parsed, { preserveAuth: true });
       if (!ok) throw new Error('invalid-data');
       // Let the restored state render into the live refs, then
@@ -11071,9 +9737,10 @@ function SetlifestCore() {
   // Two-way automatic sync, run on connect, on open with a live
   // session, and when the app/website returns to the foreground:
   //   * no Drive backup yet        -> push this device's data up;
-  //   * first sync on this surface -> pull the existing backup in,
-  //     so a fresh app install immediately matches the website
-  //     (and the other way round) instead of overwriting it;
+  //   * first sync on this surface -> pull the existing backup in
+  //     only when this device is empty (a fresh install matching
+  //     the website); a device already holding data pushes instead,
+  //     so an unknown-age backup never overwrites local data;
   //   * Drive unchanged since sync -> push local changes, if any;
   //   * Drive changed, local same  -> pull the newer backup in;
   //   * both changed               -> last-write-wins by time, so
@@ -11105,81 +9772,46 @@ function SetlifestCore() {
         : 0;
       const syncedFingerprint = account?.lastBackupFingerprint || '';
       const firstSyncOnThisSurface = !knownTime && !syncedFingerprint;
-      if (firstSyncOnThisSurface) {
-        await pullGoogleBackup(existing);
-        setGoogleMsg(
-          t(
-            'اطلاعات حساب گوگل شما دریافت شد؛ برنامه و سایت حالا یکی هستند و تغییرات از این به بعد خودکار بین آن‌ها منتقل می‌شود.',
-            "Your Google account's data was pulled in; the app and the website are now one, and changes move between them automatically from here on."
-          )
-        );
-        return;
-      }
       const built = await buildFullBackupPayload();
-      // A fresh or wiped device (account known, but no real data
-      // here) must pull the Drive backup in, never push its empty
-      // state over it — connecting anywhere brings all the data up.
-      // The fingerprint check spares the case where the empty state
-      // is exactly what last synced (deleted on purpose, already up).
-      const localData = built.payload?.data || {};
-      const localLibrary = localData.library || {};
-      const listEmpty = (list) => !Array.isArray(list) || list.length === 0;
       const localLooksEmpty =
-        !localData.profile?.avatar &&
-        listEmpty(localData.goals) &&
-        listEmpty(localData.tasks) &&
-        listEmpty(localData.goodHabits) &&
-        listEmpty(localData.badHabits) &&
-                listEmpty(localData.financeSavings) &&
-        listEmpty(localData.financeGoals) &&
-        listEmpty(localLibrary.books) &&
-        listEmpty(localLibrary.courses) &&
-        listEmpty(localLibrary.challenges) &&
-        built.counts.photos === 0 &&
-        built.counts.voices === 0;
-      if (localLooksEmpty && built.fingerprint !== syncedFingerprint) {
-        await pullGoogleBackup(existing);
-        setGoogleMsg(
-          t(
-            'اطلاعات حساب گوگل شما دریافت شد؛ همه اطلاعات، عکس‌ها و ویس‌ها برگشتند و از این به بعد خودکار همگام می‌مانند.',
-            "Your Google account's data was pulled in; all data, photos and voice notes are back and stay in sync automatically from here on."
-          )
-        );
-        return;
-      }
+        appDataLooksEmpty(built.payload?.data) &&
+        built.counts.photos === 0;
       const localUnchanged =
         Boolean(syncedFingerprint) &&
         built.fingerprint === syncedFingerprint;
       const driveUnchanged = knownTime > 0 && driveTime <= knownTime + 2000;
-      if (driveUnchanged) {
-        sync.blocked = false;
-        sync.extraFingerprint = built.extraFingerprint;
-        if (localUnchanged) {
-          sync.fingerprint = built.fingerprint;
-          sync.dirty = false;
-          setGoogleAutoStatus('saved');
-          patchGoogleAccount(session.email, {
-            lastSyncAt: new Date().toISOString()
-          });
-        } else {
-          await uploadGoogleBackup({ force: true });
-        }
-        return;
-      }
-      // The Drive backup changed since this device last synced
-      // (the other surface saved meanwhile).
-      if (localUnchanged || loadLocalChangedAt() <= driveTime) {
-        await pullGoogleBackup(existing);
+      // One decision rule for every case (storageMirror.ts): local
+      // data is only ever replaced automatically when this device
+      // is empty, provably unchanged, or provably older than the
+      // Drive backup. Unknown age always keeps the local copy.
+      const decision = googleSyncDecision({
+        firstSyncOnThisSurface,
+        localLooksEmpty,
+        localUnchanged,
+        driveUnchanged,
+        localChangedAt: loadLocalChangedAt(),
+        driveTime
+      });
+      if (decision === 'pull') {
+        await pullGoogleBackup(existing, { auto: true });
         setGoogleMsg(
           t(
-            'آخرین تغییرات از گوگل دریافت شد؛ برنامه و سایت همگام هستند.',
-            'The latest changes were pulled in from Google; the app and the website are in sync.'
+            'اطلاعات حساب گوگل شما دریافت شد؛ برنامه و سایت همگام هستند و تغییرات از این به بعد خودکار بین آن‌ها منتقل می‌شود.',
+            'Your Google account data was pulled in; the app and the website are in sync and changes move between them automatically.'
           )
         );
-      } else {
-        // This device changed after the Drive backup was written:
-        // the newer local change wins and goes up.
+      } else if (decision === 'saved') {
         sync.blocked = false;
+        sync.extraFingerprint = built.extraFingerprint;
+        sync.fingerprint = built.fingerprint;
+        sync.dirty = false;
+        setGoogleAutoStatus('saved');
+        patchGoogleAccount(session.email, {
+          lastSyncAt: new Date().toISOString()
+        });
+      } else {
+        sync.blocked = false;
+        sync.extraFingerprint = built.extraFingerprint;
         await uploadGoogleBackup({ force: true });
       }
     } catch (err) {
@@ -11369,12 +10001,12 @@ function SetlifestCore() {
       return;
     }
     stampLocalChanged();
-  }, [data, timerState, aiConfig, aiMessages, aiChats, activeAiChatId]);
+  }, [data, aiConfig, aiMessages, aiChats, activeAiChatId]);
 
   useEffect(() => {
     if (googleSession?.email) scheduleGoogleAutoSync(4000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, timerState, aiConfig, aiMessages, aiChats, activeAiChatId, googleSession?.email]);
+  }, [data, aiConfig, aiMessages, aiChats, activeAiChatId, googleSession?.email]);
 
   useEffect(() => {
     if (!googleSession?.email) return undefined;
@@ -11393,11 +10025,7 @@ function SetlifestCore() {
         return;
       }
       try {
-        const records = await loadAlarmSoundRecords();
-        const extra = backupExtraFingerprint(
-          collectBackupStorage(),
-          alarmSoundMeta(records)
-        );
+        const extra = backupExtraFingerprint(collectBackupStorage());
         if (sync.extraFingerprint && extra !== sync.extraFingerprint) {
           stampLocalChanged();
           scheduleGoogleAutoSync(1500);
@@ -11423,11 +10051,7 @@ function SetlifestCore() {
     let baseline = '';
     const intervalId = window.setInterval(async () => {
       try {
-        const records = await loadAlarmSoundRecords();
-        const extra = backupExtraFingerprint(
-          collectBackupStorage(),
-          alarmSoundMeta(records)
-        );
+        const extra = backupExtraFingerprint(collectBackupStorage());
         if (!baseline) {
           baseline = extra;
         } else if (extra !== baseline) {
@@ -11886,12 +10510,10 @@ function SetlifestCore() {
   // Full snapshot for the model (full access, 2026-12-11): every
   // section and every data set — habits (with recent logs), goals,
   // tasks, calendar notes, library, dollar finance + categories,
-  // پس‌انداز savings, هدف مالی goals, roadmaps, trade journal plus its
-  // accounts/setups/checklists/symbols/withdrawals/challenge settings,
-  // trade-time sessions, news filters, زمان timer/pomodoro/wake alarms,
-  // calculator history/memory and the selected tasks week. Only the
-  // login password and raw photo/voice bytes are left out (media is
-  // reported as hasImage/hasVoice flags so ids stay usable).
+  // پس‌انداز savings + saved currencies, هدف مالی goals, roadmaps
+  // and the selected tasks week. Only the login password and raw
+  // photo bytes are left out (media is reported as hasImage flags
+  // so ids stay usable).
   const readAiSideStorage = (key, fallback) => {
     try {
       const parsed = JSON.parse(localStorage.getItem(key) || 'null');
@@ -11923,7 +10545,6 @@ function SetlifestCore() {
         recentLogs
       };
     };
-    const timer = timerStateRef.current || {};
     const snapshot = {
       language: d.language,
       today: todayKey,
@@ -11993,27 +10614,13 @@ function SetlifestCore() {
         // Derived only: ticked subtasks / done nodes; 0 if none.
         progress: roadmapWorkspaceProgress(rest.workspace?.nodes)
       })),
-      time: {
-        mode: timer.mode,
-        normalTimer: {
-          durationSec: timer.durationSec,
-          remainingSec: timerRemainingSec,
-          running: Boolean(timer.running),
-          finished: Boolean(timer.finished)
-        },
-        pomodoro: {
-          settings: timer.pomoSettings,
-          phase: timer.pomoPhase,
-          round: timer.pomoRound,
-          completedRounds: timer.pomoCompleted,
-          remainingSec: pomoRemainingSec,
-          running: Boolean(timer.pomoRunning),
-          finished: Boolean(timer.pomoFinished),
-          historySessions: (timer.pomoHistory || []).length,
-          recentHistory: (timer.pomoHistory || []).slice(-30)
-        },
-        rings: timer.alarms || {}
-      }
+      financeCurrencies: normalizeFinanceCurrencies(
+        d.financeCurrencies,
+        d.financeSavings
+      ).map(({ logo, ...rest }) => ({
+        ...rest,
+        hasLogo: Boolean(logo)
+      }))
     };
     const text = JSON.stringify(snapshot);
     return text.length > 60000 ? `${text.slice(0, 60000)}…(truncated)` : text;
@@ -12033,7 +10640,7 @@ function SetlifestCore() {
       : !isEn;
     const langName = replyPersian ? 'Persian (فارسی)' : 'English';
     const lines = [
-      `You are the AI assistant inside the user's personal app "Setlifest". You have FULL ACCESS to every section and all of the site's data: habits (good/bad, with logs), goals and tasks (general/monthly/weekly/daily blocks), a Jalali calendar with day notes, زمان (normal timer and pomodoro), a node-based roadmap workspace (boxes with milestone/task/habit/resource nodes), a library (courses with chapters/parts, books, movies, series, shopping, best moments, challenges, trips, and finance: دلاری dollar income/expense with categories, پس‌انداز savings in تومان, هدف مالی financial goals). The user can also send you photos and files in this chat; read them and act on them (e.g. record the expense/task shown in a photo) when asked.`,
+      `You are the AI assistant inside the user's personal app "Setlifest". You have FULL ACCESS to every section and all of the site's data: habits (good/bad, with logs), goals and tasks (general/monthly/weekly/daily blocks), a Jalali calendar with day notes (the calendar lives on Home), a node-based roadmap workspace (boxes with milestone/task/habit/resource nodes), a library (courses with chapters/parts, books, movies, series, shopping, best moments, challenges, trips, and finance: دلاری dollar income/expense with categories, پس‌انداز savings in تومان, هدف مالی financial goals). The user can also send you photos and files in this chat; read them and act on them (e.g. record the expense/task shown in a photo) when asked.`,
       context
         ? `The user opened you from the "${context.en}" section of the app (${context.fa}), but you are NOT limited to it: whatever change the user asks for, in any section of the app, apply it there in the same reply. The opened section is only a hint when the request names no section (opened from the calendar, "add a meeting tomorrow" means a calendar note; opened from finance, a money amount means a dollar income/expense row; opened from trips, it means a trip bullet).${context.detail ? ` ${context.detail}` : ''}`
         : `You are not limited to any section: whatever change the user asks for, in any section of the app, apply it there in the same reply.`,
@@ -12075,22 +10682,19 @@ function SetlifestCore() {
       `- {"op":"set_course_parts","courseId":"...","done":true|false} (tick/untick ALL parts of one course at once; omit courseId to apply to every course; ALWAYS prefer this over many set_course_part operations)`,
       `- {"op":"clear_course_descriptions"} (delete the description of every course; add "courseId":"..." for just one course)`,
       `- {"op":"set_challenge_day","challengeId":"...","dayIndex":0,"done":true|false} (tick/untick one day of a challenge daily checklist; dayIndex is 0-based)`,
-      `- {"op":"set_timer","durationMin":25,"action":"set|start|pause|reset"} (زمان normal timer; durationMin/durationSec optional)`,
-      `- {"op":"set_pomodoro","focusMin":25,"breakMin":5,"longBreakMin":15,"rounds":4,"autoStart":true,"action":"start|pause|reset|skip"} (pomodoro settings and/or control; every field optional)`,
-      `- {"op":"set_ring","kind":"normal|pomodoro","enabled":true|false,"vibrate":true|false} (ring/vibration per زمان section)`,
       `- {"op":"set_challenge_settings","accountId":"...","initialBalance":1000,"target":10,"maxDrawdown":10,"dailyDrawdown":5,"dailyMode":"daily|initial"} (prop challenge settings per account; target/drawdowns are percents, null removes that limit)`,
       `- {"op":"add_course_chapter","courseId":"...","title":"...","parts":["..."]} / {"op":"update_course_chapter","courseId":"...","chapterId":"...","title":"..."} / {"op":"delete_course_chapter","courseId":"...","chapterId":"..."} / {"op":"add_course_part","courseId":"...","chapterId":"...","title":"..."} / {"op":"update_course_part","courseId":"...","partId":"...","newTitle":"...","done":true|false,"watchedDate":"YYYY-MM-DD"} / {"op":"delete_course_part","courseId":"...","partId":"..."} / {"op":"add_course_link","courseId":"...","url":"..."} / {"op":"delete_course_link","courseId":"...","linkId":"..."} (course chapters/parts/links; courseTitle/chapterTitle/partTitle also accepted)`,
       `- {"op":"reorder_items","list":"courses|books|movies|series|shopping|moments|challenges|trips|finance|tasks|goals|goodHabits|badHabits|roadmaps|roadmapNodes|subItems","id":"...","toIndex":0} (move an item in any ordered list; or "direction":"up|down|first|last"; roadmapNodes also takes roadmapId, subItems also takes goalId)`,
       `- {"op":"set_dollar_balance","balance":1250} (set the shown دلاری balance) / {"op":"update_withdrawal","id":"...","amount":250,"date":"YYYY-MM-DD","note":"..."} / {"op":"set_challenge_days","challengeId":"...","doneCount":10} (or "dayChecks":[true,false,...] or "done":true for all days)`,
       `- {"op":"switch_period","id":"..."} / {"op":"rename_period","id":"...","newLabel":"..."} (year periods; ids/labels from periods in the app data) / {"op":"remove_avatar"} (remove profile photo)`,
-      `- {"op":"navigate","section":"home|habits|good-habits|bad-habits|roadmap|time|pomodoro|calendar|tasks|goals|library|courses|challenges|books|movies|shopping|moments|trips|finance|settings"} (open that section for the user, e.g. after applying a change there)`,
+      `- {"op":"navigate","section":"home|habits|good-habits|bad-habits|roadmap|calendar|tasks|goals|library|courses|challenges|books|movies|shopping|moments|trips|finance|settings"} (open that section for the user, e.g. after applying a change there)`,
       `- {"op":"set_design","preset":"midnight|violet|emerald|rose|amber|teal|graphite|ocean","accent":"#7C3AED","background":"#0A0614","surface":"#1B1430","radius":16,"fontScale":1.1} (change the app's internal design/theme instantly: theme preset and/or colours as #RRGGBB hex or a colour name, corner radius 0-36, font scale 0.8-1.4; every field optional, combine freely. Example: user says «رنگ برنامه رو بنفش کن» -> {"op":"set_design","preset":"violet"}; «گوشه‌ها رو گردتر و فونت رو بزرگ‌تر کن» -> {"op":"set_design","radius":28,"fontScale":1.15})`,
-      `- {"op":"set_section_accent","section":"habits|roadmap|library|courses|finance|goals|calendar|timer","color":"#F59E0B"} (accent colour for one section)`,
+      `- {"op":"set_section_accent","section":"habits|roadmap|library|courses|finance|goals|calendar","color":"#F59E0B"} (accent colour for one section)`,
       `- {"op":"reset_design"} (back to the default midnight-blue design)`,
-      `- {"op":"rename_label","section":"home|tools|goalsTasks|library|financeGroup|challengeGroup|habits|goodHabits|badHabits|roadmap|timer|calendar|goals|tasks|courses|challenges|books|moviesSeries|shopping|moments|trips|finance|settings|ai","title":"..."} (rename ANY section/tab/box title in the app; current titles are in sectionLabels in the app data.)`,
+      `- {"op":"rename_label","section":"home|goalsTasks|library|financeGroup|challengeGroup|habits|goodHabits|badHabits|roadmap|calendar|goals|tasks|courses|challenges|books|moviesSeries|shopping|moments|trips|finance|settings|ai","title":"..."} (rename ANY section/tab/box title in the app; current titles are in sectionLabels in the app data.)`,
       `- {"op":"reset_labels"} (restore all section titles to defaults)`,
-      `- {"op":"patch_data","path":"library.books.0.title","value":"..."} / {"op":"patch_data","patches":[{"path":"...","value":...}]} / {"op":"append_data","path":"tasks","item":{...}} / {"op":"delete_data","path":"library.moments","id":"..."} / {"op":"clear_list","list":"tasks|goals|goodHabits|badHabits|calendarNotes|courses|books|movies|series|shopping|moments|challenges|trips|finance"} (GENERIC FULL ACCESS: every user-visible field in the app data is reachable by dotted path — language, profile, goodHabits, badHabits, goals, tasks, periods, weekTimes, library.*, calendarNotes, financeCategories, financeSavings, financeGoals, dollarBalanceAdjustment, goalCategoryLabels, design, labelOverrides, roadmaps. Prefer the specific operations above; use patch_data for anything they do not cover. There is NO app surface you cannot reach this way — never say a field/section is inaccessible.)`,
-      `You CAN do EVERYTHING the user can do inside this app: every section's data, topics and titles, the internal design, roadmap layout (text alignment and placement inside boxes, node position/size/font, connections, auto-layout), habit logs for any day, course chapters/parts, ordering of any list, finance balances, timer/pomodoro, language and year periods. NEVER refuse an in-app capability and NEVER claim something is fixed in the code or beyond your access — find the operation above that does it and emit it in the same reply. The only things outside your reach are rewriting the app's compiled program code itself, the login password/account credentials, and connecting external accounts (Google sign-in) — for those alone, say so briefly and offer the closest in-app change instead.`
+      `- {"op":"patch_data","path":"library.books.0.title","value":"..."} / {"op":"patch_data","patches":[{"path":"...","value":...}]} / {"op":"append_data","path":"tasks","item":{...}} / {"op":"delete_data","path":"library.moments","id":"..."} / {"op":"clear_list","list":"tasks|goals|goodHabits|badHabits|calendarNotes|courses|books|movies|series|shopping|moments|challenges|trips|finance"} (GENERIC FULL ACCESS: every user-visible field in the app data is reachable by dotted path — language, profile, goodHabits, badHabits, goals, tasks, periods, weekTimes, library.*, calendarNotes, financeCategories, financeSavings, financeCurrencies, financeGoals, dollarBalanceAdjustment, goalCategoryLabels, design, labelOverrides, roadmaps. Prefer the specific operations above; use patch_data for anything they do not cover. There is NO app surface you cannot reach this way — never say a field/section is inaccessible.)`,
+      `You CAN do EVERYTHING the user can do inside this app: every section's data, topics and titles, the internal design, roadmap layout (text alignment and placement inside boxes, node position/size/font, connections, auto-layout), habit logs for any day, course chapters/parts, ordering of any list, finance balances, language and year periods. NEVER refuse an in-app capability and NEVER claim something is fixed in the code or beyond your access — find the operation above that does it and emit it in the same reply. The only things outside your reach are rewriting the app's compiled program code itself, the login password/account credentials, and connecting external accounts (Google sign-in) — for those alone, say so briefly and offer the closest in-app change instead.`
     ];
     lines.push(`Current app data — every section (JSON):`, buildAiSnapshot(dataRef.current));
     return lines.join('\n');
@@ -12133,28 +10737,18 @@ function SetlifestCore() {
       labelOverrides: normalizeLabelOverrides(prev.labelOverrides),
       calendarNotes: normalizeCalendarNotes(prev.calendarNotes),
       financeSavings: normalizeFinanceSavings(prev.financeSavings),
+      financeCurrencies: normalizeFinanceCurrencies(
+        prev.financeCurrencies,
+        prev.financeSavings
+      ),
       financeGoals: normalizeFinanceGoals(prev.financeGoals),
       financeCategories: normalizeFinanceCategories(
         prev.financeCategories,
         normalizeLibrary(prev.library).finance
       )
     };
-    // Side effects beyond the main data: زمان timer state, journal
-    // settings in their own storage key, and an optional navigation.
-    let nextTimer = null;
-    const ensureTimer = () => {
-      if (!nextTimer) {
-        nextTimer = {
-          ...timerStateRef.current,
-          pomoSettings: { ...timerStateRef.current.pomoSettings },
-          alarms: {
-            normal: { ...timerStateRef.current.alarms.normal },
-            pomodoro: { ...timerStateRef.current.alarms.pomodoro },
-          }
-        };
-      }
-      return nextTimer;
-    };
+    // Side effects beyond the main data: journal settings in
+    // their own storage key, and an optional navigation.
     const JOURNAL_SETTINGS_KEY = 'setlifest_trade_journal_settings_v2';
     let journalSettings = null;
     const ensureJournalSettings = () => {
@@ -13900,142 +12494,6 @@ function SetlifestCore() {
               );
               break;
             }
-            case 'set_timer': {
-              const timer = ensureTimer();
-              const durationSec =
-                numOrNull(rawOp.durationSec) ??
-                (numOrNull(rawOp.durationMin) !== null
-                  ? numOrNull(rawOp.durationMin) * 60
-                  : null);
-              if (durationSec !== null && durationSec > 0) {
-                timer.durationSec = Math.min(24 * 3600, Math.round(durationSec));
-                timer.remainingSec = timer.durationSec;
-                timer.endAt = null;
-                timer.running = false;
-                timer.finished = false;
-              }
-              const now = Date.now();
-              if (rawOp.action === 'start') {
-                const startFrom =
-                  timer.finished || timer.remainingSec <= 0
-                    ? timer.durationSec
-                    : timer.remainingSec;
-                timer.mode = 'normal';
-                timer.running = true;
-                timer.finished = false;
-                timer.remainingSec = startFrom;
-                timer.endAt = now + startFrom * 1000;
-              } else if (rawOp.action === 'pause' && timer.running && timer.endAt) {
-                timer.remainingSec = Math.max(
-                  0,
-                  Math.ceil((timer.endAt - now) / 1000)
-                );
-                timer.running = false;
-                timer.endAt = null;
-              } else if (rawOp.action === 'reset') {
-                timer.running = false;
-                timer.endAt = null;
-                timer.finished = false;
-                timer.remainingSec = timer.durationSec;
-              }
-              applied.push(t('تنظیم تایمر عادی', 'Set the normal timer'));
-              break;
-            }
-            case 'set_pomodoro': {
-              const timer = ensureTimer();
-              const limits = {
-                focusMin: [1, 180],
-                breakMin: [1, 60],
-                longBreakMin: [1, 90],
-                rounds: [1, 12]
-              };
-              let settingsChanged = false;
-              for (const key of Object.keys(limits)) {
-                const value = numOrNull(rawOp[key]);
-                if (value !== null) {
-                  const [min, max] = limits[key];
-                  timer.pomoSettings[key] = Math.max(
-                    min,
-                    Math.min(max, Math.round(value))
-                  );
-                  settingsChanged = true;
-                }
-              }
-              if (typeof rawOp.autoStart === 'boolean') {
-                timer.pomoSettings.autoStart = rawOp.autoStart;
-                settingsChanged = true;
-              }
-              timer.pomoRound = Math.min(
-                timer.pomoRound,
-                timer.pomoSettings.rounds
-              );
-              if (settingsChanged && !timer.pomoRunning) {
-                const sec = pomoPhaseDurationSec(
-                  timer.pomoSettings,
-                  timer.pomoPhase
-                );
-                timer.pomoDurationSec = sec;
-                timer.pomoRemainingSec = sec;
-                timer.pomoEndAt = null;
-                timer.pomoFinished = false;
-              }
-              const now = Date.now();
-              if (rawOp.action === 'start') {
-                const startFrom =
-                  timer.pomoFinished || timer.pomoRemainingSec <= 0
-                    ? timer.pomoDurationSec
-                    : timer.pomoRemainingSec;
-                timer.mode = 'pomodoro';
-                timer.pomoRunning = true;
-                timer.pomoFinished = false;
-                timer.pomoRemainingSec = startFrom;
-                timer.pomoEndAt = now + startFrom * 1000;
-              } else if (
-                rawOp.action === 'pause' &&
-                timer.pomoRunning &&
-                timer.pomoEndAt
-              ) {
-                timer.pomoRemainingSec = Math.max(
-                  0,
-                  Math.ceil((timer.pomoEndAt - now) / 1000)
-                );
-                timer.pomoRunning = false;
-                timer.pomoEndAt = null;
-              } else if (rawOp.action === 'reset') {
-                const sec = pomoPhaseDurationSec(timer.pomoSettings, 'focus');
-                timer.pomoPhase = 'focus';
-                timer.pomoRound = 1;
-                timer.pomoDurationSec = sec;
-                timer.pomoRemainingSec = sec;
-                timer.pomoEndAt = null;
-                timer.pomoRunning = false;
-                timer.pomoFinished = false;
-              } else if (rawOp.action === 'skip') {
-                const nextPhase = pomoNextPhase(timer, false);
-                const sec = pomoPhaseDurationSec(
-                  timer.pomoSettings,
-                  nextPhase.phase
-                );
-                timer.pomoPhase = nextPhase.phase;
-                timer.pomoRound = nextPhase.round;
-                timer.pomoDurationSec = sec;
-                timer.pomoRemainingSec = sec;
-                timer.pomoFinished = false;
-                timer.pomoEndAt = timer.pomoRunning ? now + sec * 1000 : null;
-              }
-              applied.push(t('تنظیم پومودورو', 'Set the pomodoro'));
-              break;
-            }
-            case 'set_ring': {
-              if (!ALARM_SOUND_KINDS.includes(rawOp.kind)) return;
-              const timer = ensureTimer();
-              if (typeof rawOp.enabled === 'boolean')
-                timer.alarms[rawOp.kind].enabled = rawOp.enabled;
-              if (typeof rawOp.vibrate === 'boolean')
-                timer.alarms[rawOp.kind].vibrate = rawOp.vibrate;
-              applied.push(t('تنظیم زنگ و لرزش', 'Set ring/vibration'));
-              break;
-            }
             case 'add_course_chapter':
             case 'update_course_chapter':
             case 'delete_course_chapter':
@@ -14420,7 +12878,7 @@ function SetlifestCore() {
     if (journalSettings) {
       storageWrites[JOURNAL_SETTINGS_KEY] = JSON.stringify(journalSettings);
     }
-    return { next, applied, failedOps, nextTimer, storageWrites, navigateSection };
+    return { next, applied, failedOps, storageWrites, navigateSection };
   };
 
   // Which section the floating AI button was opened from. The chat sheet
@@ -14806,21 +13264,16 @@ function SetlifestCore() {
       if (result) {
         applied = result.applied;
         if (applied.length > 0) {
-          // Undo covers the main data, the timer and side storage.
+          // Undo covers the main data and side storage.
           const storageBefore = {};
           for (const key of Object.keys(result.storageWrites || {})) {
             storageBefore[key] = localStorage.getItem(key);
           }
           setAiUndo({
             snapshot: dataRef.current,
-            timer: timerStateRef.current,
             storage: storageBefore
           });
           setData(result.next);
-          if (result.nextTimer) {
-            setTimerNow(Date.now());
-            setTimerState(result.nextTimer);
-          }
           for (const [key, value] of Object.entries(
             result.storageWrites || {}
           )) {
@@ -14886,7 +13339,6 @@ function SetlifestCore() {
   const handleUndoAiChanges = () => {
     if (!aiUndo) return;
     setData(aiUndo.snapshot);
-    if (aiUndo.timer) setTimerState(aiUndo.timer);
     for (const [key, value] of Object.entries(aiUndo.storage || {})) {
       try {
         if (value === null) localStorage.removeItem(key);
@@ -18531,1598 +16983,6 @@ function SetlifestCore() {
 
   // ---------------- LIBRARY SECTION ----------------
 
-  // ---------------- TIMER (HOME): normal + pomodoro ----------------
-  const renderTimerView = () => {
-    const isPomo = timerState.mode === 'pomodoro';
-    const phase = timerState.pomoPhase;
-    const phaseLabel =
-      phase === 'break'
-        ? t('استراحت کوتاه', 'Short break')
-        : phase === 'longBreak'
-        ? t('استراحت بلند', 'Long break')
-        : t('تمرکز', 'Focus');
-    const clamp01 = (v) => Math.max(0, Math.min(1, v));
-    const normalFraction = timerState.finished
-      ? 1
-      : clamp01(
-          timerState.durationSec > 0
-            ? timerRemainingSec / timerState.durationSec
-            : 0
-        );
-    const pomoFraction = clamp01(
-      timerState.pomoDurationSec > 0
-        ? pomoRemainingSec / timerState.pomoDurationSec
-        : 0
-    );
-    const normalUrgent =
-      timerState.running && timerRemainingSec <= 10 && timerRemainingSec > 0;
-    const normalAccent = timerState.finished
-      ? '#22C55E'
-      : normalUrgent
-      ? '#EF4444'
-      : timerState.running && timerRemainingSec <= 30
-      ? '#F59E0B'
-      : '#3B82F6';
-    const pomoAccent =
-      phase === 'break'
-        ? '#2DD4BF'
-        : phase === 'longBreak'
-        ? '#22C55E'
-        : '#3B82F6';
-    const endClock = (endAt) =>
-      new Date(endAt).toLocaleTimeString(isEn ? 'en-GB' : 'fa-IR', {
-        hour: '2-digit',
-        minute: '2-digit'
-      });
-    const normalStatus = timerState.finished
-      ? t('تمام شد!', 'Time is up!')
-      : timerState.running
-      ? t('در حال اجرا', 'Running')
-      : timerRemainingSec < timerState.durationSec
-      ? t('متوقف شده', 'Paused')
-      : t('آماده شروع', 'Ready');
-    const normalSub =
-      timerState.running && timerState.endAt
-        ? t(
-            `پایان ساعت ${endClock(timerState.endAt)}`,
-            `Ends at ${endClock(timerState.endAt)}`
-          )
-        : t(
-            `از ${formatTimerClock(timerState.durationSec)}`,
-            `of ${formatTimerClock(timerState.durationSec)}`
-          );
-    const pomoStatus = timerState.pomoFinished
-      ? t('مرحله قبل تمام شد', 'Previous phase done')
-      : timerState.pomoRunning
-      ? t('در حال اجرا', 'Running')
-      : pomoRemainingSec < timerState.pomoDurationSec
-      ? t('متوقف شده', 'Paused')
-      : t('آماده شروع', 'Ready');
-    const pomoSub = t(
-      `دور ${faNum(timerState.pomoRound)} از ${faNum(
-        timerState.pomoSettings.rounds
-      )}${
-        timerState.pomoRunning && timerState.pomoEndAt
-          ? ` • پایان ساعت ${endClock(timerState.pomoEndAt)}`
-          : ''
-      }`,
-      `Round ${timerState.pomoRound} of ${timerState.pomoSettings.rounds}${
-        timerState.pomoRunning && timerState.pomoEndAt
-          ? ` • ends at ${endClock(timerState.pomoEndAt)}`
-          : ''
-      }`
-    );
-
-    // The circular clock, kept calm and minimal: one thin arc on a faint
-    // track, twelve quiet hour ticks, a small dot at the arc's head, and
-    // the time itself in the middle. The only motion is the arc easing
-    // forward as the seconds pass.
-    const renderTimerRing = ({
-      fraction,
-      clockSec,
-      statusText,
-      subText,
-      accent,
-      finished,
-      urgent,
-      sizeClass,
-      clockClass
-    }) => {
-      const ringR = 90;
-      const ringC = 2 * Math.PI * ringR;
-      const headAngle = ((-90 + (1 - fraction) * 360) * Math.PI) / 180;
-      const headX = 100 + ringR * Math.cos(headAngle);
-      const headY = 100 + ringR * Math.sin(headAngle);
-      const ticks = Array.from({ length: 12 }, (_, i) => {
-        const a = ((i * 30 - 90) * Math.PI) / 180;
-        return (
-          <line
-            key={i}
-            x1={100 + 70 * Math.cos(a)}
-            y1={100 + 70 * Math.sin(a)}
-            x2={100 + 76 * Math.cos(a)}
-            y2={100 + 76 * Math.sin(a)}
-            stroke="rgba(255,255,255,0.16)"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        );
-      });
-      return (
-        <div
-          className={`relative mx-auto setlifest-timer-in ${sizeClass}`}
-          role="timer"
-          aria-label={`${statusText} ${formatTimerClock(clockSec)}`}
-        >
-          <svg viewBox="0 0 200 200" className="block w-full h-full">
-            <circle
-              cx="100"
-              cy="100"
-              r="82"
-              fill="#0A0D13"
-              stroke="rgba(255,255,255,0.06)"
-              strokeWidth="1"
-            />
-            {ticks}
-            <circle
-              cx="100"
-              cy="100"
-              r={ringR}
-              fill="none"
-              stroke="rgba(255,255,255,0.07)"
-              strokeWidth="7"
-            />
-            {/* The filled arc starts exactly at the head dot
-                (angle -90 + (1-fraction)*360, moving clockwise down
-                the right side) and runs clockwise back to the top,
-                so the ring drains from the right side downward in
-                step with the dot. A negative dashoffset shifts the
-                dash start forward along the path to the dot. */}
-            <circle
-              cx="100"
-              cy="100"
-              r={ringR}
-              fill="none"
-              stroke={accent}
-              strokeWidth="7"
-              strokeLinecap="round"
-              strokeDasharray={ringC}
-              strokeDashoffset={-ringC * (1 - fraction)}
-              transform="rotate(-90 100 100)"
-              style={{ transition: 'stroke-dashoffset 0.3s linear, stroke 0.4s ease' }}
-            />
-            {fraction > 0.001 && fraction < 0.999 && (
-              <circle
-                cx={headX}
-                cy={headY}
-                r="4"
-                fill="#FFFFFF"
-                stroke={accent}
-                strokeWidth="2.5"
-                style={{ transition: 'cx 0.3s linear, cy 0.3s linear' }}
-              />
-            )}
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 px-8 text-center">
-            <span
-              className="text-[11px] font-bold tracking-wide"
-              style={{ color: finished ? '#4ADE80' : 'rgba(255,255,255,0.55)' }}
-            >
-              {statusText}
-            </span>
-            <span
-              dir="ltr"
-              className={`font-extrabold tabular-nums tracking-tight leading-none ${clockClass} ${
-                urgent ? 'text-red-400' : 'text-white'
-              }`}
-            >
-              {formatTimerClock(clockSec)}
-            </span>
-            {subText && (
-              <span className="text-xs font-medium text-white/45">{subText}</span>
-            )}
-          </div>
-        </div>
-      );
-    };
-
-    // Controls sit in a fixed three-column grid inside the card, so they
-    // can never stick out of the frame on a narrow phone.
-    const controlsWrapClass =
-      'grid grid-cols-[1fr_auto_1fr] items-center gap-2 w-full max-w-[420px] mx-auto';
-    const sideBtnClass = (big) =>
-      `min-w-0 px-2 ${big ? 'py-4' : 'py-3'} rounded-2xl bg-[#161B26] border border-white/[0.12] text-white/80 hover:text-white text-[13px] font-black flex items-center justify-center gap-1.5 whitespace-nowrap`;
-    const mainBtnClass = (big) =>
-      `${big ? 'px-9 py-4' : 'px-7 py-3'} rounded-2xl text-sm font-black flex items-center justify-center gap-2 whitespace-nowrap ${ui.primaryBtn}`;
-
-    const renderNormalControls = (big) => (
-      <div className={controlsWrapClass}>
-        <button
-          type="button"
-          onClick={handleResetCountdown}
-          className={sideBtnClass(big)}
-          aria-label={t('از اول', 'Reset')}
-        >
-          <RotateCcw className="w-4 h-4 shrink-0" />
-          <span>{t('از اول', 'Reset')}</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleStartPauseCountdown}
-          className={mainBtnClass(big)}
-        >
-          {timerState.running ? (
-            <Pause className="w-5 h-5 shrink-0" />
-          ) : (
-            <Play className="w-5 h-5 shrink-0" />
-          )}
-          <span>
-            {timerState.running
-              ? t('توقف', 'Pause')
-              : timerRemainingSec < timerState.durationSec &&
-                !timerState.finished
-              ? t('ادامه', 'Resume')
-              : t('شروع', 'Start')}
-          </span>
-        </button>
-        <button
-          type="button"
-          onClick={handleAddTimerMinute}
-          disabled={timerState.finished}
-          className={`${sideBtnClass(big)} disabled:opacity-40`}
-          aria-label={t('یک دقیقه اضافه کن', 'Add one minute')}
-        >
-          <span dir="ltr">+1</span>
-          <span>{t('دقیقه', 'min')}</span>
-        </button>
-      </div>
-    );
-
-    const renderPomoControls = (big) => (
-      <div className={controlsWrapClass}>
-        <button
-          type="button"
-          onClick={handleResetPomodoro}
-          className={sideBtnClass(big)}
-          aria-label={t('از اول', 'Reset')}
-        >
-          <RotateCcw className="w-4 h-4 shrink-0" />
-          <span>{t('از اول', 'Reset')}</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleStartPausePomodoro}
-          className={mainBtnClass(big)}
-        >
-          {timerState.pomoRunning ? (
-            <Pause className="w-5 h-5 shrink-0" />
-          ) : (
-            <Play className="w-5 h-5 shrink-0" />
-          )}
-          <span>
-            {timerState.pomoRunning
-              ? t('توقف', 'Pause')
-              : pomoRemainingSec < timerState.pomoDurationSec &&
-                !timerState.pomoFinished
-              ? t('ادامه', 'Resume')
-              : t('شروع', 'Start')}
-          </span>
-        </button>
-        <button
-          type="button"
-          onClick={handleSkipPomoPhase}
-          className={sideBtnClass(big)}
-          aria-label={t('مرحله بعد', 'Next phase')}
-        >
-          <SkipForward className="w-4 h-4 shrink-0" />
-          <span>{t('مرحله بعد', 'Next')}</span>
-        </button>
-      </div>
-    );
-
-    const renderRoundDots = () => (
-      <div
-        className="flex items-center justify-center gap-2"
-        aria-label={t(
-          `دور ${faNum(timerState.pomoRound)} از ${faNum(
-            timerState.pomoSettings.rounds
-          )}`,
-          `Round ${timerState.pomoRound} of ${timerState.pomoSettings.rounds}`
-        )}
-      >
-        {Array.from({ length: timerState.pomoSettings.rounds }, (_, i) => (
-          <span
-            key={i}
-            className={`h-2.5 rounded-full transition-all duration-300 ${
-              i + 1 === timerState.pomoRound
-                ? 'w-7 bg-[#38BDF8]'
-                : i + 1 < timerState.pomoRound
-                ? 'w-2.5 bg-[#1D4ED8]'
-                : 'w-2.5 bg-white/20'
-            }`}
-          />
-        ))}
-      </div>
-    );
-
-    const renderTimerToggle = ({ label, checked, onChange }) => (
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        onClick={() => onChange(!checked)}
-        dir="ltr"
-        className={`relative w-12 h-7 shrink-0 rounded-full transition-colors ${
-          checked ? 'bg-[#1D4ED8]' : 'bg-white/15'
-        }`}
-      >
-        <span
-          className={`absolute top-1 left-1 w-5 h-5 rounded-full bg-white shadow transition-transform ${
-            checked ? 'translate-x-5' : 'translate-x-0'
-          }`}
-        />
-      </button>
-    );
-
-    const renderPomoSettingRow = ({ keyName, label, unit, value, min, max }) => (
-      <div className="flex items-center justify-between gap-3">
-        <span className="flex-1 min-w-0 text-sm font-bold text-white/85 leading-relaxed">
-          {label}
-        </span>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => handleUpdatePomoSetting(keyName, value - 1)}
-            disabled={value <= min}
-            aria-label={t(`${label} کمتر`, `Less ${label}`)}
-            className="w-9 h-9 rounded-xl bg-[#161B26] border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center disabled:opacity-35"
-          >
-            <Minus className="w-4 h-4" />
-          </button>
-          <input
-            key={`${keyName}-${value}`}
-            type="number"
-            inputMode="numeric"
-            min={min}
-            max={max}
-            defaultValue={value}
-            aria-label={label}
-            onBlur={(e) => handleUpdatePomoSetting(keyName, e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur();
-            }}
-            className={`w-14 rounded-xl px-1 py-2 text-sm font-black text-center tabular-nums ${ui.input}`}
-          />
-          <button
-            type="button"
-            onClick={() => handleUpdatePomoSetting(keyName, value + 1)}
-            disabled={value >= max}
-            aria-label={t(`${label} بیشتر`, `More ${label}`)}
-            className="w-9 h-9 rounded-xl bg-[#161B26] border border-white/[0.12] text-white/80 hover:text-white flex items-center justify-center disabled:opacity-35"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-          <span className="min-w-9 text-xs font-bold text-white/50">{unit}</span>
-        </div>
-      </div>
-    );
-
-    const presets = [1, 5, 10, 15, 25, 30, 45, 60];
-
-    // Pomodoro settings live in the pomodoro section itself, not in
-    // «تنظیمات»; the settings page only holds each section's own ring.
-    const renderPomoSettingsCard = () => (
-      <div className={`rounded-[30px] p-5 space-y-4 ${ui.card}`}>
-        <h3 className="text-sm font-black text-white flex items-center gap-2">
-          <Brain className="w-4 h-4 text-[#60A5FA]" />
-          <span>{t('تنظیمات پومودورو', 'Pomodoro settings')}</span>
-        </h3>
-        {renderPomoSettingRow({
-          keyName: 'focusMin',
-          label: t('زمان تمرکز', 'Focus time'),
-          unit: t('دقیقه', 'min'),
-          value: timerState.pomoSettings.focusMin,
-          min: 1,
-          max: 180
-        })}
-        {renderPomoSettingRow({
-          keyName: 'breakMin',
-          label: t('استراحت کوتاه', 'Short break'),
-          unit: t('دقیقه', 'min'),
-          value: timerState.pomoSettings.breakMin,
-          min: 1,
-          max: 60
-        })}
-        {renderPomoSettingRow({
-          keyName: 'longBreakMin',
-          label: t('استراحت بلند', 'Long break'),
-          unit: t('دقیقه', 'min'),
-          value: timerState.pomoSettings.longBreakMin,
-          min: 1,
-          max: 90
-        })}
-        {renderPomoSettingRow({
-          keyName: 'rounds',
-          label: t('تعداد دور تا استراحت بلند', 'Rounds before long break'),
-          unit: t('دور', 'rounds'),
-          value: timerState.pomoSettings.rounds,
-          min: 1,
-          max: 12
-        })}
-        <div className="flex items-center justify-between gap-3 pt-1">
-          <span className="flex-1 min-w-0 text-sm font-bold text-white/85">
-            {t('شروع خودکار مرحله بعد', 'Auto-start next phase')}
-          </span>
-          {renderTimerToggle({
-            label: t('شروع خودکار مرحله بعد', 'Auto-start next phase'),
-            checked: timerState.pomoSettings.autoStart,
-            onChange: (v) => handleUpdatePomoSetting('autoStart', v)
-          })}
-        </div>
-        <p className="text-[11px] font-medium text-white/45 leading-relaxed">
-          {t(
-            'وقتی تایمر در حال اجراست، تغییر تنظیمات از مرحله بعد اعمال می‌شود.',
-            'While the timer is running, setting changes apply from the next phase.'
-          )}
-        </p>
-      </div>
-    );
-
-    // One ring card per section — normal timer, pomodoro, and the
-    // wake-up alarm each keep their own sound file, on/off, and
-    // vibration, all shown in «تنظیمات».
-    const renderAlarmCard = (kind, titleFa, titleEn) => {
-      const ring = timerState.alarms[kind];
-      const title = t(titleFa, titleEn);
-      return (
-        <div className={`rounded-[30px] p-5 space-y-4 ${ui.card}`}>
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-sm font-black text-white flex items-center gap-2">
-              <BellRing className="w-4 h-4 text-[#60A5FA]" />
-              <span>{title}</span>
-            </h3>
-            {renderTimerToggle({
-              label: title,
-              checked: ring.enabled,
-              onChange: (v) => handleUpdateAlarm(kind, 'enabled', v)
-            })}
-          </div>
-          {alarmRinging === kind ? (
-            <button
-              type="button"
-              onClick={stopAlarmRinging}
-              className="w-full py-3.5 rounded-2xl bg-red-600 hover:bg-red-500 text-white text-sm font-black flex items-center justify-center gap-2"
-            >
-              <BellRing className="w-5 h-5 shrink-0" />
-              <span>{t('قطع آلارم', 'Stop alarm')}</span>
-            </button>
-          ) : (
-            <>
-              <div className="space-y-2">
-                <span className="block text-sm font-bold text-white/85">
-                  {t('صدای آلارم', 'Alarm sound')}
-                </span>
-                {ring.fileName ? (
-                  <div className="flex items-center gap-2.5 rounded-2xl bg-[#161B26] border border-white/[0.12] px-3.5 py-3">
-                    <Music className="w-4 h-4 text-[#60A5FA] shrink-0" />
-                    <span
-                      dir="auto"
-                      className="flex-1 min-w-0 truncate text-[13px] font-bold text-white"
-                    >
-                      {ring.fileName}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveAlarmFile(kind)}
-                      aria-label={`${t('حذف فایل صدای آلارم', 'Remove alarm sound file')}: ${title}`}
-                      className="w-8 h-8 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 flex items-center justify-center shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ) : (
-                  <p className="text-xs font-medium text-white/50">
-                    {t('هنوز فایلی انتخاب نشده است.', 'No file chosen yet.')}
-                  </p>
-                )}
-                <label className="w-full py-3 rounded-2xl bg-[#1D4ED8]/15 border border-[#3B82F6]/40 text-white text-sm font-black flex items-center justify-center gap-2 cursor-pointer hover:bg-[#1D4ED8]/25 transition">
-                  <FolderOpen className="w-4 h-4 text-[#60A5FA] shrink-0" />
-                  <span>
-                    {ring.fileName
-                      ? t('تغییر فایل صدا', 'Change sound file')
-                      : t(
-                          'انتخاب فایل صدا از فایل‌هام',
-                          'Choose a sound from my files'
-                        )}
-                  </span>
-                  <input
-                    type="file"
-                    accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus"
-                    onChange={(e) => handlePickAlarmFile(kind, e)}
-                    aria-label={`${t('انتخاب فایل صدای آلارم', 'Choose alarm sound file')}: ${title}`}
-                    className="sr-only"
-                  />
-                </label>
-                {alarmFileErrors[kind] && (
-                  <p role="alert" className="text-xs font-bold text-red-400">
-                    {alarmFileErrors[kind]}
-                  </p>
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="flex-1 min-w-0 text-sm font-bold text-white/85">
-                  {t('لرزش', 'Vibrate')}
-                </span>
-                {renderTimerToggle({
-                  label: `${title} — ${t('لرزش', 'Vibrate')}`,
-                  checked: ring.vibrate,
-                  onChange: (v) => handleUpdateAlarm(kind, 'vibrate', v)
-                })}
-              </div>
-              <button
-                type="button"
-                onClick={() => handleTestAlarm(kind)}
-                aria-label={`${t('تست صدای آلارم', 'Test alarm sound')}: ${title}`}
-                className="w-full py-3 rounded-2xl bg-[#161B26] border border-white/[0.12] text-white/85 hover:text-white text-sm font-black flex items-center justify-center gap-2"
-              >
-                <Volume2 className="w-4 h-4 shrink-0" />
-                <span>
-                  {alarmTesting === kind
-                    ? t('قطع تست صدا', 'Stop sound test')
-                    : t('تست صدای آلارم', 'Test alarm sound')}
-                </span>
-              </button>
-            </>
-          )}
-        </div>
-      );
-    };
-    // ---- Pomodoro report: daily / weekly / monthly dashboard built from
-    // the logged completed phases (pomoHistory). Months follow the Jalali
-    // calendar in Persian, Gregorian in English; weeks start on Saturday.
-    const pomoHistory = Array.isArray(timerState.pomoHistory)
-      ? timerState.pomoHistory
-      : [];
-    const focusSessions = pomoHistory.filter((x) => x.phase === 'focus');
-    const sessionDateKey = (x) => toDateKey(new Date(x.endedAt));
-    const sumMinutes = (list) => list.reduce((acc, x) => acc + x.minutes, 0);
-    const todayFocus = focusSessions.filter(
-      (x) => sessionDateKey(x) === todayKey
-    );
-    const todayFocusMin = sumMinutes(todayFocus);
-    const formatDurationMin = (min) => {
-      const m = Math.round(min);
-      if (m < 60) return t(`${faNum(m)} دقیقه`, `${m} min`);
-      const h = Math.floor(m / 60);
-      const rem = m % 60;
-      if (isEn) return rem ? `${h}h ${rem}m` : `${h}h`;
-      return rem
-        ? `${faNum(h)} ساعت و ${faNum(rem)} دقیقه`
-        : `${faNum(h)} ساعت`;
-    };
-
-    const renderPomoReport = () => {
-      const now = new Date();
-      const byDay = new Map();
-      focusSessions.forEach((x) => {
-        const key = sessionDateKey(x);
-        const entry = byDay.get(key) || { count: 0, minutes: 0 };
-        entry.count += 1;
-        entry.minutes += x.minutes;
-        byDay.set(key, entry);
-      });
-      const inRange = (x, fromKey, toKey) => {
-        const key = sessionDateKey(x);
-        return key >= fromKey && key <= toKey;
-      };
-      const monthParts = (date) => {
-        try {
-          const parts = new Intl.DateTimeFormat(
-            'fa-IR-u-ca-persian-nu-latn',
-            { year: 'numeric', month: 'numeric', day: 'numeric' }
-          ).formatToParts(date);
-          const get = (type) =>
-            Number(parts.find((part) => part.type === type)?.value) || 0;
-          return { y: get('year'), m: get('month'), d: get('day') };
-        } catch {
-          return {
-            y: date.getFullYear(),
-            m: date.getMonth() + 1,
-            d: date.getDate()
-          };
-        }
-      };
-      const monthKeyOf = (date) => {
-        const parts = monthParts(date);
-        return `${parts.y}-${parts.m}`;
-      };
-      const currentMonthKey = monthKeyOf(now);
-      const monthFocus = focusSessions.filter(
-        (x) => monthKeyOf(new Date(x.endedAt)) === currentMonthKey
-      );
-      const monthBreaks = pomoHistory.filter(
-        (x) =>
-          x.phase !== 'focus' &&
-          monthKeyOf(new Date(x.endedAt)) === currentMonthKey
-      );
-      const weekOffset = (now.getDay() + 1) % 7; // Saturday = 0
-      const weekStartKey = addDaysToKey(todayKey, -weekOffset);
-      const weekEndKey = addDaysToKey(weekStartKey, 6);
-      const weekFocus = focusSessions.filter((x) =>
-        inRange(x, weekStartKey, weekEndKey)
-      );
-      const weekBreaks = pomoHistory.filter(
-        (x) => x.phase !== 'focus' && inRange(x, weekStartKey, weekEndKey)
-      );
-      const yesterdayFocus = focusSessions.filter(
-        (x) => sessionDateKey(x) === yesterdayKey
-      );
-      const totalFocusMin = sumMinutes(focusSessions);
-      const breakSessions = pomoHistory.filter((x) => x.phase !== 'focus');
-      const activeDays = (list) =>
-        new Set(list.map((x) => sessionDateKey(x))).size;
-
-      // Consecutive active days, counting today (or yesterday if today
-      // has no session yet).
-      let streak = 0;
-      let streakKey = byDay.has(todayKey) ? todayKey : yesterdayKey;
-      while (byDay.has(streakKey)) {
-        streak += 1;
-        streakKey = addDaysToKey(streakKey, -1);
-      }
-      let bestDay = null;
-      byDay.forEach((entry, key) => {
-        if (!bestDay || entry.minutes > bestDay.minutes)
-          bestDay = { key, ...entry };
-      });
-      const monthByDay = new Map();
-      monthFocus.forEach((x) => {
-        const key = sessionDateKey(x);
-        monthByDay.set(key, (monthByDay.get(key) || 0) + x.minutes);
-      });
-      let bestMonthDayMin = 0;
-      monthByDay.forEach((minutes) => {
-        if (minutes > bestMonthDayMin) bestMonthDayMin = minutes;
-      });
-
-      const weekdayShort = isEn
-        ? ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
-        : ['یک', 'دو', 'سه', 'چه', 'پن', 'جم', 'شن'];
-      const last7DaysBars = Array.from({ length: 7 }, (_, i) => {
-        const key = addDaysToKey(todayKey, i - 6);
-        const date = new Date(`${key}T12:00:00`);
-        const entry = byDay.get(key) || { count: 0, minutes: 0 };
-        return {
-          key,
-          label: weekdayShort[date.getDay()],
-          sub: new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
-            day: 'numeric'
-          }).format(date),
-          value: entry.minutes,
-          count: entry.count,
-          highlight: key === todayKey
-        };
-      });
-      const last4WeeksBars = [3, 2, 1, 0].map((w) => {
-        const fromKey = addDaysToKey(weekStartKey, -7 * w);
-        const toKey = addDaysToKey(fromKey, 6);
-        const list = focusSessions.filter((x) => inRange(x, fromKey, toKey));
-        return {
-          key: fromKey,
-          label:
-            w === 0
-              ? t('این هفته', 'This week')
-              : t(`${faNum(w)} هفته قبل`, `${w}w ago`),
-          sub: '',
-          value: sumMinutes(list),
-          count: list.length,
-          highlight: w === 0
-        };
-      });
-      const monthBuckets = [];
-      {
-        const seenMonths = new Set();
-        const cursor = new Date(now);
-        for (let i = 0; i < 220 && monthBuckets.length < 6; i++) {
-          const key = monthKeyOf(cursor);
-          if (!seenMonths.has(key)) {
-            seenMonths.add(key);
-            monthBuckets.push({
-              key,
-              label: new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
-                month: 'long'
-              }).format(cursor)
-            });
-          }
-          cursor.setDate(cursor.getDate() - 1);
-        }
-        monthBuckets.reverse();
-      }
-      const last6MonthsBars = monthBuckets.map((bucket) => {
-        const list = focusSessions.filter(
-          (x) => monthKeyOf(new Date(x.endedAt)) === bucket.key
-        );
-        return {
-          key: bucket.key,
-          label: bucket.label,
-          sub: '',
-          value: sumMinutes(list),
-          count: list.length,
-          highlight: bucket.key === currentMonthKey
-        };
-      });
-      const timeBuckets = [
-        {
-          label: t('صبح (۵ تا ۱۲)', 'Morning (5–12)'),
-          test: (h) => h >= 5 && h < 12
-        },
-        {
-          label: t('بعدازظهر (۱۲ تا ۱۷)', 'Afternoon (12–17)'),
-          test: (h) => h >= 12 && h < 17
-        },
-        {
-          label: t('عصر (۱۷ تا ۲۲)', 'Evening (17–22)'),
-          test: (h) => h >= 17 && h < 22
-        },
-        {
-          label: t('شب (۲۲ تا ۵)', 'Night (22–5)'),
-          test: (h) => h >= 22 || h < 5
-        }
-      ].map((bucket) => ({
-        label: bucket.label,
-        count: focusSessions.filter((x) =>
-          bucket.test(new Date(x.endedAt).getHours())
-        ).length
-      }));
-      const maxTimeBucket = Math.max(1, ...timeBuckets.map((b) => b.count));
-      const recentSessions = [...pomoHistory].slice(-8).reverse();
-      const phaseName = (phase) =>
-        phase === 'break'
-          ? t('استراحت کوتاه', 'Short break')
-          : phase === 'longBreak'
-          ? t('استراحت بلند', 'Long break')
-          : t('تمرکز', 'Focus');
-
-      const summaryCards = [
-        {
-          label: t('امروز', 'Today'),
-          icon: Sun,
-          count: todayFocus.length,
-          minutes: todayFocusMin
-        },
-        {
-          label: t('این هفته', 'This week'),
-          icon: Calendar,
-          count: weekFocus.length,
-          minutes: sumMinutes(weekFocus)
-        },
-        {
-          label: t('این ماه', 'This month'),
-          icon: BarChart2,
-          count: monthFocus.length,
-          minutes: sumMinutes(monthFocus)
-        },
-        {
-          label: t('کل جلسات تمرکز', 'All focus sessions'),
-          icon: Award,
-          count: timerState.pomoCompleted,
-          minutes: totalFocusMin
-        }
-      ];
-
-      const renderBars = (items) => {
-        const maxValue = Math.max(1, ...items.map((item) => item.value));
-        return (
-          <div
-            className="grid gap-2"
-            style={{
-              gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))`
-            }}
-          >
-            {items.map((item) => (
-              <div
-                key={item.key}
-                className="flex flex-col items-center gap-1.5 min-w-0"
-              >
-                <span className="text-[10px] font-black text-white/70 tabular-nums">
-                  {faNum(item.value)}
-                </span>
-                <div className="w-full h-24 flex items-end justify-center">
-                  <div
-                    className="w-full max-w-[30px] rounded-t-xl transition-all duration-500"
-                    style={{
-                      height: `${Math.max(
-                        4,
-                        Math.round((item.value / maxValue) * 100)
-                      )}%`,
-                      backgroundColor:
-                        item.value === 0
-                          ? 'rgba(255,255,255,0.08)'
-                          : item.highlight
-                          ? '#38BDF8'
-                          : '#1D4ED8'
-                    }}
-                  />
-                </div>
-                <span
-                  className={`text-[10px] font-bold text-center leading-tight ${
-                    item.highlight ? 'text-[#7DD3FC]' : 'text-white/55'
-                  }`}
-                >
-                  {item.label}
-                  {item.sub ? ` ${item.sub}` : ''}
-                </span>
-                <span className="text-[9px] font-medium text-white/40">
-                  {t(`${faNum(item.count)} جلسه`, `${item.count} sessions`)}
-                </span>
-              </div>
-            ))}
-          </div>
-        );
-      };
-
-      const renderReportRow = (label, value) => (
-        <div className="flex items-center justify-between gap-3 py-2 border-b border-white/[0.06] last:border-0">
-          <span className="text-[13px] font-bold text-white/55">{label}</span>
-          <span className="text-[13px] font-black text-white text-end">
-            {value}
-          </span>
-        </div>
-      );
-
-      const renderReportSection = (title, icon, bars, rows) => (
-        <div className={`rounded-[30px] p-5 space-y-4 ${ui.card}`}>
-          <h3 className="text-sm font-black text-white flex items-center gap-2">
-            {icon}
-            <span>{title}</span>
-            <span className="text-[10px] font-bold text-white/40">
-              {t('(دقیقه تمرکز)', '(focus minutes)')}
-            </span>
-          </h3>
-          {renderBars(bars)}
-          <div>{rows}</div>
-        </div>
-      );
-
-      return (
-        <div className="space-y-5">
-          {/* Summary: today / week / month / all */}
-          <div className="grid grid-cols-2 gap-3">
-            {summaryCards.map((card) => (
-              <div
-                key={card.label}
-                className={`rounded-[24px] p-4 space-y-1.5 ${ui.card}`}
-              >
-                <span className="flex items-center gap-1.5 text-xs font-bold text-white/55">
-                  <card.icon className="w-3.5 h-3.5 text-[#60A5FA]" />
-                  {card.label}
-                </span>
-                <span className="block text-3xl font-black text-white tabular-nums leading-none">
-                  {faNum(card.count)}
-                  <span className="text-xs font-bold text-white/50">
-                    {' '}
-                    {t('جلسه', 'sessions')}
-                  </span>
-                </span>
-                <span className="block text-xs font-bold text-[#7DD3FC]">
-                  {formatDurationMin(card.minutes)} {t('تمرکز', 'focus')}
-                </span>
-              </div>
-            ))}
-          </div>
-
-          {pomoHistory.length === 0 ? (
-            <div
-              className={`rounded-[30px] p-6 text-center space-y-3 ${ui.card}`}
-            >
-              <span className="mx-auto w-12 h-12 rounded-2xl bg-[#1D4ED8]/15 border border-[#3B82F6]/40 flex items-center justify-center">
-                <BarChart2 className="w-6 h-6 text-[#60A5FA]" />
-              </span>
-              <p className="text-sm font-bold text-white/70 leading-relaxed">
-                {t(
-                  'هنوز جلسه‌ای ثبت نشده. اولین پومودوروی تمرکز که کامل بشه، گزارش روزانه، هفتگی و ماهانه اینجا ساخته می‌شه.',
-                  'No sessions yet. Once your first focus pomodoro completes, the daily, weekly and monthly report builds here.'
-                )}
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* Streak / average / best day / active days */}
-              <div className="grid grid-cols-2 gap-3">
-                {[
-                  {
-                    label: t('زنجیره روزهای فعال', 'Active-day streak'),
-                    icon: Flame,
-                    value: t(`${faNum(streak)} روز`, `${streak} days`)
-                  },
-                  {
-                    label: t('میانگین هر جلسه', 'Average session'),
-                    icon: Clock,
-                    value: formatDurationMin(
-                      focusSessions.length
-                        ? totalFocusMin / focusSessions.length
-                        : 0
-                    )
-                  },
-                  {
-                    label: t('بهترین روز', 'Best day'),
-                    icon: TrendingUp,
-                    value: bestDay
-                      ? `${formatDurationMin(bestDay.minutes)} • ${formatReadableDateKey(bestDay.key, lang)}`
-                      : '—'
-                  },
-                  {
-                    label: t('روزهای فعال این ماه', 'Active days this month'),
-                    icon: Calendar,
-                    value: t(
-                      `${faNum(activeDays(monthFocus))} روز`,
-                      `${activeDays(monthFocus)} days`
-                    )
-                  }
-                ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className={`rounded-[24px] p-4 space-y-1.5 ${ui.card}`}
-                  >
-                    <span className="flex items-center gap-1.5 text-xs font-bold text-white/55">
-                      <stat.icon className="w-3.5 h-3.5 text-[#60A5FA] shrink-0" />
-                      {stat.label}
-                    </span>
-                    <span className="block text-sm font-black text-white leading-relaxed">
-                      {stat.value}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {renderReportSection(
-                t('گزارش روزانه', 'Daily report'),
-                <Sun className="w-4 h-4 text-[#60A5FA]" />,
-                last7DaysBars,
-                <>
-                  {renderReportRow(
-                    t('امروز', 'Today'),
-                    t(
-                      `${faNum(todayFocus.length)} جلسه • ${formatDurationMin(todayFocusMin)}`,
-                      `${todayFocus.length} sessions • ${formatDurationMin(todayFocusMin)}`
-                    )
-                  )}
-                  {renderReportRow(
-                    t('دیروز', 'Yesterday'),
-                    t(
-                      `${faNum(yesterdayFocus.length)} جلسه • ${formatDurationMin(sumMinutes(yesterdayFocus))}`,
-                      `${yesterdayFocus.length} sessions • ${formatDurationMin(sumMinutes(yesterdayFocus))}`
-                    )
-                  )}
-                  {renderReportRow(
-                    t('میانگین روزانه ۷ روز اخیر', 'Daily average, last 7 days'),
-                    formatDurationMin(
-                      last7DaysBars.reduce((acc, b) => acc + b.value, 0) / 7
-                    )
-                  )}
-                  {renderReportRow(
-                    t('کل استراحت‌ها', 'All breaks'),
-                    t(
-                      `${faNum(breakSessions.length)} استراحت • ${formatDurationMin(sumMinutes(breakSessions))}`,
-                      `${breakSessions.length} breaks • ${formatDurationMin(sumMinutes(breakSessions))}`
-                    )
-                  )}
-                </>
-              )}
-
-              {renderReportSection(
-                t('گزارش هفتگی', 'Weekly report'),
-                <Calendar className="w-4 h-4 text-[#60A5FA]" />,
-                last4WeeksBars,
-                <>
-                  {renderReportRow(
-                    t('جلسات تمرکز این هفته', 'Focus sessions this week'),
-                    faNum(weekFocus.length)
-                  )}
-                  {renderReportRow(
-                    t('زمان تمرکز این هفته', 'Focus time this week'),
-                    formatDurationMin(sumMinutes(weekFocus))
-                  )}
-                  {renderReportRow(
-                    t('روزهای فعال این هفته', 'Active days this week'),
-                    t(
-                      `${faNum(activeDays(weekFocus))} از ${faNum(weekOffset + 1)} روز`,
-                      `${activeDays(weekFocus)} of ${weekOffset + 1} days`
-                    )
-                  )}
-                  {renderReportRow(
-                    t('میانگین روزانه این هفته', 'Daily average this week'),
-                    formatDurationMin(
-                      sumMinutes(weekFocus) / (weekOffset + 1)
-                    )
-                  )}
-                  {renderReportRow(
-                    t('استراحت‌های این هفته', 'Breaks this week'),
-                    t(
-                      `${faNum(weekBreaks.length)} استراحت • ${formatDurationMin(sumMinutes(weekBreaks))}`,
-                      `${weekBreaks.length} breaks • ${formatDurationMin(sumMinutes(weekBreaks))}`
-                    )
-                  )}
-                </>
-              )}
-
-              {renderReportSection(
-                t('گزارش ماهانه', 'Monthly report'),
-                <BarChart2 className="w-4 h-4 text-[#60A5FA]" />,
-                last6MonthsBars,
-                <>
-                  {renderReportRow(
-                    t('جلسات تمرکز این ماه', 'Focus sessions this month'),
-                    faNum(monthFocus.length)
-                  )}
-                  {renderReportRow(
-                    t('زمان تمرکز این ماه', 'Focus time this month'),
-                    formatDurationMin(sumMinutes(monthFocus))
-                  )}
-                  {renderReportRow(
-                    t('روزهای فعال این ماه', 'Active days this month'),
-                    t(
-                      `${faNum(activeDays(monthFocus))} روز`,
-                      `${activeDays(monthFocus)} days`
-                    )
-                  )}
-                  {renderReportRow(
-                    t('میانگین روزانه این ماه', 'Daily average this month'),
-                    formatDurationMin(
-                      sumMinutes(monthFocus) / Math.max(1, monthParts(now).d)
-                    )
-                  )}
-                  {renderReportRow(
-                    t('بهترین روز این ماه', 'Best day this month'),
-                    formatDurationMin(bestMonthDayMin)
-                  )}
-                  {renderReportRow(
-                    t('استراحت‌های این ماه', 'Breaks this month'),
-                    t(
-                      `${faNum(monthBreaks.length)} استراحت • ${formatDurationMin(sumMinutes(monthBreaks))}`,
-                      `${monthBreaks.length} breaks • ${formatDurationMin(sumMinutes(monthBreaks))}`
-                    )
-                  )}
-                </>
-              )}
-
-              {/* When in the day the focus happens */}
-              <div className={`rounded-[30px] p-5 space-y-4 ${ui.card}`}>
-                <h3 className="text-sm font-black text-white flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-[#60A5FA]" />
-                  <span>{t('تمرکز در ساعت‌های روز', 'Focus by time of day')}</span>
-                </h3>
-                <div className="space-y-3">
-                  {timeBuckets.map((bucket) => (
-                    <div key={bucket.label} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[13px] font-bold text-white/60">
-                          {bucket.label}
-                        </span>
-                        <span className="text-[13px] font-black text-white">
-                          {t(
-                            `${faNum(bucket.count)} جلسه`,
-                            `${bucket.count} sessions`
-                          )}
-                        </span>
-                      </div>
-                      <div className="h-2.5 rounded-full bg-white/[0.08] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[#1D4ED8] transition-all duration-500"
-                          style={{
-                            width: `${Math.round(
-                              (bucket.count / maxTimeBucket) * 100
-                            )}%`
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Latest sessions */}
-              <div className={`rounded-[30px] p-5 space-y-2 ${ui.card}`}>
-                <h3 className="text-sm font-black text-white flex items-center gap-2 pb-1">
-                  <History className="w-4 h-4 text-[#60A5FA]" />
-                  <span>{t('آخرین جلسات', 'Latest sessions')}</span>
-                </h3>
-                {recentSessions.map((session) => (
-                  <div
-                    key={session.id}
-                    className="flex items-center gap-3 py-2 border-b border-white/[0.06] last:border-0"
-                  >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{
-                        backgroundColor:
-                          session.phase === 'focus'
-                            ? '#3B82F6'
-                            : session.phase === 'longBreak'
-                            ? '#22C55E'
-                            : '#2DD4BF'
-                      }}
-                    />
-                    <span className="flex-1 min-w-0">
-                      <span className="block text-[13px] font-black text-white">
-                        {phaseName(session.phase)} •{' '}
-                        {formatDurationMin(session.minutes)}
-                      </span>
-                      <span className="block text-[11px] font-medium text-white/45">
-                        {formatReadableDateKey(
-                          sessionDateKey(session),
-                          lang
-                        )}{' '}
-                        •{' '}
-                        {new Date(session.endedAt).toLocaleTimeString(
-                          isEn ? 'en-GB' : 'fa-IR',
-                          { hour: '2-digit', minute: '2-digit' }
-                        )}
-                      </span>
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              {/* Clear the report */}
-              {timerReportClearConfirm ? (
-                <div className={`rounded-[24px] p-4 space-y-3 ${ui.card}`}>
-                  <p className="text-sm font-bold text-white/80">
-                    {t(
-                      'کل گزارش پومودورو پاک بشه؟',
-                      'Clear the whole pomodoro report?'
-                    )}
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTimerState((prev) => ({
-                          ...prev,
-                          pomoHistory: [],
-                          pomoCompleted: 0
-                        }));
-                        setTimerReportClearConfirm(false);
-                      }}
-                      className="py-3 rounded-2xl bg-red-600 hover:bg-red-500 text-white text-sm font-black"
-                    >
-                      {t('آره، پاک کن', 'Yes, clear it')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTimerReportClearConfirm(false)}
-                      className="py-3 rounded-2xl bg-[#161B26] border border-white/[0.12] text-white/85 hover:text-white text-sm font-black"
-                    >
-                      {t('انصراف', 'Cancel')}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setTimerReportClearConfirm(true)}
-                  className="w-full py-3 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400 hover:bg-red-500/20 text-sm font-black flex items-center justify-center gap-2"
-                >
-                  <Trash2 className="w-4 h-4 shrink-0" />
-                  <span>{t('پاک کردن گزارش', 'Clear report')}</span>
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      );
-    };
-
-    // Whole-page timer, portalled to the body so nothing in the page can
-    // clip it or sit on top of it. Everything except the timer ring
-    // fades away after 5 seconds; a tap anywhere brings it back.
-    const fullscreenChromeClass = `transition-all duration-500 motion-reduce:transition-none ${
-      timerFullscreenControlsVisible
-        ? 'opacity-100 visible'
-        : 'opacity-0 invisible pointer-events-none'
-    }`;
-    const fullscreenOverlay =
-      timerFullscreen &&
-      createPortal(
-        <div
-          dir={isEn ? 'ltr' : 'rtl'}
-          onPointerDown={() => {
-            setTimerFullscreenControlsVisible(true);
-            setTimerFullscreenWakeCount((count) => count + 1);
-          }}
-          onClick={() => {
-            setTimerFullscreenControlsVisible(true);
-            setTimerFullscreenWakeCount((count) => count + 1);
-          }}
-          onTouchStart={() => {
-            setTimerFullscreenControlsVisible(true);
-            setTimerFullscreenWakeCount((count) => count + 1);
-          }}
-          className={`fixed inset-0 z-[120] h-dvh bg-[#06080D] text-white overflow-y-auto setlifest-fullscreen-in [touch-action:manipulation] ${
-            timerFullscreenControlsVisible ? '' : 'cursor-none'
-          }`}
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('زمان تمام‌صفحه', 'Fullscreen time')}
-        >
-          {!timerFullscreenControlsVisible && (
-            <button
-              type="button"
-              aria-label={t('نمایش دکمه‌های تایمر', 'Show timer controls')}
-              onPointerDown={() => {
-                setTimerFullscreenControlsVisible(true);
-                setTimerFullscreenWakeCount((count) => count + 1);
-              }}
-              onClick={() => {
-                setTimerFullscreenControlsVisible(true);
-                setTimerFullscreenWakeCount((count) => count + 1);
-              }}
-              className="absolute inset-0 z-20 w-full h-full bg-transparent"
-            />
-          )}
-          <div
-            className="relative min-h-full w-full max-w-lg mx-auto flex flex-col px-5"
-            style={{
-              paddingTop: 'max(1.25rem, env(safe-area-inset-top))',
-              paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))'
-            }}
-          >
-            <div
-              className={`flex items-center justify-between gap-3 ${fullscreenChromeClass}`}
-            >
-              <span className="px-3 py-2 rounded-2xl bg-[#11151F] border border-white/[0.09] text-[13px] font-black whitespace-nowrap">
-                {timerFullscreen === 'pomodoro'
-                  ? `${t('پومودورو', 'Pomodoro')} • ${phaseLabel}`
-                  : t('تایمر عادی', 'Normal timer')}
-              </span>
-              <button
-                type="button"
-                onClick={handleCloseTimerFullscreen}
-                className="flex items-center gap-1.5 px-3 py-2.5 rounded-2xl bg-[#11151F] border border-white/[0.09] text-[13px] font-bold text-white/85 hover:text-white whitespace-nowrap"
-                aria-label={t('خروج از کل صفحه', 'Exit fullscreen')}
-              >
-                <Minimize2 className="w-4 h-4 shrink-0" />
-                <span>{t('خروج از کل صفحه', 'Exit fullscreen')}</span>
-              </button>
-            </div>
-            <div className="flex-1 flex flex-col items-center justify-center gap-7 py-8 w-full">
-              {timerFullscreen === 'pomodoro'
-                ? renderTimerRing({
-                    fraction: pomoFraction,
-                    clockSec: pomoRemainingSec,
-                    statusText: phaseLabel,
-                    subText: pomoSub,
-                    accent: pomoAccent,
-                    finished: timerState.pomoFinished,
-                    urgent: false,
-                    sizeClass: 'w-[min(80vw,380px)] aspect-square',
-                    clockClass: 'text-6xl sm:text-7xl'
-                  })
-                : renderTimerRing({
-                    fraction: normalFraction,
-                    clockSec: timerRemainingSec,
-                    statusText: normalStatus,
-                    subText: normalSub,
-                    accent: normalAccent,
-                    finished: timerState.finished,
-                    urgent: normalUrgent,
-                    sizeClass: 'w-[min(80vw,380px)] aspect-square',
-                    clockClass: 'text-6xl sm:text-7xl'
-                  })}
-              {timerFullscreen === 'pomodoro' && (
-                <div className={fullscreenChromeClass}>
-                  {renderRoundDots()}
-                </div>
-              )}
-              <div
-                className={`w-full flex justify-center ${fullscreenChromeClass}`}
-              >
-                {alarmRinging ? (
-                  <button
-                    type="button"
-                    onClick={stopAlarmRinging}
-                    className="px-7 py-3.5 rounded-2xl bg-red-600 hover:bg-red-500 text-white text-sm font-black flex items-center gap-2"
-                  >
-                    <BellRing className="w-5 h-5 shrink-0" />
-                    <span>{t('قطع آلارم', 'Stop alarm')}</span>
-                  </button>
-                ) : timerFullscreen === 'pomodoro' ? (
-                  renderPomoControls(true)
-                ) : (
-                  renderNormalControls(true)
-                )}
-              </div>
-            </div>
-          </div>
-        </div>,
-        document.body
-      );
-
-    if (timerReportOpen) {
-      return (
-        <div className="space-y-5">
-          {fullscreenOverlay}
-          <button
-            type="button"
-            onClick={() => {
-              setTimerReportClearConfirm(false);
-              setTimerReportOpen(false);
-            }}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#11151F] border border-white/[0.09] text-sm font-bold text-white/85 hover:text-white"
-          >
-            <BackIcon />
-            <span>{t('گزارش پومودورو', 'Pomodoro report')}</span>
-          </button>
-          {renderPomoReport()}
-        </div>
-      );
-    }
-
-    if (timerSettingsOpen) {
-      return (
-        <div className="space-y-5">
-          {fullscreenOverlay}
-          <button
-            type="button"
-            onClick={() => {
-              if (alarmTesting && !alarmRinging) stopAlarmAudio();
-              setTimerSettingsOpen(false);
-            }}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#11151F] border border-white/[0.09] text-sm font-bold text-white/85 hover:text-white"
-          >
-            <BackIcon />
-            <span>{t('تنظیمات', 'Settings')}</span>
-          </button>
-          {renderAlarmCard('normal', 'زنگ تایمر عادی', 'Normal timer ring')}
-          {renderAlarmCard('pomodoro', 'زنگ پومودورو', 'Pomodoro ring')}
-        </div>
-      );
-    }
-
-    return (
-      <div className="space-y-5">
-        {fullscreenOverlay}
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setHomeSubView(null)}
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#11151F] border border-white/[0.09] text-sm font-bold text-white/85 hover:text-white"
-          >
-            <BackIcon />
-            <span>{t('زمان', 'Time')}</span>
-          </button>
-          {(
-          <button
-            type="button"
-            onClick={() =>
-              handleOpenTimerFullscreen(isPomo ? 'pomodoro' : 'normal')
-            }
-            className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#1D4ED8]/15 border border-[#3B82F6]/40 text-sm font-black text-white hover:bg-[#1D4ED8]/25 active:scale-[0.98] [touch-action:manipulation]"
-            aria-label={t('کل صفحه', 'Fullscreen')}
-          >
-            <Maximize2 className="w-4 h-4 text-[#60A5FA] shrink-0" />
-            <span>{t('کل صفحه', 'Fullscreen')}</span>
-          </button>
-          )}
-        </div>
-
-        {/* Three sections: pomodoro / normal timer / wake-up alarm */}
-        <div
-          className={`rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 ${ui.card}`}
-          role="tablist"
-          aria-label={t('بخش زمان', 'Time section')}
-        >
-          {[
-            { id: 'pomodoro', fa: 'پومودورو', en: 'Pomodoro', icon: Brain },
-            { id: 'normal', fa: 'تایمر عادی', en: 'Normal timer', icon: Timer }
-          ].map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              role="tab"
-              aria-selected={timerState.mode === m.id}
-              onClick={() => handleSetTimerMode(m.id)}
-              className={`py-2.5 px-1 rounded-xl text-[13px] font-black transition flex items-center justify-center gap-1.5 ${
-                timerState.mode === m.id
-                  ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/30'
-                  : 'text-white/60 hover:text-white'
-              }`}
-            >
-              <m.icon className="w-4 h-4 shrink-0" />
-              <span>{t(m.fa, m.en)}</span>
-            </button>
-          ))}
-        </div>
-
-        {isPomo ? (
-          <div className={`rounded-[30px] p-5 sm:p-6 space-y-5 ${ui.card}`}>
-            {renderTimerRing({
-              fraction: pomoFraction,
-              clockSec: pomoRemainingSec,
-              statusText: phaseLabel,
-              subText: pomoSub,
-              accent: pomoAccent,
-              finished: timerState.pomoFinished,
-              urgent: false,
-              sizeClass: 'w-[min(68vw,260px)] aspect-square',
-              clockClass: 'text-5xl'
-            })}
-            <div className="space-y-3">
-              {renderRoundDots()}
-              <p className="text-center text-xs font-bold text-white/50">
-                {pomoStatus}
-                {timerState.pomoCompleted > 0 &&
-                  t(
-                    ` • ${faNum(timerState.pomoCompleted)} جلسه تمرکز کامل شده`,
-                    ` • ${timerState.pomoCompleted} focus sessions done`
-                  )}
-              </p>
-            </div>
-            {renderPomoControls(false)}
-          </div>
-        ) : (
-          <>
-            <div className={`rounded-[30px] p-5 sm:p-6 space-y-5 ${ui.card}`}>
-              {renderTimerRing({
-                fraction: normalFraction,
-                clockSec: timerRemainingSec,
-                statusText: normalStatus,
-                subText: normalSub,
-                accent: normalAccent,
-                finished: timerState.finished,
-                urgent: normalUrgent,
-                sizeClass: 'w-[min(68vw,260px)] aspect-square',
-                clockClass: 'text-5xl'
-              })}
-              {renderNormalControls(false)}
-            </div>
-
-            {/* Choose the time */}
-            <div className={`rounded-[30px] p-5 space-y-4 ${ui.card}`}>
-              <h3 className="text-sm font-black text-white">
-                {t('انتخاب زمان', 'Choose time')}
-              </h3>
-              <div className="grid grid-cols-4 gap-2">
-                {presets.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => handleChooseTimerPreset(m)}
-                    aria-pressed={timerState.durationSec === m * 60}
-                    className={`py-3 rounded-2xl text-sm font-black border transition ${
-                      timerState.durationSec === m * 60
-                        ? 'bg-[#1D4ED8] border-[#3B82F6] text-white'
-                        : 'bg-[#161B26] border-white/[0.12] text-white/75 hover:text-white'
-                    }`}
-                  >
-                    {faNum(m)}
-                    <span className="block text-[10px] font-bold opacity-70">
-                      {t('دقیقه', 'min')}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <form onSubmit={handleApplyCustomTimer} className="space-y-3">
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    {
-                      label: t('ساعت', 'Hours'),
-                      value: timerCustomHour,
-                      set: setTimerCustomHour,
-                      max: 24
-                    },
-                    {
-                      label: t('دقیقه', 'Minutes'),
-                      value: timerCustomMin,
-                      set: setTimerCustomMin,
-                      max: 59
-                    },
-                    {
-                      label: t('ثانیه', 'Seconds'),
-                      value: timerCustomSec,
-                      set: setTimerCustomSec,
-                      max: 59
-                    }
-                  ].map((f) => (
-                    <label key={f.label} className="block space-y-1.5">
-                      <span className="block text-[11px] font-bold text-white/55 text-center">
-                        {f.label}
-                      </span>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min="0"
-                        max={f.max}
-                        value={f.value}
-                        onChange={(e) => f.set(e.target.value)}
-                        placeholder="0"
-                        aria-label={t(`زمان دلخواه به ${f.label}`, `Custom ${f.label}`)}
-                        className={`w-full min-w-0 rounded-2xl px-2 py-3 text-sm font-black text-center tabular-nums ${ui.input}`}
-                      />
-                    </label>
-                  ))}
-                </div>
-                {timerCustomError && (
-                  <p role="alert" className="text-xs font-bold text-red-400">
-                    {timerCustomError}
-                  </p>
-                )}
-                <button
-                  type="submit"
-                  className={`w-full py-3 rounded-2xl text-sm font-black ${ui.primaryBtn}`}
-                >
-                  {t('تنظیم زمان دلخواه', 'Set custom time')}
-                </button>
-              </form>
-            </div>
-          </>
-        )}
-
-        {/* Pomodoro report, between the timer and the settings entry */}
-        {isPomo && (
-          <button
-            type="button"
-            onClick={() => {
-              setTimerReportClearConfirm(false);
-              setTimerReportOpen(true);
-            }}
-            className={`w-full rounded-[24px] p-4 flex items-center gap-3 text-start transition hover:border-[#3B82F6]/50 active:scale-[0.99] ${ui.card}`}
-            aria-label={t('گزارش', 'Report')}
-          >
-            <span className="w-11 h-11 rounded-2xl bg-[#1D4ED8] border border-[#3B82F6]/50 shadow-lg shadow-[#1D4ED8]/30 flex items-center justify-center shrink-0">
-              <BarChart2 className="w-5 h-5 text-white" />
-            </span>
-            <span className="flex-1 min-w-0">
-              <span className="block text-sm font-black text-white">
-                {t('گزارش', 'Report')}
-              </span>
-              <span className="block text-xs font-medium text-white/50 mt-0.5">
-                {t(
-                  `امروز ${faNum(todayFocus.length)} جلسه • ${formatDurationMin(todayFocusMin)} تمرکز`,
-                  `Today ${todayFocus.length} sessions • ${formatDurationMin(todayFocusMin)} focus`
-                )}
-              </span>
-            </span>
-            {isEn ? (
-              <ChevronRight className="w-5 h-5 text-white/40 shrink-0" />
-            ) : (
-              <ChevronLeft className="w-5 h-5 text-white/40 shrink-0" />
-            )}
-          </button>
-        )}
-
-        {/* Pomodoro settings live here in its own section, not in
-            «تنظیمات» */}
-        {isPomo && renderPomoSettingsCard()}
-
-        {/* One settings entry: each section's own ring is in there */}
-        <button
-          type="button"
-          onClick={() => setTimerSettingsOpen(true)}
-          className={`w-full rounded-[24px] p-4 flex items-center gap-3 text-start transition hover:border-[#3B82F6]/50 active:scale-[0.99] ${ui.card}`}
-          aria-label={t('تنظیمات', 'Settings')}
-        >
-          <span className="w-11 h-11 rounded-2xl bg-[#1D4ED8] border border-[#3B82F6]/50 shadow-lg shadow-[#1D4ED8]/30 flex items-center justify-center shrink-0">
-            <Settings className="w-5 h-5 text-white" />
-          </span>
-          <span className="flex-1 min-w-0 text-sm font-black text-white">
-            {t('تنظیمات', 'Settings')}
-          </span>
-          {isEn ? (
-            <ChevronRight className="w-5 h-5 text-white/40 shrink-0" />
-          ) : (
-            <ChevronLeft className="w-5 h-5 text-white/40 shrink-0" />
-          )}
-        </button>
-      </div>
-    );
-  };
-
-  // ---------------- ROADMAP (HOME) ----------------
-  // Entering نقشه راه: a medium + (same size as the other sections) on
-  // top; tapping it asks for the info, confirm puts a box below it, and
-  // tapping a box opens that roadmap's node canvas.
   const renderRoadmapFormModal = () => {
     if (!roadmapForm.open) return null;
     const isEditingRoadmap = Boolean(roadmapForm.editingId);
@@ -26051,7 +22911,41 @@ function SetlifestCore() {
             )}
             {savingForm.cryptoPickerOpen &&
               !savingForm.cryptoCustomOpen && (
-                <div className="mt-3 flex justify-center">
+                <div className="mt-3 space-y-2">
+                  {normalizeFinanceCurrencies(
+                    data.financeCurrencies,
+                    data.financeSavings
+                  ).map((currency) => (
+                    <button
+                      key={currency.id}
+                      type="button"
+                      onClick={() =>
+                        pickCrypto(currency.name, currency.logo || '')
+                      }
+                      className="w-full flex items-center gap-3 rounded-2xl border border-white/[0.1] bg-[#11151F] px-3 py-2.5 text-start hover:border-[#3B82F6]/60 transition"
+                      aria-label={currency.name}
+                    >
+                      {currency.logo ? (
+                        <img decoding="async"
+                          src={currency.logo}
+                          alt=""
+                          className="w-10 h-10 rounded-full object-cover shrink-0 border border-white/[0.15]"
+                        />
+                      ) : (
+                        <span
+                          className="w-10 h-10 rounded-full bg-[#1D4ED8] flex items-center justify-center shrink-0"
+                          aria-hidden="true"
+                        >
+                          <Wallet className="w-5 h-5 text-white" />
+                        </span>
+                      )}
+                      <span className="flex-1 min-w-0 text-sm font-black text-white break-words">
+                        {currency.name ||
+                          t('ارز دیجیتال', 'Digital currency')}
+                      </span>
+                    </button>
+                  ))}
+                <div className="flex justify-center">
                   <button
                     type="button"
                     onClick={() =>
@@ -26069,6 +22963,7 @@ function SetlifestCore() {
                   >
                     <Plus className="w-6 h-6 stroke-[2.5]" />
                   </button>
+                </div>
                 </div>
               )}
             {savingForm.cryptoPickerOpen &&
@@ -26165,6 +23060,20 @@ function SetlifestCore() {
                         }));
                         return;
                       }
+                      // Remember it right away, even if this entry
+                      // is cancelled afterwards.
+                      setData((prev) => ({
+                        ...prev,
+                        financeCurrencies: normalizeFinanceCurrencies(
+                          [
+                            ...(Array.isArray(prev.financeCurrencies)
+                              ? prev.financeCurrencies
+                              : []),
+                            { name, logo }
+                          ],
+                          prev.financeSavings
+                        )
+                      }));
                       pickCrypto(name, logo);
                     }}
                     className={`w-full py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1 ${ui.primaryBtn}`}
@@ -29142,39 +26051,6 @@ function SetlifestCore() {
                 {t('باز کردن', 'Open')}
               </button>
             </div>
-            <p className="text-xs font-bold text-white/55 leading-relaxed pt-2">
-              {t(
-                'آلارم بیداری، تایمر و پومودورو حالا با برنامه بسته و صفحه خاموش هم زنگ می‌زنند و صفحه تمام‌صفحه خاموش کردن می‌آید. برای اینکه گوشی جلویش را نگیرد، این‌ها هم روشن باشند:',
-                'Wake alarms, timer and pomodoro now ring with the app closed and screen off, with a full-screen dismiss page. So the phone cannot block them, keep these on too:'
-              )}
-            </p>
-            {alarmStatus &&
-              row(
-                alarmStatus.notifications,
-                'مجوز اعلان (Notifications) برای Setlifest روشن است',
-                'Notification permission on for Setlifest',
-                'notifications',
-                'باز کردن تنظیمات',
-                'Open settings'
-              )}
-            {alarmStatus &&
-              row(
-                alarmStatus.fullScreen,
-                'نمایش تمام‌صفحه آلارم روی صفحه قفل مجاز است',
-                'Full-screen alarm over the lock screen allowed',
-                'fullscreen',
-                'باز کردن تنظیمات',
-                'Open settings'
-              )}
-            {alarmStatus &&
-              row(
-                alarmStatus.overlay,
-                'نمایش صفحه آلارم روی برنامه‌های دیگر (Display pop-up windows / روی برنامه‌های دیگر) روشن است',
-                'Alarm page over other apps (Display pop-up windows) allowed',
-                'overlay',
-                'باز کردن تنظیمات',
-                'Open settings'
-              )}
             {status.lastRefreshAt > 0 && (
               <p className="text-[11px] font-bold text-white/40">
                 {t('آخرین به‌روزرسانی ویجت: ', 'Last widget update: ')}
@@ -29337,7 +26213,7 @@ function SetlifestCore() {
         onClick: () => setSettingsView('backup')
       })}
       {renderSettingsRow({
-        title: t('زمان', 'Time'),
+        title: t('دوره‌ها (سال)', 'Year Periods'),
         icon: <Clock className="w-4.5 h-4.5 text-white" />,
         onClick: () => setSettingsView('time')
       })}
@@ -29360,14 +26236,6 @@ function SetlifestCore() {
           } else {
             setWidgetClockStatus(null);
           }
-          if (plugin?.alarmStatus) {
-            plugin
-              .alarmStatus()
-              .then((status) => setAlarmStatus(status || null))
-              .catch(() => setAlarmStatus(null));
-          } else {
-            setAlarmStatus(null);
-          }
         }
       })}
       <button
@@ -29388,7 +26256,7 @@ function SetlifestCore() {
       </button>
       <p className="text-center text-[11px] font-bold text-white/35 pt-1">
         Setlifest · {t('نسخه', 'Version')}{' '}
-        <span dir="ltr">1.7.0</span>
+        <span dir="ltr">1.7.1</span>
       </p>
     </div>
   );
@@ -29551,7 +26419,7 @@ function SetlifestCore() {
         <div>
           <p className="text-xs text-white/50 mt-1 leading-relaxed">
             {t(
-              'بکاپ کامل است: همه اطلاعات برنامه (عادت‌ها، هدف‌ها، کارها، کتابخانه، مالی، ژورنال ترید و معاملات، تایمر و تنظیمات همه بخش‌ها) به‌همراه همه عکس‌ها (کاور کتاب، عکس معامله، پروفایل و لوگوها) و همه ویس‌ها و فایل‌های صوتی ذخیره می‌شود و با بازیابی، همه برمی‌گردند. وقتی حساب گوگل وصل باشد، همین بکاپ کامل به‌صورت خودکار در گوگل درایو شما ذخیره می‌شود و برنامه و سایت با آن همگام می‌مانند.',
+              'بکاپ کامل است: همه اطلاعات برنامه (عادت‌ها، هدف‌ها، کارها، کتابخانه، مالی و تنظیمات همه بخش‌ها) به‌همراه همه عکس‌ها (کاور کتاب، عکس معامله، پروفایل و لوگوها) و همه ویس‌ها و فایل‌های صوتی ذخیره می‌شود و با بازیابی، همه برمی‌گردند. وقتی حساب گوگل وصل باشد، همین بکاپ کامل به‌صورت خودکار در گوگل درایو شما ذخیره می‌شود و برنامه و سایت با آن همگام می‌مانند.',
               'This is a complete backup: all app data (habits, goals, tasks, library, finance, trade journal and trades, timer and every section\'s settings) together with every photo (book covers, trade photos, profile, logos) and every voice note and audio file — and restore brings all of it back. With a Google account connected, this same complete backup saves automatically to your Google Drive.'
             )}
           </p>
@@ -29652,7 +26520,7 @@ function SetlifestCore() {
           className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#11151F] border border-white/[0.09] text-sm font-bold text-white/85 hover:text-white"
         >
           <BackIcon />
-          <span>{t('زمان', 'Time')}</span>
+          <span>{t('دوره‌ها (سال)', 'Year Periods')}</span>
         </button>
 
         {ps.list.map((p, i) => {
@@ -30044,7 +26912,7 @@ function SetlifestCore() {
           </div>
           <p className="text-xs text-white/55 leading-relaxed">
             {t(
-              'برنامه و سایت یکی هستند: با وصل کردن یک حساب گوگل در هر دو، همه اطلاعات (عادت‌ها، هدف‌ها، کارها، تقویم، کتابخانه، مالی، ژورنال ترید و معاملات، تایمر و تنظیمات همه بخش‌ها)، همه عکس‌ها و همه ویس‌ها و فایل‌های صوتی در گوگل درایو همان حساب نگه داشته می‌شود و تغییرات خودکار بین برنامه و سایت منتقل می‌شود؛ هر تغییری در یکی بدهید، در دیگری هم می‌آید. اتصال گوگل در برنامه و سایت جداگانه انجام می‌شود (هر کدام فقط یک بار) و بعد از آن همیشه وصل می‌ماند و نیازی به وصل کردن دوباره نیست؛ هر دو همیشه همگام‌اند. فقط رمز ورود برنامه در گوگل ذخیره نمی‌شود.',
+              'برنامه و سایت یکی هستند: با وصل کردن یک حساب گوگل در هر دو، همه اطلاعات (عادت‌ها، هدف‌ها، کارها، تقویم، کتابخانه، مالی و تنظیمات همه بخش‌ها)، همه عکس‌ها و همه ویس‌ها و فایل‌های صوتی در گوگل درایو همان حساب نگه داشته می‌شود و تغییرات خودکار بین برنامه و سایت منتقل می‌شود؛ هر تغییری در یکی بدهید، در دیگری هم می‌آید. اتصال گوگل در برنامه و سایت جداگانه انجام می‌شود (هر کدام فقط یک بار) و بعد از آن همیشه وصل می‌ماند و نیازی به وصل کردن دوباره نیست؛ هر دو همیشه همگام‌اند. فقط رمز ورود برنامه در گوگل ذخیره نمی‌شود.',
               'The app and the website are one: connect the same Google account in both, and everything — all data (habits, goals, tasks, calendar, library, finance, trade journal and trades, timer and every section’s settings), every photo and every voice note and audio file — is kept in that account’s Google Drive and moves between the app and the website automatically; a change in one appears in the other. Google is connected once in the app and once on the website, stays connected after that with no reconnecting, and both stay in sync. Only your app login password is never stored in Google.'
             )}
           </p>
@@ -30891,14 +27759,6 @@ function SetlifestCore() {
     const openHome = (subView) => {
       setActiveTab('home');
       setHomeSubView(subView);
-      setHomeGroup(HOME_GROUP_OF_SUBVIEW[subView] || 'home');
-    };
-    const openTimer = (mode) => {
-      if (mode) handleSetTimerMode(mode);
-      setTimerNow(Date.now());
-      setTimerSettingsOpen(false);
-      setTimerReportOpen(false);
-      openHome('timer');
     };
     const openLibrary = (section) => {
       setActiveTab('library');
@@ -30929,10 +27789,10 @@ function SetlifestCore() {
         openHome('roadmap');
         break;
       case 'time':
-        openTimer(null);
-        break;
       case 'pomodoro':
-        openTimer('pomodoro');
+        // Time was deleted in v1.7.1; old shortcut widgets and AI
+        // navigations to it land on Home instead of a dead section.
+        openHome(null);
         break;
       case 'calendar':
         openHome('calendar');
@@ -31001,64 +27861,12 @@ function SetlifestCore() {
       >
         {renderTopHeader()}
         <div
-          key={`${activeTab}|${homeSubView || ''}|${homeGroup}|${librarySection || ''}|${planSubView}|${settingsView || ''}`}
+          key={`${activeTab}|${homeSubView || ''}|${librarySection || ''}|${planSubView}|${settingsView || ''}`}
           className="setlifest-view-in"
         >
 
         {activeTab === 'home' && homeSubView === null && (
-          <div className="space-y-4">
-            <SegmentedTabs
-              ariaLabel={t('بخش‌های خانه', 'Home sections')}
-              value={homeGroup}
-              onChange={setHomeGroup}
-              tabs={[
-                { id: 'home', label: sl('home') },
-                { id: 'tools', label: sl('tools') }
-              ]}
-            />
-            {[
-              timerState.pomoRunning && {
-                key: 'pomodoro',
-                label: t(
-                  `پومودورو • ${
-                    timerState.pomoPhase === 'break'
-                      ? 'استراحت کوتاه'
-                      : timerState.pomoPhase === 'longBreak'
-                      ? 'استراحت بلند'
-                      : 'تمرکز'
-                  }`,
-                  'Pomodoro running'
-                ),
-                clock: pomoRemainingSec
-              },
-              timerState.running && {
-                key: 'normal',
-                label: t('تایمر عادی در حال اجراست', 'Normal timer running'),
-                clock: timerRemainingSec
-              }
-            ]
-              .filter(Boolean)
-              .map((pill) => (
-                <button
-                  key={pill.key}
-                  type="button"
-                  onClick={() => {
-                    handleSetTimerMode(pill.key);
-                    setTimerSettingsOpen(false);
-                    setTimerReportOpen(false);
-                    setHomeSubView('timer');
-                  }}
-                  className="w-full rounded-2xl px-4 py-3 bg-[#1D4ED8]/15 border border-[#3B82F6]/40 text-sm font-black text-white flex items-center justify-center gap-2"
-                >
-                  <Timer className="w-4 h-4 text-[#60A5FA]" />
-                  <span>{pill.label}</span>
-                  <span dir="ltr" className="tabular-nums">
-                    {formatTimerClock(pill.clock)}
-                  </span>
-                </button>
-              ))}
-            {homeGroup === 'home' && (
-              <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
+          <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
             <HubCard
               title={sl('habits')}
               icon={Layers}
@@ -31073,27 +27881,11 @@ function SetlifestCore() {
                 setHomeSubView('roadmap');
               }}
             />
-              </div>
-            )}
-            {homeGroup === 'tools' && (
-              <div className="setlifest-hub-grid space-y-4 lg:space-y-0">
-            <HubCard
-              title={sl('timer')}
-              icon={Timer}
-              onClick={() => {
-                setTimerNow(Date.now());
-                setTimerSettingsOpen(false);
-                setTimerReportOpen(false);
-                setHomeSubView('timer');
-              }}
-            />
             <HubCard
               title={sl('calendar')}
               icon={CalendarDays}
               onClick={() => setHomeSubView('calendar')}
             />
-              </div>
-            )}
           </div>
         )}
 
@@ -31152,7 +27944,6 @@ function SetlifestCore() {
 
         {activeTab === 'home' && homeSubView === 'good' && renderGoodHabits()}
         {activeTab === 'home' && homeSubView === 'bad' && renderBadHabits()}
-        {activeTab === 'home' && homeSubView === 'timer' && renderTimerView()}
         {activeTab === 'home' &&
           homeSubView === 'roadmap' &&
           renderRoadmapView()}
@@ -31519,36 +28310,17 @@ function SetlifestCore() {
       )}
 
 
-      {/* Ringing end alarm: stop it from anywhere in the app */}
-      {alarmRinging && (
-        <div className="fixed top-4 inset-x-0 z-[95] px-4">
-          <button
-            type="button"
-            onClick={stopAlarmRinging}
-            className="w-full max-w-lg mx-auto rounded-2xl px-4 py-3.5 bg-red-600 hover:bg-red-500 shadow-2xl shadow-red-600/40 text-sm font-black text-white flex items-center justify-center gap-2"
-            aria-label={t('قطع آلارم', 'Stop alarm')}
-          >
-            <BellRing className="w-5 h-5 shrink-0" />
-            <span>
-              {alarmRinging === 'pomodoro'
-                ? t('پومودورو تمام شد! قطع آلارم', 'Pomodoro done! Stop alarm')
-                : t('تایمر تمام شد! قطع آلارم', 'Timer done! Stop alarm')}
-            </span>
-          </button>
-        </div>
-      )}
-
-      {/* Floating AI button on the right: opens the chat sheet over the
-          current section, and changes land in that section. */}
-      {!aiOpen && !timerFullscreen && (
+      {/* Floating AI button: sits above the bottom nav, never on it. */}
+      {!aiOpen && (
         <button
           type="button"
+          data-ai-fab="true"
           onClick={openAiChat}
           aria-label={t('باز کردن هوش مصنوعی', 'Open AI assistant')}
           className="fixed z-40 w-14 h-14 rounded-full bg-[#1D4ED8] border border-[#3B82F6]/60 shadow-lg shadow-[#1D4ED8]/40 flex items-center justify-center active:scale-95 transition-transform duration-100"
           style={{
             right: '16px',
-            bottom: 'calc(112px + env(safe-area-inset-bottom))'
+            bottom: 'calc(96px + env(safe-area-inset-bottom))'
           }}
         >
           <Bot className="w-7 h-7 text-white" />
@@ -31556,18 +28328,22 @@ function SetlifestCore() {
       )}
       {renderAiChat()}
 
-      {/* FLOATING MATTE BOTTOM NAVIGATION (Library, Home, Goals & Tasks) */}
+      {/* Bottom navigation: Library, Home, Goals & Tasks — three
+          equal columns in one compact row, selected item a blue pill.
+          (v1.7.1: the grid was grid-cols-2 for three buttons, so the
+          third wrapped onto a second row and the bar looked broken.) */}
       <nav
+        data-bottom-nav="true"
         className="fixed inset-x-0 z-30 px-4"
-        style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
+        style={{ bottom: 'calc(12px + env(safe-area-inset-bottom))' }}
       >
         <div
           dir="ltr"
-          className={`setlifest-nav-inner max-w-[300px] mx-auto rounded-[30px] p-2.5 grid grid-cols-2 gap-1.5 ${ui.cardStrong}`}
+          className={`setlifest-nav-inner max-w-[340px] mx-auto rounded-[26px] p-1.5 grid grid-cols-3 gap-1 ${ui.cardStrong}`}
         >
-          {/* Library */}
           <button
             type="button"
+            data-nav-item="library"
             onClick={() => {
               closeSettingsReveal();
               setActiveTab('library');
@@ -31576,42 +28352,41 @@ function SetlifestCore() {
               setFinanceView(null);
               setMovieForm({ open: false, kind: null, title: '', error: '' });
             }}
-            className={`setlifest-nav-btn mx-auto w-14 h-14 rounded-2xl flex items-center justify-center transition ${
+            className={`setlifest-nav-btn w-full h-14 rounded-[20px] flex items-center justify-center transition ${
               activeTab === 'library'
                 ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/40'
                 : 'text-white/60 hover:text-white'
             }`}
             aria-label={sl('library')}
+            aria-current={activeTab === 'library' ? 'page' : undefined}
           >
-            <Library className="w-6 h-6" />
+            <Library className="w-6 h-6 shrink-0" />
             <span className="setlifest-nav-label">{sl('library')}</span>
           </button>
-
-          {/* Center: Home */}
           <button
             type="button"
+            data-nav-item="home"
             onClick={() => {
               closeSettingsReveal();
               setActiveTab('home');
               setHomeSubView(null);
-              setHomeGroup('home');
               setSelectedHabitId(null);
               setSelectedBadHabitId(null);
             }}
-            className={`setlifest-nav-btn mx-auto w-14 h-14 rounded-2xl flex items-center justify-center transition ${
+            className={`setlifest-nav-btn w-full h-14 rounded-[20px] flex items-center justify-center transition ${
               activeTab === 'home'
                 ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/40'
                 : 'text-white/60 hover:text-white'
             }`}
             aria-label={sl('home')}
+            aria-current={activeTab === 'home' ? 'page' : undefined}
           >
-            <Home className="w-6 h-6" />
+            <Home className="w-6 h-6 shrink-0" />
             <span className="setlifest-nav-label">{sl('home')}</span>
           </button>
-
-          {/* Right: Goals & Tasks */}
           <button
             type="button"
+            data-nav-item="plan"
             onClick={() => {
               closeSettingsReveal();
               setActiveTab('plan');
@@ -31619,14 +28394,15 @@ function SetlifestCore() {
               setGoalSection(null);
               setTaskSection(null);
             }}
-            className={`setlifest-nav-btn mx-auto w-14 h-14 rounded-2xl flex items-center justify-center transition ${
+            className={`setlifest-nav-btn w-full h-14 rounded-[20px] flex items-center justify-center transition ${
               activeTab === 'plan'
                 ? 'bg-[#1D4ED8] text-white shadow-lg shadow-[#1D4ED8]/40'
                 : 'text-white/60 hover:text-white'
             }`}
             aria-label={sl('goalsTasks')}
+            aria-current={activeTab === 'plan' ? 'page' : undefined}
           >
-            <Target className="w-6 h-6" />
+            <Target className="w-6 h-6 shrink-0" />
             <span className="setlifest-nav-label">{sl('goalsTasks')}</span>
           </button>
         </div>

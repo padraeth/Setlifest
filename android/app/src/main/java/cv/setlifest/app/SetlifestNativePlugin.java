@@ -1,6 +1,5 @@
 package cv.setlifest.app;
 
-import android.Manifest;
 import android.app.AlarmManager;
 import android.app.NotificationManager;
 import android.content.ComponentName;
@@ -21,9 +20,6 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.File;
-import java.io.FileOutputStream;
-import java.util.Base64;
 
 /**
  * The bridge between the web app and the Android shell:
@@ -230,16 +226,12 @@ public class SetlifestNativePlugin extends Plugin {
     }
 
 
-    // ---------- native timer / pomodoro ring ----------
+    // ---------- legacy ring cancellation (Time deleted v1.7.1) ----------
 
     /**
-     * The web app pushes the full desired ring schedule (JSON
-     * string): a running timer / pomodoro end. Native replaces
-     * its whole set, so pause/reset/delete all arrive as "not in
-     * the set". Resolves with per-kind armed flags; the web app
-     * stays quiet in-app for kinds native has armed (the
-     * full-screen page rings instead), and rings itself when
-     * native could not arm.
+     * The web app pushes an empty ring schedule on open; native
+     * cancels every legacy timer/pomodoro item an older version
+     * scheduled, so a deleted section can never ring.
      */
     @PluginMethod
     public void syncAlarms(PluginCall call) {
@@ -260,125 +252,6 @@ public class SetlifestNativePlugin extends Plugin {
         } catch (Exception e) {
             call.reject("alarm sync failed: " + e.getMessage());
         }
-    }
-
-    /** Fired outcomes since the app last asked. */
-    @PluginMethod
-    public void getAlarmEvents(PluginCall call) {
-        JSObject result = new JSObject();
-        result.put("events", AlarmScheduler.takeEvents(getContext()));
-        call.resolve(result);
-    }
-
-    /**
-     * Alarm health for Settings: exact alarms, notification
-     * permission, full-screen intent permission (Android 14+ can
-     * revoke it), battery exemption.
-     */
-    @PluginMethod
-    public void alarmStatus(PluginCall call) {
-        Context context = getContext();
-        AlarmManager alarms = (AlarmManager) context.getSystemService(
-            Context.ALARM_SERVICE
-        );
-        NotificationManager notifications =
-            (NotificationManager) context.getSystemService(
-                Context.NOTIFICATION_SERVICE
-            );
-        PowerManager power = (PowerManager) context.getSystemService(
-            Context.POWER_SERVICE
-        );
-        JSObject result = new JSObject();
-        result.put(
-            "exactAlarm",
-            Build.VERSION.SDK_INT < 31 ||
-            (alarms != null && alarms.canScheduleExactAlarms())
-        );
-        result.put(
-            "notifications",
-            Build.VERSION.SDK_INT < 33 ||
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-        );
-        result.put(
-            "fullScreen",
-            Build.VERSION.SDK_INT < 34 ||
-            (notifications != null &&
-                notifications.canUseFullScreenIntent())
-        );
-        result.put(
-            "overlay",
-            Build.VERSION.SDK_INT < 23 ||
-            Settings.canDrawOverlays(context)
-        );
-        result.put(
-            "batteryUnrestricted",
-            power != null &&
-            power.isIgnoringBatteryOptimizations(context.getPackageName())
-        );
-        call.resolve(result);
-    }
-
-    /**
-     * Export the user's picked ring file for one section
-     * (normal/pomodoro) into app storage so the native ring can
-     * play it with the app closed. Base64 in the call; the web
-     * app only sends files up to ~10 MB.
-     */
-    @PluginMethod
-    public void saveAlarmSound(PluginCall call) {
-        String kind = call.getString("kind", "");
-        String base64 = call.getString("base64");
-        String ext = call.getString("ext", "mp3");
-        if (
-            !("normal".equals(kind) || "pomodoro".equals(kind)) ||
-            base64 == null
-        ) {
-            call.reject("kind and base64 are required");
-            return;
-        }
-        try {
-            byte[] bytes = Base64.getDecoder().decode(base64);
-            File dir = getContext().getFilesDir();
-            File[] old = dir.listFiles();
-            if (old != null) {
-                for (File file : old) {
-                    if (file.getName().startsWith("alarm-" + kind + ".")) {
-                        //noinspection ResultOfMethodCallIgnored
-                        file.delete();
-                    }
-                }
-            }
-            String safeExt = ext.replaceAll("[^a-zA-Z0-9]", "");
-            if (safeExt.isEmpty() || safeExt.length() > 5) safeExt = "mp3";
-            File out = new File(dir, "alarm-" + kind + "." + safeExt);
-            try (FileOutputStream stream = new FileOutputStream(out)) {
-                stream.write(bytes);
-            }
-            call.resolve();
-        } catch (Exception e) {
-            call.reject("could not save alarm sound");
-        }
-    }
-
-    @PluginMethod
-    public void removeAlarmSound(PluginCall call) {
-        String kind = call.getString("kind", "");
-        if (!"normal".equals(kind) && !"pomodoro".equals(kind)) {
-            call.resolve();
-            return;
-        }
-        File dir = getContext().getFilesDir();
-        File[] old = dir.listFiles();
-        if (old != null) {
-            for (File file : old) {
-                if (file.getName().startsWith("alarm-" + kind + ".")) {
-                    //noinspection ResultOfMethodCallIgnored
-                    file.delete();
-                }
-            }
-        }
-        call.resolve();
     }
 
     /** Section requested by a widget tap before the app was ready. */

@@ -25,8 +25,6 @@ public class ShortcutConfigActivity extends Activity {
         { "good-habits", "عادت‌های خوب", "Good Habits" },
         { "bad-habits", "عادت‌های بد", "Bad Habits" },
         { "roadmap", "نقشه راه", "Roadmap" },
-        { "time", "زمان", "Time" },
-        { "pomodoro", "پومودورو", "Pomodoro" },
         { "calendar", "تقویم", "Calendar" },
         { "tasks", "کارها", "Tasks" },
         { "goals", "هدف‌ها", "Goals" },

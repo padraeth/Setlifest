@@ -1,8 +1,8 @@
 {
   "name": "setlifest",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "private": true,
-  "description": "Setlifest — Personal Life OS (habits, goals, roadmap, trade journal, library, finance, Jalali calendar, timer, calculator, in-app AI).",
+  "description": "Setlifest — Personal Life OS (habits, goals, roadmap, library, finance, Jalali calendar, in-app AI).",
   "type": "module",
   "packageManager": "bun@1.3.10",
   "scripts": {

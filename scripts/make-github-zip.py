@@ -1113,7 +1113,7 @@ def standalone_package_json() -> bytes:
         "name": "setlifest",
         "version": source.get("version", "1.1.7"),
         "private": True,
-        "description": "Setlifest — Personal Life OS (habits, goals, roadmap, trade journal, library, finance, Jalali calendar, timer, calculator, in-app AI).",
+        "description": "Setlifest — Personal Life OS (habits, goals, roadmap, library, finance, Jalali calendar, in-app AI).",
         "type": "module",
         "packageManager": source.get("packageManager", "bun@1.3.10"),
         "scripts": {
@@ -1269,6 +1269,9 @@ def collect_files() -> dict:
     files["scripts/make-github-zip.py"] = Path(__file__).read_bytes()
     files["scripts/fetch-static-data.ts"] = (
         ROOT / "scripts/fetch-static-data.ts"
+    ).read_bytes()
+    files["scripts/test-persistence.mjs"] = (
+        ROOT / "scripts/test-persistence.mjs"
     ).read_bytes()
 
     return files

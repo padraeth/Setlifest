@@ -1,9 +1,6 @@
 package cv.setlifest.app;
 
-import android.Manifest;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.os.Build;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -34,17 +31,28 @@ public class MainActivity extends BridgeActivity {
             .postDelayed(() -> WidgetData.refreshAll(this), 900);
         applySystemBarInsets();
         handleIntent(getIntent());
-        // Native alarms ring through a full-screen notification;
-        // Android 13+ needs the notification permission for it.
-        if (
-            Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(
-                new String[] { Manifest.permission.POST_NOTIFICATIONS },
-                7702
-            );
+    }
+
+    /**
+     * Flush the web app's data the moment the app leaves the
+     * foreground, before Android can kill the process in the
+     * background: the page writes its state to localStorage and
+     * flushes the IndexedDB mirror (window.__setlifestFlush).
+     */
+    @Override
+    protected void onPause() {
+        super.onPause();
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge()
+                    .getWebView()
+                    .evaluateJavascript(
+                        "window.__setlifestFlush && window.__setlifestFlush()",
+                        null
+                    );
+            }
+        } catch (Exception ignored) {
+            // page not loaded yet: nothing to flush
         }
     }
 
