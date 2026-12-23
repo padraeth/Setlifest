@@ -40,7 +40,7 @@ public class MainActivity extends BridgeActivity {
      * flushes the IndexedDB mirror (window.__setlifestFlush).
      */
     @Override
-    protected void onPause() {
+    public void onPause() {
         super.onPause();
         try {
             if (getBridge() != null && getBridge().getWebView() != null) {
